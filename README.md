@@ -1,6 +1,6 @@
 # `arkade-derivatives`
 
-Core foundational monorepo for Bitcoin-settled options, structured payoffs, and tokenized fungible derivative series on Arkade (`arkd >= 0.9.27`, native single-operator-key Arkade Script `pragma arkade ^0.2.0`).
+Core foundational monorepo for Bitcoin-settled options, structured payoffs, tokenized fungible derivative series, and composable low-level derivative primitives on Arkade (`arkd >= 0.9.27`, native single-operator-key Arkade Script `pragma arkade ^0.2.0`).
 
 This repository consolidates the covenants, pricing models, Greeks, zero-trust wallet/counterparty verifiers, anti-equivocating oracle infrastructure, and keyless VTXO renewal primitives that previously evolved separately across `sovereign`, `lending`, and `arkade-wallet`. Every layer is built around one single source of truth so wallets, market makers, oracles, and independent keepers derive identical Taproot scripts, enforce identical security invariants, and share one battle-tested codebase.
 
@@ -10,11 +10,12 @@ This repository consolidates the covenants, pricing models, Greeks, zero-trust w
 
 1. [Architecture & Package Map](#architecture--package-map)
 2. [Supported Financial Instruments](#supported-financial-instruments)
-3. [Protocol Mechanics & Security Model](#protocol-mechanics--security-model)
-4. [Quick-Start Code Examples](#quick-start-code-examples)
-5. [Development, Testing & Verification](#development-testing--verification)
-6. [Compiler Standards & `0.3.0` Roadmap](#compiler-standards--030-roadmap)
-7. [Downstream Adoption Path](#downstream-adoption-path)
+3. [Composable Low-Level Primitives](#composable-low-level-primitives)
+4. [Protocol Mechanics & Security Model](#protocol-mechanics--security-model)
+5. [Quick-Start Code Examples](#quick-start-code-examples)
+6. [Development, Testing & Verification](#development-testing--verification)
+7. [Compiler Standards & `0.3.0` Roadmap](#compiler-standards--030-roadmap)
+8. [Downstream Adoption Path](#downstream-adoption-path)
 
 ---
 
@@ -22,9 +23,9 @@ This repository consolidates the covenants, pricing models, Greeks, zero-trust w
 
 ```mermaid
 flowchart TD
-  Contracts["@arkade-os/derivatives-contracts<br/>10 .ark covenants · zero-warning artifacts · Go arkd-signer VM tests"]
-  Pricing["@arkade-os/derivatives-pricing<br/>Pure TS (Browser + Node, zero IO) · BigInt payoffs · Black-76 · Greeks · IV surface · Quote ranking"]
-  SDK["@arkade-os/derivatives-sdk<br/>Pure TS (Browser + Node) · Native OP⊕f binders · Tx & proof builders · Genesis audit · Zero-trust verifiers"]
+  Contracts["@arkade-os/derivatives-contracts<br/>16 .ark covenants & primitives · 8 zero-warning artifacts · Go arkd-signer VM tests"]
+  Pricing["@arkade-os/derivatives-pricing<br/>Pure TS (Browser + Node, zero IO) · BigInt payoffs & margin math · Black-76 · Greeks · IV surface · Quote ranking"]
+  SDK["@arkade-os/derivatives-sdk<br/>Pure TS (Browser + Node) · Native OP⊕f binders · Primitive codecs & OrderIntent · Tx/proof builders · Zero-trust verifiers"]
   Infra["@arkade-os/derivatives-infra<br/>Node 22+ Ops · 3-oracle peer service · SQLite WAL store · Deribit/DIA feeds · Renewal keeper · Mainnet guards"]
 
   Wallet["Retail Wallets (Browser / Mobile)"]
@@ -50,9 +51,9 @@ flowchart TD
 
 | Package | Runtime | Key Exports |
 | :--- | :--- | :--- |
-| [`@arkade-os/derivatives-contracts`](./packages/contracts) | Contracts + Artifacts + Go VM | `ALL_CONTRACT_ARTIFACTS`, `OPTION_INTENT_ARTIFACT`, `OPTION_VAULT_ARTIFACT`, `SERIES_GENESIS_VAULT_ARTIFACT`, `SERIES_MINT_ARTIFACT`, `SERIES_VAULT_ARTIFACT`, `SERIES_OPEN_INTENT_ARTIFACT`, `SERIES_EXIT_INTENT_ARTIFACT`. Full covenant specs and Mermaid tx graphs live in [packages/contracts/README.md](./packages/contracts/README.md). |
-| [`@arkade-os/derivatives-pricing`](./packages/pricing) | Pure TS (Browser + Node, zero IO) | `bilateralHolderPayoff`, `bilateralSettlementOutputs`, `seriesLongPayoff`, `seriesShortPayoff`, `seriesMaturitySplit`, `optionFairFraction`, `seriesLongFairFraction`, `seriesInversePutFairFractionBtc`, `quoteOptionPremium`, `optionGreeks`, `seriesGreeks`, `aggregateGreeks`, `interpolateSurfaceVol`, `forwardCentsForExpiry`, `priceSeriesIndicative`, `quoteSeriesOpen`, `quoteSeriesExit`, `rankSeriesOpenQuotes`, `rankSeriesUsdRepayQuotes`, `rankSeriesCashlessExitQuotes`. |
-| [`@arkade-os/derivatives-sdk`](./packages/sdk) | Pure TS (Browser + Node, `@arkade-os/sdk@0.5.22`) | `compileDerivativeScript`, `buildCovenantTx`, `submitNativeOffchain`, `submitEmulatorOffchain`, `buildReboardProof`, `calcArkadeTapSighash`, `bindBilateralOption`, `buildOptionFill`, `buildOptionSettle`, `buildOptionClose`, `signOptionClose`, `seriesId`, `formatSeriesSymbol`, `bindSeriesGenesisVault`, `bindSeries`, `bindSeriesOpenIntent`, `bindSeriesExitIntent`, `buildSeriesAtomicOpen`, `buildSeriesVaultBurn`, `buildSeriesVaultRedeem`, `buildSeriesVaultMerge`, `buildSeriesExitFill`, `verifySeriesGenesis`, `verifySeriesLive`, `verifySeriesDescriptor`, `verifySeriesOpenQuote`, `verifySeriesExitQuote`, `verifySeriesSatoraSwapBinding`. |
+| [`@arkade-os/derivatives-contracts`](./packages/contracts) | Contracts + Artifacts + Go VM | `ALL_CONTRACT_ARTIFACTS`, `OPTION_INTENT_ARTIFACT`, `OPTION_VAULT_ARTIFACT`, `SERIES_GENESIS_VAULT_ARTIFACT`, `SERIES_MINT_ARTIFACT`, `SERIES_VAULT_ARTIFACT`, `SERIES_OPEN_INTENT_ARTIFACT`, `SERIES_EXIT_INTENT_ARTIFACT`, `ORDER_INTENT_ARTIFACT`, plus 5 composable `.ark` primitive libraries (`OracleStream`, `MarginMath`, `StatePacket`, `LinearVault`, `CovenantGuards`). Full specs live in [packages/contracts/README.md](./packages/contracts/README.md). |
+| [`@arkade-os/derivatives-pricing`](./packages/pricing) | Pure TS (Browser + Node, zero IO) | `bilateralHolderPayoff`, `bilateralSettlementOutputs`, `seriesLongPayoff`, `seriesShortPayoff`, `seriesMaturitySplit`, `optionFairFraction`, `seriesLongFairFraction`, `seriesInversePutFairFractionBtc`, `quoteOptionPremium`, `optionGreeks`, `seriesGreeks`, `aggregateGreeks`, `interpolateSurfaceVol`, `forwardCentsForExpiry`, `priceSeriesIndicative`, `quoteSeriesOpen`, `quoteSeriesExit`, `rankSeriesOpenQuotes`, `rankSeriesUsdRepayQuotes`, `rankSeriesCashlessExitQuotes`, plus `MarginMath` mirrors (`inversePnlSats`, `linearPnlUnits`, `fundingPayment`, `clampEquity`, `isLiquidatable`, `liquidationBounty`). |
+| [`@arkade-os/derivatives-sdk`](./packages/sdk) | Pure TS (Browser + Node, `@arkade-os/sdk@0.5.22`) | `compileDerivativeScript`, `buildCovenantTx`, `submitNativeOffchain`, `submitEmulatorOffchain`, `buildReboardProof`, `calcArkadeTapSighash`, `bindBilateralOption`, `buildOptionFill`, `buildOptionSettle`, `buildOptionClose`, `signOptionClose`, `seriesId`, `formatSeriesSymbol`, `bindSeriesGenesisVault`, `bindSeries`, `bindSeriesOpenIntent`, `bindSeriesExitIntent`, `buildSeriesAtomicOpen`, `buildSeriesVaultBurn`, `buildSeriesVaultRedeem`, `buildSeriesVaultMerge`, `buildSeriesExitFill`, `verifySeriesGenesis`, `verifySeriesLive`, `verifySeriesDescriptor`, `verifySeriesOpenQuote`, `verifySeriesExitQuote`, `verifySeriesSatoraSwapBinding`, plus low-level primitives (`symbolHash`, `marketId`, `freshMarkDigest`, `fundingIndexDigest`, `verifyQuorum2of3`, `encodePositionState`, `decodePositionState`, `signPositionState`, `verifyPositionStateSigs`, `positionStateExtensionPacket`, `bindOrderIntent`, `buildOrderFill`, `buildOrderPartialFill`, `buildOrderCancel`). |
 | [`@arkade-os/derivatives-infra`](./packages/infra) | Node 22+ Ops | `networkProfile`, `assertNetworkMatch`, `assertServerExit`, `assertDeskStartupConfig`, `createAlertWebhook`, `createDeribitFeed`, `fetchLatestDiaIntent`, `fetchPinnedDiaIntent`, `OracleStore`, `openOracleStore`, `parseOracleFixing`, `fetchOracleFixing`, `selectSeriesQuorumFixing`, `fetchSeriesQuorumFixing`, `createOracleService`, `SeriesRenewalKeeper`. |
 
 ### Repository Layout
@@ -61,13 +62,13 @@ flowchart TD
 arkade-derivatives/
 ├── packages/
 │   ├── contracts/
-│   │   ├── ark/            # 10 pragma arkade ^0.2.0 .ark contracts & libraries
-│   │   ├── artifacts/      # 7 deterministic zero-warning JSON artifacts
+│   │   ├── ark/            # 10 instrument .ark files + ark/primitives/ (6 low-level primitives)
+│   │   ├── artifacts/      # 8 deterministic zero-warning JSON artifacts
 │   │   ├── scripts/        # compile.mjs (zero-warning compiler + --check drift gate)
 │   │   ├── src/            # Slim browser-safe artifacts.generated.ts + TS exports
 │   │   └── go/             # Go arkd-signer VM tests + golden_native_pkscripts.json
-│   ├── pricing/src/        # Pure TS payoffs, Black-76, Greeks, IV surface, series quoting, ranking
-│   ├── sdk/src/            # Native OP⊕f binders, tx/proof builders, DIA/sighash, audit, verifiers
+│   ├── pricing/src/        # Pure TS payoffs, MarginMath, Black-76, Greeks, IV surface, quoting, ranking
+│   ├── sdk/src/            # Native OP⊕f binders, tx/proof builders, primitives/, audit, verifiers
 │   └── infra/src/          # Mainnet guards, alerts, Deribit/DIA RPC, 3-oracle service, renewal keeper
 ├── package.json
 ├── pnpm-workspace.yaml
@@ -116,13 +117,34 @@ The pool is mathematically guaranteed to remain solvent through the final redeem
 
 ---
 
+## Composable Low-Level Primitives
+
+Options and tokenized series are concrete instruments; perpetual swaps, leveraged futures, synthetic dollars, linear USD-margined options, and prediction markets share a smaller set of reusable on-chain mechanics. Rather than shipping rigid monolithic contracts for every downstream product, this monorepo provides **six composable low-level primitives** across `.ark`, `@arkade-os/derivatives-pricing`, and `@arkade-os/derivatives-sdk`:
+
+| # | Primitive | `.ark` Source | TypeScript Counterpart | What It Enables |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | **`OracleStream`** | `ark/primitives/oracle_stream.ark` | `sdk/src/primitives/oracle.ts` | Multi-symbol DIA prints (`BTC/USD`, `ETH/USD`, FX, rates), reusable 2-of-3 BIP-340 quorums, rolling fresh mark prices (`time <= now <= time + maxAge`), and `O(1)` biased cumulative funding indices. |
+| 2 | **`MarginMath`** | `ark/primitives/margin_math.ark` | `pricing/src/margin.ts` | Overflow-safe 64-bit zero-sum inverse (Bitcoin-margined) and linear (USD-asset-margined) PnL, cumulative funding payments, bounded equity clamping, maintenance-margin liquidation checks, and dust-folded keeper bounties. |
+| 3 | **`StatePacket`** | `ark/primitives/state_packet.ark` | `sdk/src/primitives/state-packet.ts` | Canonical 64-byte extension `packet(34)` codec (`version`, `mode`, `seq`, `size`, `entryPrice`, `entryFunding`, `collateral`, `maintBps`), indexer state publication, and bilateral 2-of-2 signed off-chain state snapshots. |
+| 4 | **`LinearVault`** | `ark/primitives/linear_vault.ark` | `sdk/src/native.ts` + `asset.Packet` | Arkade Asset-margined vault accounting (`USDT-W` / Arkade USD): exact single-asset locking, 2-way splits with carrier enforcement, partial withdrawals, and decoy-proof single-cosigner renewals. |
+| 5 | **`CovenantGuards`** | `ark/primitives/covenant_guards.ark` | `sdk/src/native.ts` + `buildReboardProof` | Shared single-cosigner renewal guards, fresh deadline-packet enforcement (`packet(33)`), bilateral 2-of-2 cooperative authorization (`requireCoopAuth`), and `OP_TUNNEL` post-deadline refunds (`requireRefundTunnel`). |
+| 6 | **`OrderIntent`** | `ark/primitives/order_intent.ark` | `sdk/src/primitives/order-intent.ts` | Generic 4-rail (`BTC`/`Asset` × `BTC`/`Asset`) atomic RFQ and limit-order escrow with Fill-or-Kill (`allowPartial = 0`, up to `10^15` atomic units) and recursive pro-rata partial fills (`allowPartial = 1`, `minFill` anti-griefing, exact remainder tunneling). |
+
+### How Downstream Protocols Compose Them
+
+- **Inverse or linear perpetual swaps:** Combine `OracleStream` (fresh mark + `O(1)` cumulative funding index) + `MarginMath` (PnL, funding, maintenance margin, keeper bounty) + `StatePacket` (bilateral position state in `packet(34)`) + `LinearVault` (for USDT-margined perps) + `CovenantGuards` (`requireCoopAuth` for bilateral funding/size updates, `requireSingleCosignerReboard` for batch renewals) + `OrderIntent` (limit/RFQ entries and exits).
+- **Synthetic dollars (`1x` delta-neutral Bitcoin vaults):** Combine `OracleStream` (`verifyFreshMark`) + `MarginMath` (`inversePnlSats` at `1x` short + funding) + `SeriesMint` / `SeriesVault` tokenized asset issuance.
+- **Linear USD-margined options & prediction markets:** Combine `LinearVault` (USDT-W locked collateral + 2-way split) + `OracleStream` (`verifyDiaPrint` / `verifyQuorum2of3` for any symbol or event digest) + `OrderIntent` (secondary-market partial-fill limit orders for Long/Short tokens).
+
+---
+
 ## Protocol Mechanics & Security Model
 
 ### Native Single-Operator-Key Covenants (`arkd >= 0.9.27`)
 
 - **Zero external emulator sidecar:** Contracts compile with `@arkade-os/compiler@0.2.0` into native `<OPERATOR_KEY:fn>` (`OP⊕f`) and `<OPERATOR_EXIT_DELAY>` leaves, executed directly inside `arkd-signer`.
 - **Automatic `OperatorKeyTweak` (`arkadetweak`) attachment:** Both `buildCovenantTx` and `buildReboardProof` compute sibling Arkade Script hashes via `ArkadeProgramScript.operatorKeyTweaks(fn)` and attach them to the PSBT input so `arkd-signer` validates the full contract tree without executing unspent branches.
-- **Cross-language Taproot parity:** `packages/contracts/go/golden_parity_test.go` and `packages/sdk/src/sdk.test.ts` assert **byte-for-byte identical P2TR `pkScript` hex** across all 7 native contracts between Go `arkd-signer` (`ark-lib` + `emulator@v0.2.0`) and TypeScript `@arkade-os/derivatives-sdk`.
+- **Cross-language Taproot parity:** `packages/contracts/go/golden_parity_test.go` and `packages/sdk/src/sdk.test.ts` assert **byte-for-byte identical P2TR `pkScript` hex** across all 8 native contracts (`OptionVault`, `OptionIntent`, `SeriesGenesisVault`, `SeriesVault`, `SeriesMint`, `SeriesOpenIntent`, `SeriesExitIntent`, and `OrderIntent`) between Go `arkd-signer` (`ark-lib` + `emulator@v0.2.0`) and TypeScript `@arkade-os/derivatives-sdk`.
 - **Optional legacy 2-key compatibility:** Every binder accepts `singleOperatorKey: false` + `emulatorKey` when targeting pre-`0.9.27` 2-key emulator deployments, using the exact same compiled `.artifact.json` files.
 
 ### Pinned DIA + 2-of-3 Quorum Anti-Equivocation Oracles
@@ -362,11 +384,11 @@ pnpm test:vm              # Run uncached Go VM execution & golden parity tests
 
 | Suite | Command | What It Proves |
 | :--- | :--- | :--- |
-| Compiler drift & lint gate | `pnpm check:contracts` | All 7 artifacts recompile deterministically with 0 errors and 0 warnings. |
-| Go VM execution (`arkd-signer`) | `pnpm test:vm` | Bilateral kinds `0`, `1`, `7` (DIA primary settle, early-settle reject, `+6h` backup settle, `7d` void refund, single-cosigner `reboard` pass + multi-cosigner reject, collateral-mode `OptionIntent`); Series `kind 0` (uncapped & capped NCL) and `kind 1` (inverse put & put spread) atomic open rejecting missing borrower 330-sat carrier, exit rejecting carrier skim, 2-of-3 quorum redeem + bad-quorum reject, `SeriesMint.reboard` rejecting decoy asset packets and multi-cosigner proofs. |
-| Cross-language Taproot parity | `pnpm test` + `pnpm test:vm` | Byte-for-byte identical P2TR `pkScript` hex across all 7 native contracts between Go `arkd-signer` and TypeScript `@arkade-os/derivatives-sdk` (`golden_native_pkscripts.json`). |
-| Pricing & Greeks math | `pnpm --filter @arkade-os/derivatives-pricing test` | Exact payoff bounds across all bilateral and series kinds, multi-holder floor-both-sides solvency over arbitrary splits, `kind 1` static replication convergence, central finite-difference Greeks with skew, Deribit surface/forward interpolation, non-negative APR floors, and M2 quote-ranking spoof rejections. |
-| Adversarial SDK & audit | `pnpm --filter @arkade-os/derivatives-sdk test` | `OperatorKeyTweak` (`arkadetweak`) attachment, `cancelCltv` lockTime/sequence on `arkTx` + checkpoint, checkpoint-bound `ArkadeTapSighash` signing, C1 & Case E genesis audit rejections, Cases A–D + mainnet 5-key pinning + Satora VHTLC checks. |
+| Compiler drift & lint gate | `pnpm check:contracts` | All 8 official artifacts (plus `primitives_harness`) recompile deterministically with 0 errors and 0 warnings. |
+| Go VM execution (`arkd-signer`) | `pnpm test:vm` | Bilateral kinds `0`, `1`, `7` (DIA primary settle, early-settle reject, `+6h` backup settle, `7d` void refund, single-cosigner `reboard` pass + multi-cosigner reject, collateral-mode `OptionIntent`); Series `kind 0` and `kind 1` atomic open rejecting missing borrower 330-sat carrier, exit rejecting carrier skim, 2-of-3 quorum redeem + bad-quorum reject, `SeriesMint.reboard` decoy rejection; `OrderIntent` partial fills, limit-price / `minFill` / remainder-inflation rejections, final fill, and cancel; plus end-to-end execution of `OracleStream`, `MarginMath`, `StatePacket`, `LinearVault`, and `CovenantGuards`. |
+| Cross-language Taproot parity | `pnpm test` + `pnpm test:vm` | Byte-for-byte identical P2TR `pkScript` hex across all 8 native contracts between Go `arkd-signer` and TypeScript `@arkade-os/derivatives-sdk` (`golden_native_pkscripts.json`). |
+| Pricing, Greeks & margin math | `pnpm --filter @arkade-os/derivatives-pricing test` | Exact payoff bounds across all bilateral and series kinds, multi-holder floor-both-sides solvency over arbitrary splits, `kind 1` static replication convergence, central finite-difference Greeks with skew, Deribit surface/forward interpolation, non-negative APR floors, M2 quote-ranking spoof rejections, and Go-matched `MarginMath` inverse/linear PnL, funding, liquidation, and bounty vectors. |
+| Adversarial SDK, audit & primitives | `pnpm --filter @arkade-os/derivatives-sdk test` | `OperatorKeyTweak` (`arkadetweak`) attachment, `cancelCltv` lockTime/sequence on `arkTx` + checkpoint, checkpoint-bound `ArkadeTapSighash` signing, C1 & Case E genesis audit rejections, Cases A–D + mainnet 5-key pinning + Satora VHTLC checks, plus `OracleStream` digests/quorum, `StatePacket` codec & bilateral signatures, and `OrderIntent` partial/full/institutional/cancel builders. |
 | Oracle quorum & keeper ops | `pnpm --filter @arkade-os/derivatives-infra test` | Mainnet 6-key startup guards, HTTPS alert deduplication, live 3-oracle HTTP quorum convergence + split-view equivocation HTTP `409` halt, and `SeriesRenewalKeeper` separated vault/lane batching with per-leg fallback and urgent alerts. |
 
 ---

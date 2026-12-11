@@ -5,6 +5,7 @@ import {
   ALL_CONTRACT_ARTIFACTS,
   OPTION_INTENT_ARTIFACT,
   OPTION_VAULT_ARTIFACT,
+  ORDER_INTENT_ARTIFACT,
   SERIES_EXIT_INTENT_ARTIFACT,
   SERIES_GENESIS_VAULT_ARTIFACT,
   SERIES_MINT_ARTIFACT,
@@ -12,9 +13,9 @@ import {
   SERIES_VAULT_ARTIFACT,
 } from "./index.js";
 
-test("all 7 native arkd v0.2 contract artifacts expose valid hashes and single-operator leaves", () => {
+test("all 8 native arkd v0.2 contract artifacts expose valid hashes and single-operator leaves", () => {
   const entries = Object.entries(ALL_CONTRACT_ARTIFACTS);
-  assert.equal(entries.length, 7);
+  assert.equal(entries.length, 8);
 
   for (const [name, artifact] of entries) {
     assert.equal(artifact.formatVersion, 1, `${name} formatVersion`);
@@ -40,6 +41,7 @@ test("all 7 native arkd v0.2 contract artifacts expose valid hashes and single-o
     SERIES_GENESIS_VAULT_ARTIFACT,
     SERIES_OPEN_INTENT_ARTIFACT,
     SERIES_EXIT_INTENT_ARTIFACT,
+    ORDER_INTENT_ARTIFACT,
   ]) {
     const uni = a.functions.find((f) => f.name === "unilateral");
     assert.ok(uni, `${a.contractName} unilateral`);

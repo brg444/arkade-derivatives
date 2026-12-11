@@ -1,0 +1,91 @@
+pragma arkade ^0.2.0;
+
+// Reusable Arkade Asset-margined (linear) vault accounting primitives.
+// Enables linear USD-margined options, futures, perpetuals, and prediction markets
+// backed by a native Arkade asset (e.g. USDT-W / Arkade USD) + 330-sat carrier.
+library LinearVault {
+  const int DUST_CARRIER = 330;
+
+  // Verify the current vault input holds only `marginAsset` with balance >= `minAmount` and return exact locked units.
+  function requireAssetLocked(AssetId marginAsset, int minAmount) int {
+    require(minAmount > 0, "minAmount");
+    require(tx.inputs[this.activeInputIndex].assets.length == 1, "single margin asset");
+    int locked = tx.inputs[this.activeInputIndex].assets.lookup(marginAsset);
+    require(locked >= minAmount, "short margin asset");
+    return locked;
+  }
+
+  // Enforce exact 2-way settlement split of `totalLocked` marginAsset units between `scriptA` and `scriptB`.
+  // Every asset-bearing output must carry >= `minCarrier` sats and hold exclusively `marginAsset`.
+  function requireAssetSplit(
+    AssetId marginAsset,
+    int totalLocked,
+    int payoutA,
+    ScriptPubKey scriptA,
+    ScriptPubKey scriptB,
+    int minCarrier
+  ) {
+    require(totalLocked > 0, "totalLocked");
+    require(payoutA >= 0 && payoutA <= totalLocked, "payoutA bounds");
+    require(minCarrier >= DUST_CARRIER, "minCarrier");
+
+    int payoutB = totalLocked - payoutA;
+    let out0Script = tx.outputs[0].script;
+    require(tx.outputs[0].value >= minCarrier, "carrier 0");
+    require(tx.outputs[0].assets.length == 1, "single asset 0");
+    int out0Amt = tx.outputs[0].assets.lookup(marginAsset);
+
+    if (payoutA > 0 && payoutB > 0) {
+      require(out0Script == scriptA, "script A");
+      require(out0Amt >= payoutA, "amount A");
+
+      require(tx.outputs[1].script == scriptB, "script B");
+      require(tx.outputs[1].value >= minCarrier, "carrier B");
+      require(tx.outputs[1].assets.length == 1, "single asset B");
+      require(tx.outputs[1].assets.lookup(marginAsset) >= payoutB, "amount B");
+    }
+    if (payoutA == 0) {
+      require(out0Script == scriptB, "script B all");
+      require(out0Amt >= totalLocked, "amount B all");
+    }
+    if (payoutB == 0 && payoutA > 0) {
+      require(out0Script == scriptA, "script A all");
+      require(out0Amt >= totalLocked, "amount A all");
+    }
+  }
+
+  // Enforce exact partial withdrawal/burn remainder on an asset-margined vault at `outputs[outIdx]`.
+  function requireAssetRemainder(
+    AssetId marginAsset,
+    ScriptPubKey vaultScript,
+    int totalLocked,
+    int withdrawn,
+    int outIdx,
+    int minCarrier
+  ) {
+    require(totalLocked > 0 && withdrawn > 0 && withdrawn <= totalLocked, "withdraw bounds");
+    require(minCarrier >= DUST_CARRIER, "minCarrier");
+    int rem = totalLocked - withdrawn;
+    if (rem > 0) {
+      require(tx.outputs[outIdx].script == vaultScript, "vault rem script");
+      require(tx.outputs[outIdx].value >= minCarrier, "vault rem carrier");
+      require(tx.outputs[outIdx].assets.length == 1, "vault rem single asset");
+      require(tx.outputs[outIdx].assets.lookup(marginAsset) >= rem, "vault rem amount");
+    }
+  }
+
+  // Enforce single-cosigner batch renewal preserving script, carrier value, and exact pinned `marginAsset`.
+  function requireAssetReboard(AssetId marginAsset) {
+    require(tx.version == 2, "intent only");
+    require(tx.proof.field("type") == "register", "register proof");
+    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+    require(this.activeInputIndex >= 1, "intent input");
+    require(tx.inputs[this.activeInputIndex].assets.length == 1, "single margin asset");
+    require(tx.inputs[this.activeInputIndex].assets.lookup(marginAsset) > 0, "margin asset present");
+    require(
+      this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
+      "linear reboard tunnel"
+    );
+  }
+}

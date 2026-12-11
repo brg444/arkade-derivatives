@@ -4,9 +4,16 @@ import test from "node:test";
 import {
   bilateralHolderPayoff,
   bilateralSettlementOutputs,
+  clampEquity,
   computeNclLoanTerms,
   forwardCentsForExpiry,
+  FUNDING_BIAS,
+  fundingPayment,
   interpolateSurfaceVol,
+  inversePnlSats,
+  isLiquidatable,
+  linearPnlUnits,
+  liquidationBounty,
   optionFairFraction,
   optionGreeks,
   parseDeribitFuturesCurve,
@@ -346,4 +353,83 @@ test("multi-MM quote ranking rejects mismatched seriesId, sizes, and expired quo
     { seriesId: "s1", longQtySats: 4_400_000n, nowSec },
   );
   assert.deepEqual(cashlessRanked.map((q) => q.quoteId), ["honest"]);
+});
+
+test("MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, liquidation, and bounty vectors", () => {
+  // 1. Inverse (Bitcoin-margined) liquidation vector matching Go `TestPrimitivesLibrariesNativeVM`:
+  //    $10,000 long entered at $60,000, mark drops to $52,950.25 -> pnl = -2,218,986 sats
+  const longPnl = inversePnlSats({
+    isLong: true,
+    sizeUsdCents: 1_000_000n,
+    entryCents: 6_000_000n,
+    markCents: 5_295_025n,
+  });
+  const shortPnl = inversePnlSats({
+    isLong: false,
+    sizeUsdCents: 1_000_000n,
+    entryCents: 6_000_000n,
+    markCents: 5_295_025n,
+  });
+  assert.equal(longPnl, -2_218_986n);
+  assert.equal(longPnl + shortPnl, 0n, "inverse PnL must be strictly zero-sum");
+
+  const equity = clampEquity({
+    collateral: 3_000_000n,
+    pnl: longPnl,
+    fundingOwed: 0n,
+    maxPayout: 3_000_000n,
+  });
+  assert.equal(equity, 781_014n);
+  // Notional at mark = 1_000_000 * 1e8 / 5_295_025 = 18_885_652 sats; 5% maint = ceil(944282.6) = 944_283 sats
+  assert.equal(isLiquidatable({ equity, notionalUnits: 18_885_652n, maintenanceMarginBps: 500n }), true);
+  assert.equal(isLiquidatable({ equity: 944_284n, notionalUnits: 18_885_652n, maintenanceMarginBps: 500n }), false);
+  assert.equal(
+    liquidationBounty({ locked: 3_000_000n, remainingEquity: equity, keeperBountyBps: 100n }),
+    30_000n,
+  );
+  // Dust folding zeroes bounties at or below minDust (330 sats) and caps by remainingEquity
+  assert.equal(liquidationBounty({ locked: 30_000n, remainingEquity: 30_000n, keeperBountyBps: 100n }), 0n);
+  assert.equal(liquidationBounty({ locked: 3_000_000n, remainingEquity: 500n, keeperBountyBps: 100n }), 500n);
+
+  // 2. Linear (USD-asset-margined) PnL + O(1) cumulative funding vector matching Go `settleLinearFromSignedState`:
+  //    1.0 Bitcoin long entered at $50,000, mark $55,000, 6-decimal USD (`usdScale = 10_000n`), +0.1% funding
+  const linLong = linearPnlUnits({
+    isLong: true,
+    sizeSats: 100_000_000n,
+    entryCents: 5_000_000n,
+    markCents: 5_500_000n,
+    usdScale: 10_000n,
+  });
+  const linShort = linearPnlUnits({
+    isLong: false,
+    sizeSats: 100_000_000n,
+    entryCents: 5_000_000n,
+    markCents: 5_500_000n,
+    usdScale: 10_000n,
+  });
+  assert.equal(linLong, 5_000_000_000n);
+  assert.equal(linLong + linShort, 0n, "linear PnL must be strictly zero-sum");
+
+  const fundCents = fundingPayment({
+    notionalUnits: 100_000_000n,
+    entryFundingIdx: FUNDING_BIAS,
+    currentFundingIdx: FUNDING_BIAS + 100_000n,
+  });
+  assert.equal(fundCents, 100_000n);
+  const payoutA = clampEquity({
+    collateral: 10_000_000_000n,
+    pnl: linLong,
+    fundingOwed: fundCents * 10_000n,
+    maxPayout: 20_000_000_000n,
+  });
+  assert.equal(payoutA, 14_000_000_000n);
+
+  // Clamp enforces [0, maxPayout] bounds strictly
+  assert.equal(clampEquity({ collateral: 1_000n, pnl: -5_000n, fundingOwed: 0n, maxPayout: 2_000n }), 0n);
+  assert.equal(clampEquity({ collateral: 1_000n, pnl: 5_000n, fundingOwed: 0n, maxPayout: 2_000n }), 2_000n);
+
+  // Out-of-range guards reject unsafe inputs
+  assert.throws(() => inversePnlSats({ isLong: true, sizeUsdCents: 0n, entryCents: 5_000_000n, markCents: 5_000_000n }));
+  assert.throws(() => fundingPayment({ notionalUnits: 100_000_000n, entryFundingIdx: 0n, currentFundingIdx: 2_000_000_000n }));
+  assert.throws(() => isLiquidatable({ equity: 100n, notionalUnits: 1_000n, maintenanceMarginBps: 10_000n }));
 });

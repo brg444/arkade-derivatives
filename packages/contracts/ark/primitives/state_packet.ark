@@ -1,0 +1,110 @@
+pragma arkade ^0.2.0;
+
+// Canonical 64-byte position-state packet codec (`packetType = 34`) for stateful Arkade vaults.
+//
+// Binary layout (8 x 8-byte little-endian script-num slots, fixed 64 bytes):
+//   [0..8)   version      (currently 1)
+//   [8..16)  mode         (0=inverse_short, 1=inverse_long, 2=linear_short, 3=linear_long)
+//   [16..24) seq          (monotonic state sequence >= 0)
+//   [24..32) size         (USD cents for inverse; sats for linear)
+//   [32..40) entryPrice   (USD cents per unit)
+//   [40..48) entryFunding (biased cumulative funding index >= 0)
+//   [48..56) collateral   (sats for inverse; margin asset units for linear)
+//   [56..64) maintBps     (maintenance margin threshold in bps, 1..9999)
+library StatePacket {
+  const int PACKET_TYPE = 34;
+  const int VERSION = 1;
+  const int BLOB_SIZE = 64;
+
+  function encode(
+    int mode,
+    int seq,
+    int size,
+    int entryPrice,
+    int entryFunding,
+    int collateral,
+    int maintBps
+  ) bytes {
+    require(mode >= 0 && mode <= 3, "state mode");
+    require(seq >= 0, "state seq");
+    require(size > 0, "state size");
+    require(entryPrice > 0, "state entryPrice");
+    require(entryFunding >= 0, "state entryFunding");
+    require(collateral >= 0, "state collateral");
+    require(maintBps > 0 && maintBps < 10000, "state maintBps");
+
+    return int2bytes(VERSION, 8)
+      + int2bytes(mode, 8)
+      + int2bytes(seq, 8)
+      + int2bytes(size, 8)
+      + int2bytes(entryPrice, 8)
+      + int2bytes(entryFunding, 8)
+      + int2bytes(collateral, 8)
+      + int2bytes(maintBps, 8);
+  }
+
+  function readSlot(bytes blob, int offset) int {
+    require(size(blob) == BLOB_SIZE, "state size");
+    return bytes2int(substr(blob, offset, 8));
+  }
+
+  function readVersion(bytes blob) int {
+    return readSlot(blob, 0);
+  }
+
+  function readMode(bytes blob) int {
+    return readSlot(blob, 8);
+  }
+
+  function readSeq(bytes blob) int {
+    return readSlot(blob, 16);
+  }
+
+  function readSize(bytes blob) int {
+    return readSlot(blob, 24);
+  }
+
+  function readEntryPrice(bytes blob) int {
+    return readSlot(blob, 32);
+  }
+
+  function readEntryFunding(bytes blob) int {
+    return readSlot(blob, 40);
+  }
+
+  function readCollateral(bytes blob) int {
+    return readSlot(blob, 48);
+  }
+
+  function readMaintBps(bytes blob) int {
+    return readSlot(blob, 56);
+  }
+
+  function stateDigest(bytes32 marketId, bytes blob) bytes32 {
+    require(size(blob) == BLOB_SIZE, "state size");
+    require(readVersion(blob) == VERSION, "state version");
+    return sha256(bytes("ARKADE-STATE") + marketId + blob);
+  }
+
+  // Require the current transaction's extension packet 34 to publish `expectedBlob` verbatim for indexers/keepers.
+  function requirePublished(bytes expectedBlob) {
+    require(size(expectedBlob) == BLOB_SIZE, "state size");
+    require(tx.packet.has(PACKET_TYPE), "missing state packet");
+    require(tx.packet(PACKET_TYPE) == expectedBlob, "state packet mismatch");
+  }
+
+  // Verify a bilateral off-chain state snapshot co-signed by both parties (e.g. trader + LP).
+  function verifySignedState(
+    bytes32 marketId,
+    bytes blob,
+    pubkey pkA,
+    signature sigA,
+    pubkey pkB,
+    signature sigB
+  ) {
+    require(pkA != pkB, "distinct parties");
+    bytes32 h = stateDigest(marketId, blob);
+    require(checkSigFromStack(sigA, pkA, h), "state sig A");
+    require(checkSigFromStack(sigB, pkB, h), "state sig B");
+  }
+}

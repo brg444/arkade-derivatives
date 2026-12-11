@@ -1,0 +1,202 @@
+pragma arkade ^0.2.0;
+
+import "./covenant_guards.ark";
+
+// Generic atomic RFQ / limit-order escrow primitive (`OrderIntent`) supporting all 4 rail pairs:
+//   - Pure Bitcoin -> Pure Bitcoin       (inIsAsset = 0, outIsAsset = 0)
+//   - Pure Bitcoin -> Arkade Asset       (inIsAsset = 0, outIsAsset = 1)
+//   - Arkade Asset -> Pure Bitcoin       (inIsAsset = 1, outIsAsset = 0)
+//   - Arkade Asset -> Arkade Asset       (inIsAsset = 1, outIsAsset = 1)
+//
+// Supports both Fill-or-Kill (`allowPartial = 0`) and pro-rata Partial Fills (`allowPartial = 1`)
+// where the unfilled remainder tunnels recursively back into the same `OrderIntent` script at the
+// exact original limit price (`outPaid * totalIn >= minTotalOut * fillIn`), with anti-dust-spam `minFill`.
+contract OrderIntent(
+  pubkey userPk,
+  ScriptPubKey userScript,
+  AssetId inAsset,
+  int inIsAsset,
+  int totalIn,
+  AssetId outAsset,
+  int outIsAsset,
+  int minTotalOut,
+  int allowPartial,
+  int minFill,
+  int deadline
+) {
+  const int DUST = 330;
+  const int MAX_FOK_UNITS = 1000000000000000; // 10^15 ($1B in 6-decimal USD assets) for Fill-or-Kill (no multiply)
+  const int MAX_PARTIAL_UNITS = 3000000000;   // 3*10^9 so outPaid * totalIn <= 9*10^18 < int64 max on partial fills
+
+  private function validateConfig() {
+    require(inIsAsset == 0 || inIsAsset == 1, "inIsAsset");
+    require(outIsAsset == 0 || outIsAsset == 1, "outIsAsset");
+    require(allowPartial == 0 || allowPartial == 1, "allowPartial");
+    int unitCap = MAX_FOK_UNITS;
+    if (allowPartial == 1) {
+      unitCap = MAX_PARTIAL_UNITS;
+    }
+    require(totalIn > 0 && totalIn <= unitCap, "totalIn");
+    require(minTotalOut > 0 && minTotalOut <= unitCap, "minTotalOut");
+    require(minFill > 0 && minFill <= totalIn, "minFill");
+    if (inIsAsset == 0) {
+      require(totalIn > DUST, "btc totalIn dust");
+    }
+    if (outIsAsset == 0) {
+      require(minTotalOut > DUST, "btc minOut dust");
+    }
+    if (inIsAsset == 1 && outIsAsset == 1) {
+      require(inAsset != outAsset, "distinct assets");
+    }
+  }
+
+  // Full fill (or final fill of the remaining balance after one or more partial fills).
+  @allow(unsigned-spend-path, "permissionless atomic order fill constrained to exact userScript limit price before deadline")
+  function fill() {
+    require(this.activeInputIndex == 0, "order is input 0");
+    require(tx.version == 3, "v3 tx");
+    require(!checkTime(deadline), "expired");
+    validateConfig();
+
+    int locked = tx.input.current.value;
+    int availIn = locked;
+    int extraUserSats = 0;
+
+    if (inIsAsset == 1) {
+      require(tx.inputs[this.activeInputIndex].assets.length == 1, "single in asset");
+      availIn = tx.inputs[this.activeInputIndex].assets.lookup(inAsset);
+      require(availIn > 0 && availIn <= totalIn, "avail in asset");
+      // Always return 100% of maker's carrier sats on asset-funded orders (zero maker carrier theft).
+      extraUserSats = locked;
+    } else {
+      require(tx.inputs[this.activeInputIndex].assets.length == 0, "pure btc in");
+      if (allowPartial == 0) {
+        require(locked >= totalIn, "short btc in");
+        availIn = totalIn;
+        extraUserSats = locked - totalIn;
+      } else {
+        require(locked > DUST && locked <= totalIn, "avail btc in");
+        availIn = locked;
+      }
+    }
+
+    if (allowPartial == 0) {
+      require(availIn == totalIn, "fok exact in");
+    }
+
+    require(tx.outputs[0].script == userScript, "user script");
+    if (outIsAsset == 0) {
+      require(tx.outputs[0].assets.length == 0, "pure btc out");
+      int paidBtc = tx.outputs[0].value - extraUserSats;
+      if (allowPartial == 0) {
+        require(paidBtc > DUST && paidBtc <= MAX_FOK_UNITS, "paid btc bounds");
+        require(paidBtc >= minTotalOut, "min btc out");
+      } else {
+        require(paidBtc > DUST && paidBtc <= MAX_PARTIAL_UNITS, "paid btc bounds");
+        require(paidBtc * totalIn >= minTotalOut * availIn, "limit btc price");
+      }
+    } else {
+      int minCarrier = extraUserSats;
+      if (minCarrier < DUST) {
+        minCarrier = DUST;
+      }
+      require(tx.outputs[0].value >= minCarrier, "out asset carrier");
+      require(tx.outputs[0].assets.length == 1, "single out asset");
+      int paidAsset = tx.outputs[0].assets.lookup(outAsset);
+      if (allowPartial == 0) {
+        require(paidAsset > 0 && paidAsset <= MAX_FOK_UNITS, "paid asset bounds");
+        require(paidAsset >= minTotalOut, "min asset out");
+      } else {
+        require(paidAsset > 0 && paidAsset <= MAX_PARTIAL_UNITS, "paid asset bounds");
+        require(paidAsset * totalIn >= minTotalOut * availIn, "limit asset price");
+      }
+    }
+  }
+
+  // Pro-rata partial fill: pays `outputs[0]` to `userScript` at >= limit price and tunnels
+  // the exact unfilled remainder back into `tx.input.current.script` at `outputs[1]`.
+  @allow(unsigned-spend-path, "permissionless pro-rata partial fill preserving exact limit price and tunneling remainder to self")
+  function partialFill(int fillIn) {
+    require(this.activeInputIndex == 0, "order is input 0");
+    require(tx.version == 3, "v3 tx");
+    require(!checkTime(deadline), "expired");
+    validateConfig();
+    require(allowPartial == 1, "partial disabled");
+    require(fillIn >= minFill && fillIn <= MAX_PARTIAL_UNITS, "fillIn bounds");
+
+    int locked = tx.input.current.value;
+    int availIn = locked;
+    if (inIsAsset == 1) {
+      require(tx.inputs[this.activeInputIndex].assets.length == 1, "single in asset");
+      availIn = tx.inputs[this.activeInputIndex].assets.lookup(inAsset);
+      require(availIn <= totalIn, "avail in cap");
+    } else {
+      require(tx.inputs[this.activeInputIndex].assets.length == 0, "pure btc in");
+      require(availIn <= totalIn, "avail btc cap");
+    }
+
+    int remIn = availIn - fillIn;
+    require(remIn > 0, "use fill for full");
+
+    // Output 1: unfilled remainder tunneled recursively back into this exact OrderIntent script.
+    // Exact `== remIn` prevents a taker from inflating remainder above `totalIn` to grief future fills.
+    require(tx.outputs[1].script == tx.input.current.script, "rem self script");
+    int remCarrierSats = 0;
+    if (inIsAsset == 1) {
+      require(tx.outputs[1].value >= DUST, "rem asset carrier");
+      require(tx.outputs[1].value <= locked, "rem carrier cap");
+      require(tx.outputs[1].assets.length == 1, "rem single asset");
+      require(tx.outputs[1].assets.lookup(inAsset) == remIn, "rem asset exact");
+      remCarrierSats = tx.outputs[1].value;
+    } else {
+      require(remIn > DUST, "rem btc dust");
+      require(tx.outputs[1].value == remIn, "rem btc exact");
+      require(tx.outputs[1].assets.length == 0, "rem pure btc");
+    }
+
+    // Output 0: pro-rata payout to userScript preserving limit price (`outPaid * totalIn >= minTotalOut * fillIn`).
+    require(tx.outputs[0].script == userScript, "user script");
+    int returnedMakerSats = 0;
+    if (inIsAsset == 1) {
+      returnedMakerSats = locked - remCarrierSats;
+    }
+    if (outIsAsset == 0) {
+      require(tx.outputs[0].assets.length == 0, "pure btc out");
+      int paidBtc = tx.outputs[0].value - returnedMakerSats;
+      require(paidBtc > DUST && paidBtc <= MAX_PARTIAL_UNITS, "paid btc bounds");
+      require(paidBtc * totalIn >= minTotalOut * fillIn, "partial btc price");
+    } else {
+      int minCarrier = returnedMakerSats;
+      if (minCarrier < DUST) {
+        minCarrier = DUST;
+      }
+      require(tx.outputs[0].value >= minCarrier, "out asset carrier");
+      require(tx.outputs[0].assets.length == 1, "single out asset");
+      int paidAsset = tx.outputs[0].assets.lookup(outAsset);
+      require(paidAsset > 0 && paidAsset <= MAX_PARTIAL_UNITS, "paid asset bounds");
+      require(paidAsset * totalIn >= minTotalOut * fillIn, "partial asset price");
+    }
+  }
+
+  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
+  @allow(output-value-unchecked, "CovenantGuards.requireRefundTunnel uses OP_TUNNEL({ value: true, assets: true })")
+  function cancel() {
+    CovenantGuards.requireRefundTunnel(userScript, deadline);
+  }
+
+  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
+  @allow(output-value-unchecked, "CovenantGuards.requireRefundTunnel uses OP_TUNNEL({ value: true, assets: true })")
+  function cancelAuto() {
+    CovenantGuards.requireRefundTunnel(userScript, deadline);
+  }
+
+  function cancelCltv(signature opSig) tapscript {
+    require(after(deadline));
+    require(checkSig(opSig, tweak(operator, cancelAuto)));
+  }
+
+  function unilateral(signature userSig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkSig(userSig, userPk));
+  }
+}

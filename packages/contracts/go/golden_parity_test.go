@@ -18,6 +18,7 @@ type goldenVectorFile struct {
 	SeriesMint         string `json:"SeriesMint"`
 	SeriesOpenIntent   string `json:"SeriesOpenIntent"`
 	SeriesExitIntent   string `json:"SeriesExitIntent"`
+	OrderIntent        string `json:"OrderIntent"`
 }
 
 // TestGoldenNativeTaprootParity compiles all 7 native arkd v0.2 contracts from a fixed
@@ -189,6 +190,29 @@ func TestGoldenNativeTaprootParity(t *testing.T) {
 		"deadline":           int64Bytes(deadline),
 	}, cfg)
 
+	// 8. OrderIntent (generic partial-fill Bitcoin -> USD order primitive)
+	dummyAsset, err := asset.NewAssetId("0000000000000000000000000000000000000000000000000000000000000001", 0)
+	if err != nil {
+		t.Fatalf("dummyAsset: %v", err)
+	}
+	oiArt := loadArtifact(t, "order_intent.artifact.json")
+	orderIntent := compileArtifact(t, oiArt, map[string][]byte{
+		"userPk":             xOnlyPub(holderPriv),
+		"userScript.program": holderOutKey,
+		"userScript.version": int64Bytes(1),
+		"inAsset.txid":       dummyAsset.Txid[:],
+		"inAsset.gidx":       int64Bytes(0),
+		"inIsAsset":          int64Bytes(0),
+		"totalIn":            int64Bytes(100_000),
+		"outAsset.txid":      usdAsset.Txid[:],
+		"outAsset.gidx":      int64Bytes(0),
+		"outIsAsset":         int64Bytes(1),
+		"minTotalOut":        int64Bytes(200_000),
+		"allowPartial":       int64Bytes(1),
+		"minFill":            int64Bytes(10_000),
+		"deadline":           int64Bytes(deadline),
+	}, cfg)
+
 	got := goldenVectorFile{
 		OptionVault:        hex.EncodeToString(optionVault.pkScript),
 		OptionIntent:       hex.EncodeToString(optionIntent.pkScript),
@@ -197,6 +221,7 @@ func TestGoldenNativeTaprootParity(t *testing.T) {
 		SeriesMint:         hex.EncodeToString(seriesMint.pkScript),
 		SeriesOpenIntent:   hex.EncodeToString(seriesOpenIntent.pkScript),
 		SeriesExitIntent:   hex.EncodeToString(seriesExitIntent.pkScript),
+		OrderIntent:        hex.EncodeToString(orderIntent.pkScript),
 	}
 
 	goldenPath := filepath.Join("golden_native_pkscripts.json")

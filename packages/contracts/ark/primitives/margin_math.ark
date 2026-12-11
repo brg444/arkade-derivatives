@@ -1,0 +1,96 @@
+pragma arkade ^0.2.0;
+
+// Overflow-safe 64-bit integer margin, PnL, funding, and liquidation math primitives
+// supporting both inverse (Bitcoin-margined) and linear (USD-asset-margined) leveraged vaults.
+library MarginMath {
+  const int SATS_PER_BTC = 100000000;
+  const int FUNDING_SCALE = 100000000; // 1e-8 fractional notional per index unit
+  const int BPS_DENOM = 10000;
+  const int PRICE_MAX = 1000000000;
+  const int SIZE_USD_CENTS_MAX = 10000000000; // $100,000,000 max single-position inverse notional (10^10 * 10^8 = 10^18 < 2^63)
+  const int SIZE_SATS_MAX = 1000000000;       // 10 Bitcoin max linear notional (10^9 * 10^9 = 10^18 < 2^63)
+  const int FUNDING_DELTA_MAX = 1000000000;   // +/- 1000% max cumulative funding delta (10^9 * 10^9 = 10^18 < 2^63)
+
+  // Inverse (Bitcoin-margined) unrealized PnL in satoshis:
+  //   Long:  floor(sizeUsdCents * 1e8 / entryCents) - floor(sizeUsdCents * 1e8 / markCents)
+  //   Short: floor(sizeUsdCents * 1e8 / markCents)  - floor(sizeUsdCents * 1e8 / entryCents)
+  // Strictly zero-sum (`longPnl + shortPnl == 0`) with zero signed 64-bit overflow.
+  function inversePnlSats(bool isLong, int sizeUsdCents, int entryCents, int markCents) int {
+    require(sizeUsdCents > 0 && sizeUsdCents <= SIZE_USD_CENTS_MAX, "size bounds");
+    require(entryCents > 0 && entryCents <= PRICE_MAX, "entry bounds");
+    require(markCents > 0 && markCents <= PRICE_MAX, "mark bounds");
+
+    int entrySats = sizeUsdCents * SATS_PER_BTC / entryCents;
+    int markSats = sizeUsdCents * SATS_PER_BTC / markCents;
+    if (isLong) {
+      return entrySats - markSats;
+    }
+    return markSats - entrySats;
+  }
+
+  // Linear (USD-asset-margined) unrealized PnL in USD asset atomic units:
+  //   `usdScale = 10^(decimals - 2)` (e.g. `1` for cents, `10000` for 6-decimal USDT/USDC).
+  //   Long:  trunc(sizeSats * (markCents - entryCents) / 1e8) * usdScale
+  //   Short: -longPnl
+  function linearPnlUnits(bool isLong, int sizeSats, int entryCents, int markCents, int usdScale) int {
+    require(sizeSats > 0 && sizeSats <= SIZE_SATS_MAX, "sizeSats bounds");
+    require(entryCents > 0 && entryCents <= PRICE_MAX, "entry bounds");
+    require(markCents > 0 && markCents <= PRICE_MAX, "mark bounds");
+    require(usdScale >= 1 && usdScale <= 1000000, "usdScale bounds");
+
+    int diff = markCents - entryCents;
+    int pnlCents = sizeSats * diff / SATS_PER_BTC;
+    int pnlUnits = pnlCents * usdScale;
+    if (isLong) {
+      return pnlUnits;
+    }
+    return 0 - pnlUnits;
+  }
+
+  // O(1) cumulative funding payment owed by a position (positive = position pays; negative = position receives).
+  function fundingPayment(int notionalUnits, int entryFundingIdx, int currentFundingIdx) int {
+    require(notionalUnits > 0 && notionalUnits <= SIZE_SATS_MAX, "notional bounds");
+    int delta = currentFundingIdx - entryFundingIdx;
+    require(delta >= 0 - FUNDING_DELTA_MAX && delta <= FUNDING_DELTA_MAX, "funding delta bounds");
+    return notionalUnits * delta / FUNDING_SCALE;
+  }
+
+  // Compute remaining position equity clamped strictly to `[0, maxPayout]` so a vault can never underflow or overpay.
+  function clampEquity(int collateral, int pnl, int fundingOwed, int maxPayout) int {
+    require(collateral >= 0, "collateral");
+    require(maxPayout >= 0, "maxPayout");
+    int eq = collateral + pnl - fundingOwed;
+    if (eq < 0) {
+      return 0;
+    }
+    if (eq > maxPayout) {
+      return maxPayout;
+    }
+    return eq;
+  }
+
+  // True when position equity falls at or below maintenance margin (`ceil(notionalUnits * maintenanceMarginBps / 10000)`).
+  function isLiquidatable(int equity, int notionalUnits, int maintenanceMarginBps) bool {
+    require(notionalUnits > 0 && notionalUnits <= SIZE_USD_CENTS_MAX, "notional bounds");
+    require(maintenanceMarginBps > 0 && maintenanceMarginBps < BPS_DENOM, "maint bps");
+    int req = (notionalUnits * maintenanceMarginBps + (BPS_DENOM - 1)) / BPS_DENOM;
+    return equity <= req;
+  }
+
+  // Deterministic keeper liquidation bounty capped by `remainingEquity` and folded to 0 if at or below `minDust`.
+  function liquidationBounty(int locked, int remainingEquity, int keeperBountyBps, int minDust) int {
+    require(locked > 0 && locked <= 4000000000000000, "locked");
+    require(remainingEquity >= 0 && remainingEquity <= locked, "equity bounds");
+    require(keeperBountyBps >= 0 && keeperBountyBps <= 2000, "bounty bps");
+    require(minDust >= 0, "minDust");
+
+    int bounty = locked * keeperBountyBps / BPS_DENOM;
+    if (bounty > remainingEquity) {
+      bounty = remainingEquity;
+    }
+    if (bounty <= minDust) {
+      return 0;
+    }
+    return bounty;
+  }
+}

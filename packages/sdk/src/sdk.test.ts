@@ -16,12 +16,16 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
   bindBilateralOption,
+  bindOrderIntent,
   bindSeries,
   bindSeriesExitIntent,
   bindSeriesGenesisVault,
   bindSeriesOpenIntent,
   buildOptionClose,
   buildOptionIntentCancel,
+  buildOrderCancel,
+  buildOrderFill,
+  buildOrderPartialFill,
   buildSeriesAtomicOpen,
   buildSeriesExitFill,
   buildSeriesGenesisOutputs,
@@ -33,13 +37,26 @@ import {
   btcUsdFixDigest,
   bytesToHex,
   CARRIER_SATS,
+  decodePositionState,
+  encodePositionState,
   formatSeriesSymbol,
+  freshMarkDigest,
+  fundingIndexDigest,
   localDiaFeed,
+  marketId,
+  POSITION_MODE_LINEAR_LONG,
+  positionStateExtensionPacket,
   requiredOpenIntentFundingSats,
   seriesId,
   signOptionClose,
+  signPositionState,
   signSeriesGenesisBind,
+  STATE_PACKET_BYTES,
+  STATE_PACKET_TYPE,
+  symbolHash,
   VerificationError,
+  verifyPositionStateSigs,
+  verifyQuorum2of3,
   verifySeriesDescriptor,
   verifySeriesExitQuote,
   verifySeriesGenesis,
@@ -99,7 +116,7 @@ function testCheckpoint(): CSVMultisigTapscript.Type {
   });
 }
 
-test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 7 contracts", () => {
+test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts", () => {
   const goldenPath = new URL("../../contracts/go/golden_native_pkscripts.json", import.meta.url);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
 
@@ -174,6 +191,19 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
     exitDelay: 2_048n,
   });
 
+  const orderIntent = bindOrderIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 200_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
   assert.equal(bytesToHex(option.vaultPkScript), golden.OptionVault, "OptionVault pkScript mismatch");
   assert.equal(bytesToHex(option.intentPkScript), golden.OptionIntent, "OptionIntent pkScript mismatch");
   assert.equal(bytesToHex(genVault.pkScript), golden.SeriesGenesisVault, "SeriesGenesisVault pkScript mismatch");
@@ -181,6 +211,7 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
   assert.equal(bytesToHex(series.mintPkScript), golden.SeriesMint, "SeriesMint pkScript mismatch");
   assert.equal(bytesToHex(openIntent.intentPkScript), golden.SeriesOpenIntent, "SeriesOpenIntent pkScript mismatch");
   assert.equal(bytesToHex(exitIntent.intentPkScript), golden.SeriesExitIntent, "SeriesExitIntent pkScript mismatch");
+  assert.equal(bytesToHex(orderIntent.orderPkScript), golden.OrderIntent, "OrderIntent pkScript mismatch");
 });
 
 test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence", async () => {
@@ -881,4 +912,178 @@ test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, 
     nowSec,
   });
   assert.equal(verifiedExit.repayUsdCents, 101_500n);
+});
+
+test("low-level primitives: OracleStream digests, StatePacket codec & bilateral sigs, and OrderIntent partial/full/cancel flows", () => {
+  const cp = testCheckpoint();
+
+  // 1. OracleStream: BTC/USD symbolHash matches Go DIA Keccak-256 constant + 2-of-3 quorum verification
+  const btcSym = symbolHash("BTC/USD");
+  assert.equal(
+    bytesToHex(btcSym),
+    "ee62665949c883f9e0f6f002eac32e00bd59dfe6c34e92a91c37d6a8322d6489",
+  );
+  const mkt = marketId("BTC-USD-PERP");
+  assert.equal(mkt.length, 32);
+
+  const markDigest = freshMarkDigest({ symbolHash: btcSym, cents: 5_295_025n, time: 1_750_000_100n });
+  const markSigA = schnorr.sign(markDigest, privFromByte(0x04));
+  const markSigC = schnorr.sign(markDigest, privFromByte(0x06));
+  const oracles = [ORACLE_A_KEY, ORACLE_B_KEY, ORACLE_C_KEY] as const;
+  assert.equal(
+    verifyQuorum2of3({
+      digest: markDigest,
+      oracles,
+      quorum: [{ idx: 2, sig: markSigC }, { idx: 0, sig: markSigA }],
+    }),
+    true,
+  );
+  // Duplicate oracle index must fail quorum check
+  assert.equal(
+    verifyQuorum2of3({
+      digest: markDigest,
+      oracles,
+      quorum: [{ idx: 0, sig: markSigA }, { idx: 0, sig: markSigA }],
+    }),
+    false,
+  );
+
+  const fundDigest = fundingIndexDigest({
+    marketId: mkt,
+    epoch: 42n,
+    markCents: 5_500_000n,
+    cumFundingLong: 1_000_000_100_000n,
+    cumFundingShort: 999_999_000_000n,
+    time: 1_750_000_100n,
+  });
+  const fundSigB = schnorr.sign(fundDigest, privFromByte(0x05));
+  const fundSigC = schnorr.sign(fundDigest, privFromByte(0x06));
+  assert.equal(
+    verifyQuorum2of3({
+      digest: fundDigest,
+      oracles,
+      quorum: [{ idx: 1, sig: fundSigB }, { idx: 2, sig: fundSigC }],
+    }),
+    true,
+  );
+
+  // 2. StatePacket: canonical 64-byte codec, bilateral signing, and extension packet(34)
+  const state = {
+    mode: POSITION_MODE_LINEAR_LONG,
+    seq: 7n,
+    size: 100_000_000n,
+    entryPrice: 5_000_000n,
+    entryFunding: 1_000_000_000_000n,
+    collateral: 10_000_000_000n,
+    maintBps: 500n,
+  };
+  const blob = encodePositionState(state);
+  assert.equal(blob.length, STATE_PACKET_BYTES);
+  const decoded = decodePositionState(blob);
+  assert.deepEqual(decoded, { version: 1n, ...state });
+
+  const sigW = signPositionState(mkt, blob, privFromByte(0x02));
+  const sigH = signPositionState(mkt, blob, privFromByte(0x03));
+  assert.equal(
+    verifyPositionStateSigs({ marketId: mkt, blob, pkA: WRITER_KEY, sigA: sigW, pkB: HOLDER_KEY, sigB: sigH }),
+    true,
+  );
+  // Same pubkey on both sides must be rejected
+  assert.equal(
+    verifyPositionStateSigs({ marketId: mkt, blob, pkA: WRITER_KEY, sigA: sigW, pkB: WRITER_KEY, sigB: sigW }),
+    false,
+  );
+
+  const extPkt = positionStateExtensionPacket(state);
+  assert.equal(extPkt.type(), STATE_PACKET_TYPE);
+  assert.deepEqual(extPkt.serialize(), blob);
+
+  // 3. OrderIntent: partialFill -> final fill -> cancelCltv on BTC -> USD Asset order
+  const order = bindOrderIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 200_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline: DEADLINE,
+  });
+  const takerDefault = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const takerSpend = {
+    coin: { txid: "91".repeat(32), vout: 0, value: CARRIER_SATS, prevTx: dummyPrevTx(takerDefault.pkScript, CARRIER_SATS) },
+    tapLeafScript: takerDefault.forfeit(),
+    tapTree: takerDefault.encode(),
+  };
+
+  // Partial fill 40,000 sats -> 80,000 USD units; 60,000 sats tunneled to self
+  const partialBuilt = buildOrderPartialFill({
+    order,
+    orderCoin: { txid: "90".repeat(32), vout: 0, value: 100_000n, prevTx: dummyPrevTx(order.orderPkScript, 100_000n) },
+    fillIn: 40_000n,
+    takerSpends: [takerSpend],
+    takerReceivePkScript: takerDefault.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 80_000n }],
+    checkpoint: cp,
+  });
+  assert.equal(partialBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(partialBuilt.arkTx.getOutput(1).amount, 60_000n);
+  assert.deepEqual(partialBuilt.arkTx.getOutput(1).script, order.orderPkScript);
+  assert.equal(partialBuilt.arkTx.getOutput(2).amount, 40_000n);
+  assert.ok(getArkPsbtFields(partialBuilt.arkTx, 0, OperatorKeyTweak)[0]!.length >= 2);
+
+  // Final fill of remaining 60,000 sats -> 120,000 USD units
+  const finalBuilt = buildOrderFill({
+    order,
+    orderCoin: { txid: "92".repeat(32), vout: 1, value: 60_000n, prevTx: dummyPrevTx(order.orderPkScript, 60_000n) },
+    takerSpends: [takerSpend],
+    takerReceivePkScript: takerDefault.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 120_000n }],
+    checkpoint: cp,
+  });
+  assert.equal(finalBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(finalBuilt.arkTx.getOutput(1).amount, 60_000n);
+
+  // cancelCltv on OrderIntent sets lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
+  const cancelBuilt = buildOrderCancel({
+    order,
+    orderCoin: { txid: "92".repeat(32), vout: 1, value: 60_000n, prevTx: dummyPrevTx(order.orderPkScript, 60_000n) },
+    auto: true,
+    checkpoint: cp,
+  });
+  assert.equal(cancelBuilt.arkTx.lockTime, Number(DEADLINE));
+  assert.equal(cancelBuilt.checkpoints[0]!.lockTime, Number(DEADLINE));
+  assert.equal(cancelBuilt.arkTx.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelBuilt.checkpoints[0]!.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelBuilt.arkTx.getOutput(0).amount, 60_000n);
+
+  // 4. OrderIntent Asset -> Asset Fill-or-Kill at institutional size ($100,000 in 6-decimal USD = 1e11 units)
+  const longAssetId = asset.AssetId.create(GENESIS_TXID, 1).toString();
+  const instOrder = bindOrderIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n }, // 2 Bitcoin Long tokens
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 100_000_000_000n }, // $100,000 USDT
+    allowPartial: false,
+    deadline: DEADLINE,
+  });
+  const instFill = buildOrderFill({
+    order: instOrder,
+    orderCoin: {
+      txid: "93".repeat(32),
+      vout: 0,
+      value: CARRIER_SATS,
+      prevTx: dummyPrevTx(instOrder.orderPkScript, CARRIER_SATS),
+      assets: [{ assetId: longAssetId, amount: 200_000_000n }],
+    },
+    takerSpends: [takerSpend],
+    takerReceivePkScript: takerDefault.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 100_000_000_000n }],
+    checkpoint: cp,
+  });
+  assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
 });

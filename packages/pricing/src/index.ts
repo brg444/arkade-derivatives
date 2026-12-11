@@ -6,3 +6,4 @@ export * from "./greeks.js";
 export * from "./surface.js";
 export * from "./series-pricing.js";
 export * from "./ranking.js";
+export * from "./margin.js";

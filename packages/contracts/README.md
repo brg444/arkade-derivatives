@@ -17,6 +17,7 @@ Every contract compiles deterministically through `@arkade-os/compiler@0.2.0` wi
 | `SeriesVault` | Pooled Bitcoin collateral for a fungible series (`kind 0` Call/NCL, `kind 1` Inverse Put) | Pooled Bitcoin collateral | None (pure Bitcoin) |
 | `SeriesOpenIntent` | Atomic loan / series opening intent (Rail A Bitcoin or Rail B Arkade USD) | `>= collateral + 330` sats (borrower funds own Long carrier) | None (pure Bitcoin) |
 | `SeriesExitIntent` | Atomic early exit / early repayment intent | User carrier sats (`>= 330` sats) | Long tokens (+ optional Arkade USD for early repayment) |
+| `OrderIntent` | Generic 4-rail atomic RFQ / limit-order escrow (`BTC`/`Asset` in × `BTC`/`Asset` out, FOK or partial fills) | Order Bitcoin (`<= totalIn`) or maker carrier sats (`>= 330`) | None (pure Bitcoin give) or single `inAsset` (asset give) |
 
 ---
 
@@ -94,6 +95,33 @@ flowchart LR
 - **Borrower-funded carrier sats on `SeriesOpenIntent`:** `finalize()` requires `locked >= collateral + 330` and sends `locked - collateral` directly to the borrower's Long output (`vout 3`), eliminating market-maker dust subsidies on open while `SeriesExitIntent` returns 100% of the borrower's locked carrier sats (`minBtcOut + tx.input.current.value`) on exit.
 - **Generalized multi-holder solvency (`SeriesPayoffs`):** Supports both `kind = 0` (Call / Non-Callable Loan, uncapped or capped at `strike2 > strike1`) and `kind = 1` (Inverse Put / Put Spread, unlimited or bounded at `0 < strike2 < strike1`). Independent floor division on Long and Short payoffs guarantees `sum(longPayoff(qi)) + sum(shortPayoff(mj)) <= Q_total` for any token split at a single canonical price enforced by a **2-of-3 oracle quorum**.
 - **30-day 2-of-2 L1 emergency recovery:** `SeriesVault` and `SeriesMint` both require `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and two distinct guardian signatures (`backupPkA` + `backupPkB`) for L1 emergency sweeps.
+
+---
+
+## Low-Level Composable Primitives (`ark/primitives/`)
+
+Beyond fixed-expiry bilateral options and tokenized series, `ark/primitives/` ships six general-purpose building blocks so downstream protocols can compose perpetual swaps, leveraged futures, synthetic dollars, linear USD-margined options, or prediction markets without re-implementing core Arkade Script mechanics:
+
+| Primitive | File | Kind | Purpose |
+| :--- | :--- | :--- | :--- |
+| `OracleStream` | `ark/primitives/oracle_stream.ark` | Library | Generalized multi-symbol DIA EIP-712 print verification (`verifyDiaPrint(symbolHash, ...)`), reusable 2-of-3 BIP-340 quorum verification (`verifyQuorum2of3`), rolling fresh mark-price verification (`verifyFreshMark`, `time <= now <= time + maxAge`), and `O(1)` biased cumulative funding-index attestations (`verifyFundingIndex`). |
+| `MarginMath` | `ark/primitives/margin_math.ark` | Library | Overflow-safe 64-bit integer margin math for both inverse (Bitcoin-margined) and linear (USD-asset-margined) vaults: zero-sum `inversePnlSats`, zero-sum `linearPnlUnits`, `O(1)` `fundingPayment`, bounded `clampEquity`, ceiling `isLiquidatable`, and dust-folded `liquidationBounty`. |
+| `StatePacket` | `ark/primitives/state_packet.ark` | Library | Canonical 64-byte position-state codec over extension `packet(34)` (`8 × 8`-byte little-endian slots: `version`, `mode`, `seq`, `size`, `entryPrice`, `entryFunding`, `collateral`, `maintBps`), indexer publication check (`requirePublished`), and bilateral 2-of-2 off-chain state verification (`verifySignedState`). |
+| `LinearVault` | `ark/primitives/linear_vault.ark` | Library | Arkade Asset-margined vault accounting: `requireAssetLocked`, exact 2-way `requireAssetSplit` with carrier-sat enforcement, partial withdrawal `requireAssetRemainder`, and single-cosigner `requireAssetReboard` pinning the exact `marginAsset` against decoy-packet attacks. |
+| `CovenantGuards` | `ark/primitives/covenant_guards.ark` | Library | Reusable lifecycle guards ready for `@arkade-os/compiler@0.3.0` inheritance: `requireSingleCosignerReboard`, `requireFreshDeadlinePacket`, bilateral `requireCoopAuth` (`packet(33)` deadline + 2-of-2 witness-masked `ArkadeTapSighash`), and `requireRefundTunnel`. |
+| `OrderIntent` | `ark/primitives/order_intent.ark` | Contract | Standalone 4-rail atomic RFQ / limit-order escrow (`BTC -> BTC`, `BTC -> Asset`, `Asset -> BTC`, `Asset -> Asset`) supporting Fill-or-Kill (`allowPartial = 0`, up to `10^15` atomic units) and recursive pro-rata partial fills (`allowPartial = 1`, anti-dust-spam `minFill`, exact remainder tunneling). |
+
+### `OrderIntent` Spend Paths
+
+| Function / Leaf | Layer | Authorization | Key Invariants |
+| :--- | :--- | :--- | :--- |
+| `fill()` | Arkade Script (`OP⊕f`) | Permissionless before `deadline` | `activeInputIndex == 0`, `!checkTime(deadline)`. Supports Fill-or-Kill (`allowPartial == 0`, exact `totalIn`) or final remainder fill (`allowPartial == 1`, pro-rata `outPaid * totalIn >= minTotalOut * availIn`). Always returns 100% of maker's carrier sats on asset-funded orders. |
+| `partialFill(fillIn)` | Arkade Script (`OP⊕f`) | Permissionless before `deadline` (`allowPartial == 1`) | Enforces `fillIn >= minFill` and `remIn = availIn - fillIn > 0`; pays `outputs[0]` to `userScript` at `>=` limit price and tunnels `outputs[1]` back into `tx.input.current.script` with **exact** `== remIn` (preventing remainder-inflation griefing above `totalIn`). |
+| `cancel()` | Arkade Script (`OP⊕f`) | Permissionless after `deadline` | Delegates to `CovenantGuards.requireRefundTunnel(userScript, deadline)` (`OP_TUNNEL({ value: true, assets: true })`). |
+| `cancelCltv` / `cancelAuto()` | Tapscript CLTV + Arkade Script | `after(deadline)` + `OP⊕cancelAuto` | Consensus CLTV refund preserving 100% of remaining Bitcoin and assets to `userScript`. |
+| `unilateral` | Pure Tapscript (L1) | `older(operatorExitDelay)` + `userPk` | Unilateral L1 escape hatch if the Arkade operator halts. |
+
+All five primitive libraries are compiled and exercised end-to-end inside Go's native `arkd-signer` VM via the test-only harness `go/primitives_harness.ark` (`TestPrimitivesLibrariesNativeVM`), while `OrderIntent` is verified directly via `TestPrimitivesOrderIntentNativeVM` and `TestGoldenNativeTaprootParity`.
 
 ---
 
