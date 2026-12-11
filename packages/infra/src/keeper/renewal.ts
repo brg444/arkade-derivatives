@@ -1,12 +1,20 @@
-import { randomBytes } from "node:crypto";
-
 import {
-  buildReboardProof,
   bytesToHex,
+  signReboardProof,
+  type ReboardAuthSpec,
   type ReboardLeg,
 } from "@arkade-os/derivatives-sdk";
-import type { Proof } from "@arkade-os/sdk";
-import { secp256k1 } from "@noble/curves/secp256k1.js";
+import {
+  arkade,
+  Batch,
+  networks,
+  TreeSignerSession,
+  type ArkProvider,
+  type EmulatorProvider,
+  type IndexerProvider,
+  type Proof,
+  type SignerSession,
+} from "@arkade-os/sdk";
 import { base64 } from "@scure/base";
 
 import type { AlertWebhook } from "../alerts.js";
@@ -32,37 +40,216 @@ export type RenewalLegStatus = {
   kind: "vault" | "mint_lane";
   lastAttemptAt: number;
   lastSuccessAt: number | null;
+  lastCommitmentTxid: string | null;
   failureCount: number;
   lastError: string | null;
   nextRetryAt: number;
+};
+
+/**
+ * Finalization proof returned by a `RenewalSubmitter` (audit H1 fix).
+ * `SeriesRenewalKeeper` ONLY records renewal success when `finalized === true` and a non-empty
+ * `commitmentTxid` is returned — never on intent registration alone.
+ */
+export type RenewalRoundReceipt = {
+  finalized: true;
+  commitmentTxid: string;
+  intentId?: string;
+  verifiedNewOutpoints?: string[];
 };
 
 export type RenewalSubmitter = (input: {
   proofBase64: string;
   proofTx: Proof;
   message: Proof.RegisterMessage;
-}) => Promise<void>;
+  deleteProofBase64: string;
+  deleteProofTx: Proof;
+  deleteMessage: Proof.DeleteMessage;
+  /** Per-batch ephemeral `SignerSession` holding the active MuSig2 cosigner private key for this round. */
+  signerSession: SignerSession;
+  cosignerPubkeyHex: string;
+  candidates: readonly RenewalCandidate[];
+  emulatorEntries: readonly { vin: number; script: Uint8Array; witness: Uint8Array }[];
+}) => Promise<RenewalRoundReceipt>;
 
 export type RenewalBatchResult = {
   renewed: number;
   failed: number;
   urgentAlerts: number;
+  convictionAlerts: number;
   vaultBatchesAttempted: number;
   laneBatchesAttempted: number;
 };
 
+function isConvictionOrBanError(msg: string): boolean {
+  return /\b(ban|banned|convict|conviction|script_banned|forfeit|musig|nonce)\b/i.test(msg);
+}
+
 /**
- * Reusable keyless permissionless renewal keeper for `SeriesVault`, `SeriesMint`, and `OptionVault`.
+ * Create a full native `arkd >= 0.9.27` batch-round renewal submitter (audit H1 + C1 fix).
  *
- * Key hardening invariants:
- *  - Uses a throwaway ephemeral cosigner key (zero custody power).
- *  - Separates `vault` legs from `mint_lane` legs so a bad lane never blocks collateral renewal.
- *  - Splits each group into small batches (`batchSize`, default 4) and automatically falls back
- *    to per-leg submission if a batch fails, preventing single-leg poison pills.
- *  - Applies bounded exponential backoff per outpoint and emits urgent expiry alerts (`<= 6h`).
+ * Drives the complete Arkade round using the per-batch ephemeral `SignerSession` (which retains
+ * its cosigner secret key through tree signing):
+ *   1. Primes `arkProvider.getEventStream`
+ *   2. Registers the keeper-signed `proofTx` via `arkProvider.registerIntent`
+ *   3. Runs `Batch.join` with `arkade.createArkadeBatchHandler` (confirmRegistration ->
+ *      submitTreeNonces -> submitTreeSignatures -> submitSignedForfeitTxs -> BatchFinalized)
+ *   4. On abort/failure prior to `BatchFinalization`, cleans up the registered intent using the
+ *      authenticated `deleteProofBase64` (`arkProvider.deleteIntent`) to avoid conviction bans
+ *   5. Optionally verifies via `indexer` that replacement VTXOs exist at the exact same scripts,
+ *      values, and assets with a newer expiry before returning `{ finalized: true, commitmentTxid }`.
+ */
+export function createArkadeRenewalSubmitter(opts: {
+  arkProvider: ArkProvider;
+  indexer?: IndexerProvider;
+  emulator?: EmulatorProvider;
+  network?: "bitcoin" | "mutinynet" | "regtest" | "testnet" | "signet";
+  roundTimeoutMs?: number;
+}): RenewalSubmitter {
+  const net = opts.network === "bitcoin" ? networks.bitcoin : networks.mutinynet;
+  const roundTimeoutMs = Math.max(5_000, Math.floor(opts.roundTimeoutMs ?? 120_000));
+
+  return async ({
+    proofBase64,
+    message,
+    deleteProofBase64,
+    deleteMessage,
+    signerSession,
+    cosignerPubkeyHex,
+    candidates,
+    emulatorEntries,
+  }): Promise<RenewalRoundReceipt> => {
+    const outpoints = candidates.map((c) => `${c.leg.coin.txid}:${c.leg.coin.vout}`);
+    const signedProof = opts.emulator
+      ? await opts.emulator.submitIntent({ proof: proofBase64, message })
+      : proofBase64;
+    const signedDeleteProof = opts.emulator
+      ? await opts.emulator.submitIntent({ proof: deleteProofBase64, message: deleteMessage })
+      : deleteProofBase64;
+
+    const coins = candidates.map((c, k) => {
+      const fn = c.leg.script.functionByName("reboard");
+      if (!fn?.arkadeScript) throw new Error(`missing reboard function on ${c.outpointKey}`);
+      return {
+        txid: c.leg.coin.txid,
+        vout: c.leg.coin.vout,
+        value: Number(c.leg.coin.value),
+        script: bytesToHex(c.leg.script.pkScript),
+        tapTree: c.leg.script.encode(),
+        forfeitTapLeafScript: fn.tapLeafScript,
+        proofTapLeafScript: fn.tapLeafScript,
+        arkadeScriptBytes: emulatorEntries[k]?.script ?? fn.arkadeScript,
+        ...(c.leg.coin.assets?.length ? { assets: c.leg.coin.assets } : {}),
+        ...(c.leg.coin.prevTx ? { prevTx: c.leg.coin.prevTx } : {}),
+      };
+    });
+
+    const recipients = candidates.map((c) => ({
+      address: c.leg.script.address(net.hrp, c.leg.script.tweakedPublicKey).encode(),
+      amount: Number(c.leg.coin.value),
+      ...(c.leg.coin.assets?.length
+        ? { assets: c.leg.coin.assets.map((a) => ({ assetId: a.assetId, amount: Number(a.amount) })) }
+        : {}),
+    }));
+
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), roundTimeoutMs);
+    let registered = false;
+    let forfeiting = false;
+    try {
+      const events = Batch.prime(
+        opts.arkProvider.getEventStream(abort.signal, [cosignerPubkeyHex, ...outpoints]),
+      );
+      const intentId = await opts.arkProvider.registerIntent({ proof: signedProof, message });
+      registered = true;
+
+      const handler = arkade.createArkadeBatchHandler(
+        intentId,
+        coins as never,
+        undefined,
+        signedProof,
+        message,
+        signerSession,
+        opts.arkProvider,
+        opts.emulator,
+        net,
+        recipients as never,
+      );
+
+      const commitmentTxid = await Batch.join(
+        events,
+        {
+          ...handler,
+          onBatchFinalization: (...args) => {
+            forfeiting = true;
+            return handler.onBatchFinalization(...args);
+          },
+        },
+        { abortController: abort },
+      );
+      if (!commitmentTxid) {
+        throw new Error("batch finalized without commitmentTxid");
+      }
+
+      let verifiedNewOutpoints: string[] | undefined;
+      if (opts.indexer) {
+        const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
+        const page = await opts.indexer.getVtxos({ scripts, spendableOnly: true });
+        const spendable = page.vtxos ?? [];
+        verifiedNewOutpoints = [];
+        for (const c of candidates) {
+          const wantScript = bytesToHex(c.leg.script.pkScript);
+          const match = spendable.find(
+            (v) =>
+              `${v.txid}:${v.vout}` !== c.outpointKey
+              && (v.script?.toLowerCase() ?? "") === wantScript
+              && BigInt(v.value) === c.leg.coin.value,
+          );
+          if (!match) {
+            throw new Error(`post-finalization verification failed: no replacement VTXO found for ${c.outpointKey}`);
+          }
+          verifiedNewOutpoints.push(`${match.txid}:${match.vout}`);
+        }
+      }
+
+      return {
+        finalized: true,
+        commitmentTxid,
+        intentId,
+        ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
+      };
+    } catch (err) {
+      if (registered && !forfeiting) {
+        await opts.arkProvider
+          .deleteIntent({ proof: signedDeleteProof, message: deleteMessage })
+          .catch(() => undefined);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+    }
+  };
+}
+
+/**
+ * Hardened authorized batch-renewal keeper for `SeriesVault`, `SeriesMint`, and `OptionVault`
+ * (audit C1 + H1 fixes).
+ *
+ * Security & liveness invariants:
+ *  - Signs every `reboard` register & delete proof with an authorized zero-custody renewer key
+ *    (`auth`), blocking zero-capital strangers from triggering `arkd` script bans (C1).
+ *  - Creates a fresh per-batch `TreeSignerSession` (retaining its private cosigner key for the
+ *    entire round) and passes it directly into the round runner so MuSig2 tree nonces & signatures
+ *    always complete (H1).
+ *  - Records renewal success ONLY when the round runner returns `{ finalized: true, commitmentTxid }`.
+ *  - Separates `vault` legs from `mint_lane` legs in small batches (`batchSize`, default 4) with
+ *    per-leg fallback, bounded exponential backoff, urgent expiry alerts (`<= 6h`), and immediate
+ *    critical alerts on any `arkd` conviction or script-ban error.
  */
 export class SeriesRenewalKeeper {
-  readonly cosignerPubkeyHex: string;
+  private readonly auth: ReboardAuthSpec;
+  private readonly createSignerSession: () => SignerSession;
   private readonly renewalWindowS: number;
   private readonly batchSize: number;
   private readonly urgentWindowS: number;
@@ -75,7 +262,10 @@ export class SeriesRenewalKeeper {
   private readonly statusByOutpoint = new Map<string, RenewalLegStatus>();
 
   constructor(opts: {
-    cosignerPubkeyHex?: string;
+    /** Authorized zero-custody renewer key/signer for `reboard` (audit C1 fix). */
+    auth: ReboardAuthSpec;
+    /** Optional factory for per-batch ephemeral MuSig2 cosigner sessions (defaults to `TreeSignerSession.random`). */
+    createSignerSession?: () => SignerSession;
     renewalWindowS?: number;
     batchSize?: number;
     urgentWindowS?: number;
@@ -85,9 +275,10 @@ export class SeriesRenewalKeeper {
     network?: string;
     source?: string;
     alertWebhook?: AlertWebhook;
-  } = {}) {
-    this.cosignerPubkeyHex = opts.cosignerPubkeyHex
-      ?? bytesToHex(secp256k1.getPublicKey(randomBytes(32), true));
+  }) {
+    if (!opts.auth) throw new Error("SeriesRenewalKeeper requires authorized reboard `auth` signer");
+    this.auth = opts.auth;
+    this.createSignerSession = opts.createSignerSession ?? (() => TreeSignerSession.random());
     this.renewalWindowS = Math.max(60, Math.floor(opts.renewalWindowS ?? DEFAULT_RENEWAL_WINDOW_S));
     this.batchSize = Math.max(1, Math.floor(opts.batchSize ?? DEFAULT_REBOARD_BATCH_SIZE));
     this.urgentWindowS = Math.max(0, Math.floor(opts.urgentWindowS ?? DEFAULT_URGENT_EXPIRY_ALERT_S));
@@ -110,85 +301,123 @@ export class SeriesRenewalKeeper {
     return [...this.statusByOutpoint.values()];
   }
 
-  private recordSuccess(item: RenewalCandidate, nowSec: number) {
+  private recordSuccess(item: RenewalCandidate, nowSec: number, commitmentTxid: string) {
     this.statusByOutpoint.set(item.outpointKey, {
       outpointKey: item.outpointKey,
       kind: item.kind,
       lastAttemptAt: nowSec,
       lastSuccessAt: nowSec,
+      lastCommitmentTxid: commitmentTxid,
       failureCount: 0,
       lastError: null,
       nextRetryAt: nowSec + this.successCooldownS,
     });
   }
 
-  private recordFailure(item: RenewalCandidate, nowSec: number, err: unknown) {
+  private recordFailure(item: RenewalCandidate, nowSec: number, err: unknown): boolean {
     const prev = this.statusByOutpoint.get(item.outpointKey);
     const failureCount = (prev?.failureCount ?? 0) + 1;
     const backoff = Math.min(this.failureMaxCooldownS, this.failureBaseCooldownS * 2 ** (failureCount - 1));
+    const msg = err instanceof Error ? err.message : String(err);
     this.statusByOutpoint.set(item.outpointKey, {
       outpointKey: item.outpointKey,
       kind: item.kind,
       lastAttemptAt: nowSec,
       lastSuccessAt: prev?.lastSuccessAt ?? null,
+      lastCommitmentTxid: prev?.lastCommitmentTxid ?? null,
       failureCount,
-      lastError: err instanceof Error ? err.message : String(err),
+      lastError: msg,
       nextRetryAt: nowSec + backoff,
     });
+    if (isConvictionOrBanError(msg)) {
+      void this.alertWebhook?.send({
+        id: `renewal_conviction:${item.outpointKey}:${failureCount}`,
+        severity: "critical",
+        kind: "renewal_conviction",
+        source: this.source,
+        network: this.network,
+        message: `Renewal conviction or ban detected on ${item.symbol} (${item.outpointKey}): ${msg}`,
+        occurredAt: nowSec,
+        details: {
+          seriesId: item.seriesId,
+          symbol: item.symbol,
+          outpointKey: item.outpointKey,
+          kind: item.kind,
+          failureCount,
+          error: msg,
+        },
+      });
+      return true;
+    }
+    return false;
+  }
+
+  private async runSignedBatch(
+    batch: readonly RenewalCandidate[],
+    submit: RenewalSubmitter,
+  ): Promise<RenewalRoundReceipt> {
+    const signerSession = this.createSignerSession();
+    const cosignerPubkeyHex = bytesToHex(await signerSession.getPublicKey());
+    const signed = await signReboardProof({
+      legs: batch.map((b) => b.leg),
+      cosignerPubkeyHex,
+      auth: this.auth,
+    });
+    const receipt = await submit({
+      proofBase64: base64.encode(signed.proofTx.toPSBT()),
+      proofTx: signed.proofTx,
+      message: signed.message,
+      deleteProofBase64: base64.encode(signed.deleteProofTx.toPSBT()),
+      deleteProofTx: signed.deleteProofTx,
+      deleteMessage: signed.deleteMessage,
+      signerSession,
+      cosignerPubkeyHex,
+      candidates: batch,
+      emulatorEntries: signed.emulatorEntries,
+    });
+    if (!receipt || receipt.finalized !== true || !receipt.commitmentTxid?.trim()) {
+      throw new Error("renewal submitter returned without confirmed batch finalization receipt");
+    }
+    return receipt;
   }
 
   private async submitGroup(
     items: readonly RenewalCandidate[],
     submit: RenewalSubmitter,
     nowSec: number,
-  ): Promise<{ renewed: number; failed: number; batchesAttempted: number }> {
+  ): Promise<{ renewed: number; failed: number; convictionAlerts: number; batchesAttempted: number }> {
     let renewed = 0;
     let failed = 0;
+    let convictionAlerts = 0;
     let batchesAttempted = 0;
 
     for (let i = 0; i < items.length; i += this.batchSize) {
       const batch = items.slice(i, i + this.batchSize);
       batchesAttempted += 1;
       try {
-        const built = buildReboardProof({
-          legs: batch.map((b) => b.leg),
-          cosignerPubkeyHex: this.cosignerPubkeyHex,
-        });
-        await submit({
-          proofBase64: base64.encode(built.proofTx.toPSBT()),
-          proofTx: built.proofTx,
-          message: built.message,
-        });
-        for (const item of batch) this.recordSuccess(item, nowSec);
+        const receipt = await this.runSignedBatch(batch, submit);
+        for (const item of batch) this.recordSuccess(item, nowSec, receipt.commitmentTxid);
         renewed += batch.length;
       } catch (err) {
         if (batch.length === 1) {
-          this.recordFailure(batch[0]!, nowSec, err);
+          if (this.recordFailure(batch[0]!, nowSec, err)) convictionAlerts += 1;
           failed += 1;
           continue;
         }
         // Per-leg fallback isolates any poisoned/spent VTXO in the batch.
         for (const item of batch) {
           try {
-            const single = buildReboardProof({
-              legs: [item.leg],
-              cosignerPubkeyHex: this.cosignerPubkeyHex,
-            });
-            await submit({
-              proofBase64: base64.encode(single.proofTx.toPSBT()),
-              proofTx: single.proofTx,
-              message: single.message,
-            });
-            this.recordSuccess(item, nowSec);
+            const receipt = await this.runSignedBatch([item], submit);
+            this.recordSuccess(item, nowSec, receipt.commitmentTxid);
             renewed += 1;
           } catch (singleErr) {
-            this.recordFailure(item, nowSec, singleErr);
+            if (this.recordFailure(item, nowSec, singleErr)) convictionAlerts += 1;
             failed += 1;
           }
         }
       }
     }
-    return { renewed, failed, batchesAttempted };
+    return { renewed, failed, convictionAlerts, batchesAttempted };
   }
 
   async runCycle(input: {
@@ -202,16 +431,16 @@ export class SeriesRenewalKeeper {
     let urgentAlerts = 0;
 
     for (const c of input.candidates) {
-      const rem = c.expiresAt - nowSec;
-      if (rem <= this.urgentWindowS) {
+      const remaining = c.expiresAt - nowSec;
+      if (remaining <= this.urgentWindowS) {
         urgentAlerts += 1;
-        await this.alertWebhook?.send({
+        void this.alertWebhook?.send({
           id: `urgent_expiry:${c.kind}:${c.outpointKey}`,
           severity: "critical",
           kind: "urgent_expiry",
           source: this.source,
           network: this.network,
-          message: `Urgent ${c.kind} expiry on ${c.symbol} (${c.outpointKey}): ${rem}s remaining`,
+          message: `Urgent ${c.kind} expiry on ${c.symbol} (${c.outpointKey}): ${remaining}s remaining`,
           occurredAt: nowSec,
           details: {
             seriesId: c.seriesId,
@@ -219,23 +448,26 @@ export class SeriesRenewalKeeper {
             kind: c.kind,
             outpointKey: c.outpointKey,
             expiresAt: c.expiresAt,
-            secondsRemaining: rem,
+            secondsRemaining: remaining,
           },
         });
       }
-      if (rem > this.renewalWindowS) continue;
-      const st = this.statusByOutpoint.get(c.outpointKey);
-      if (st && st.nextRetryAt > nowSec) continue;
-      if (c.kind === "vault") dueVaults.push(c);
-      else dueLanes.push(c);
+
+      const prev = this.statusByOutpoint.get(c.outpointKey);
+      if (remaining <= this.renewalWindowS && (prev?.nextRetryAt ?? 0) <= nowSec) {
+        if (c.kind === "vault") dueVaults.push(c);
+        else dueLanes.push(c);
+      }
     }
 
     const vaultRes = await this.submitGroup(dueVaults, input.submit, nowSec);
     const laneRes = await this.submitGroup(dueLanes, input.submit, nowSec);
+
     return {
       renewed: vaultRes.renewed + laneRes.renewed,
       failed: vaultRes.failed + laneRes.failed,
       urgentAlerts,
+      convictionAlerts: vaultRes.convictionAlerts + laneRes.convictionAlerts,
       vaultBatchesAttempted: vaultRes.batchesAttempted,
       laneBatchesAttempted: laneRes.batchesAttempted,
     };

@@ -35,6 +35,8 @@ func TestGoldenNativeTaprootParity(t *testing.T) {
 	backupBPriv := privKeyFromByte(0x08)
 	publisherPriv := privKeyFromByte(0x09)
 	payoutPriv := privKeyFromByte(0x0a)
+	keeperAPriv := privKeyFromByte(0x0b)
+	keeperBPriv := privKeyFromByte(0x0c)
 
 	cfg := operatorConfig{
 		operatorKey:       opPriv.PubKey(),
@@ -136,6 +138,8 @@ func TestGoldenNativeTaprootParity(t *testing.T) {
 		"oracleC":         xOnlyPub(oracleCPriv),
 		"backupPkA":       xOnlyPub(backupAPriv),
 		"backupPkB":       xOnlyPub(backupBPriv),
+		"keeperPkA":       xOnlyPub(keeperAPriv),
+		"keeperPkB":       xOnlyPub(keeperBPriv),
 		"emergencyDelay":  int64Bytes(exitSequence(testEmergencyDelay)),
 	}, cfg)
 
@@ -153,6 +157,8 @@ func TestGoldenNativeTaprootParity(t *testing.T) {
 		"expiry":              int64Bytes(expiry),
 		"backupPkA":           xOnlyPub(backupAPriv),
 		"backupPkB":           xOnlyPub(backupBPriv),
+		"keeperPkA":           xOnlyPub(keeperAPriv),
+		"keeperPkB":           xOnlyPub(keeperBPriv),
 		"emergencyDelay":      int64Bytes(exitSequence(testEmergencyDelay)),
 	}, cfg)
 

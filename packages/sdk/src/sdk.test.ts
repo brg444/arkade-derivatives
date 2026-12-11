@@ -31,11 +31,13 @@ import {
   buildSeriesGenesisOutputs,
   buildSeriesGenesisVaultBind,
   buildSeriesOpenCancel,
+  buildSeriesTokenBurn,
   buildSeriesVaultBurn,
   buildSeriesVaultMerge,
   buildSeriesVaultRedeem,
   btcUsdFixDigest,
   bytesToHex,
+  calcArkadeProofSighash,
   CARRIER_SATS,
   decodePositionState,
   encodePositionState,
@@ -50,11 +52,16 @@ import {
   seriesId,
   signOptionClose,
   signPositionState,
+  signReboardProof,
   signSeriesGenesisBind,
   STATE_PACKET_BYTES,
   STATE_PACKET_TYPE,
+  submitEmulatorOffchain,
   symbolHash,
+  TESTNET_UNUSED_ORACLE_B_PUBKEY,
   VerificationError,
+  verifyFilledSatoraPayoutCoin,
+  verifyOrderQuote,
   verifyPositionStateSigs,
   verifyQuorum2of3,
   verifySeriesDescriptor,
@@ -93,6 +100,8 @@ const BACKUP_A_KEY = xOnlyFromByte(0x07);
 const BACKUP_B_KEY = xOnlyFromByte(0x08);
 const PUBLISHER_KEY = xOnlyFromByte(0x09);
 const PAYOUT_KEY = xOnlyFromByte(0x0a);
+const KEEPER_A_KEY = xOnlyFromByte(0x0b);
+const KEEPER_B_KEY = xOnlyFromByte(0x0c);
 
 const GENESIS_TXID = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
 const USD_ASSET_ID = asset.AssetId.create(
@@ -165,6 +174,8 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
     oracleCPk: ORACLE_C_KEY,
     backupPkA: BACKUP_A_KEY,
     backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
   });
 
   const openIntent = bindSeriesOpenIntent({
@@ -306,6 +317,8 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
     oracleCPk: ORACLE_C_KEY,
     backupPkA: BACKUP_A_KEY,
     backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
   });
 
   // signSeriesGenesisBind signs exact checkpoint-bound ArkadeTapSighash
@@ -440,6 +453,8 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
     oracleCPk: ORACLE_C_KEY,
     backupPkA: BACKUP_A_KEY,
     backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
   });
   assert.equal(formatSeriesSymbol({ kind: 1, strike1: 5_000_000n, strike2: 3_000_000n, expiry: EXPIRY }), "PUT-20270326-K50000-F30000");
 
@@ -551,6 +566,8 @@ test("zero-trust genesis audit blocks C1 & Case E attacks and flags structuralOn
     oracleCPk: ORACLE_C_KEY,
     backupPkA: BACKUP_A_KEY,
     backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
   });
 
   // Build valid placeholder burn tx
@@ -680,6 +697,8 @@ test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, 
     oracleCPk: ORACLE_C_KEY,
     backupPkA: BACKUP_A_KEY,
     backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
   });
   const sid = seriesId({ network: "bitcoin", kind: 0, strike1: 2_400_000n, strike2: 8_000_000n, expiry: EXPIRY });
   const wireSeries = {
@@ -703,6 +722,8 @@ test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, 
     oracle_c_pk: bytesToHex(ORACLE_C_KEY),
     backup_pk_a: bytesToHex(BACKUP_A_KEY),
     backup_pk_b: bytesToHex(BACKUP_B_KEY),
+    keeper_pk_a: bytesToHex(KEEPER_A_KEY),
+    keeper_pk_b: bytesToHex(KEEPER_B_KEY),
     lane_count: 8,
   };
 
@@ -1086,4 +1107,386 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
   });
   assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
   assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
+});
+
+test("audit regressions: C1 signReboardProof, M2-M6, L2 token burn, L5 legacy 2-key emulator, and product-neutral verifyOrderQuote", async () => {
+  const cp = testCheckpoint();
+  const nowSec = 1_750_000_000;
+  const deadline = nowSec + 120;
+
+  // 1. C1: signReboardProof signs both register and delete v2 proofs with exact ArkadeTapSighash
+  const series0 = bindSeries({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const signedReb = await signReboardProof({
+    legs: [{
+      script: series0.vaultScript,
+      coin: {
+        txid: "ab".repeat(32),
+        vout: 0,
+        value: 1_000_000n,
+        prevTx: dummyPrevTx(series0.vaultPkScript, 1_000_000n),
+      },
+    }],
+    cosignerPubkeyHex: "02" + bytesToHex(KEEPER_A_KEY),
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+  });
+  assert.equal(signedReb.message.type, "register");
+  assert.deepEqual(signedReb.message.onchain_output_indexes, []);
+  assert.equal(signedReb.deleteMessage.type, "delete");
+  const rebHash = calcArkadeProofSighash({ proofTx: signedReb.proofTx, inputIndex: 1 });
+  assert.equal(rebHash.length, 32);
+
+  // NUMS nit: bindSeries refuses unspendable NUMS oracle placeholder keys
+  assert.throws(
+    () =>
+      bindSeries({
+        operatorKey: OP_KEY,
+        kind: 0,
+        strike1: 2_400_000n,
+        strike2: 0n,
+        expiry: EXPIRY,
+        genesisTxid: GENESIS_TXID,
+        oraclePk: ORACLE_A_KEY,
+        oracleBPk: Uint8Array.from(Buffer.from(TESTNET_UNUSED_ORACLE_B_PUBKEY, "hex")),
+        oracleCPk: ORACLE_C_KEY,
+        backupPkA: BACKUP_A_KEY,
+        backupPkB: BACKUP_B_KEY,
+        keeperPkA: KEEPER_A_KEY,
+        keeperPkB: KEEPER_B_KEY,
+      }),
+    /NUMS placeholder/,
+  );
+
+  // M6: bindBilateralOption enforces fallbackDelay > finalExitDelay and distinct backupPk
+  assert.throws(
+    () =>
+      bindBilateralOption({
+        operatorKey: OP_KEY,
+        side: 1,
+        kind: 0,
+        strike: 5_000_000n,
+        limit: 0n,
+        collateral: 5_000_000n,
+        premium: 500_000n,
+        expiry: EXPIRY,
+        deadline: DEADLINE,
+        writerPk: WRITER_KEY,
+        holderPk: HOLDER_KEY,
+        oraclePk: ORACLE_A_KEY,
+        oracleBPk: ORACLE_B_KEY,
+        oracleCPk: ORACLE_C_KEY,
+        backupPk: BACKUP_A_KEY,
+        fallbackDelay: 22_016n,
+        finalExitDelay: 108_032n,
+      }),
+    /must exceed finalExitDelay/,
+  );
+
+  const makeVerifiedSeries = (kind: 0 | 1, strike1: bigint) => {
+    const b = bindSeries({
+      operatorKey: OP_KEY,
+      hrp: "tark",
+      kind,
+      strike1,
+      strike2: 0n,
+      expiry: EXPIRY,
+      genesisTxid: GENESIS_TXID,
+      oraclePk: ORACLE_A_KEY,
+      oracleBPk: ORACLE_B_KEY,
+      oracleCPk: ORACLE_C_KEY,
+      backupPkA: BACKUP_A_KEY,
+      backupPkB: BACKUP_B_KEY,
+      keeperPkA: KEEPER_A_KEY,
+      keeperPkB: KEEPER_B_KEY,
+    });
+    return verifySeriesDescriptor({
+      expectedNetwork: "mutinynet",
+      operator: { operatorKey: OP_KEY },
+      wire: {
+        series_id: seriesId({ network: "mutinynet", kind, strike1, strike2: 0n, expiry: EXPIRY }),
+        symbol: formatSeriesSymbol({ kind, strike1, strike2: 0n, expiry: EXPIRY }),
+        network: "mutinynet",
+        kind,
+        strike1: strike1.toString(),
+        strike2: "0",
+        expiry: Number(EXPIRY),
+        genesis_txid: GENESIS_TXID,
+        control_asset_id: b.assetIds.controlAssetId,
+        long_asset_id: b.assetIds.longAssetId,
+        short_asset_id: b.assetIds.shortAssetId,
+        vault_address: b.vaultAddress,
+        mint_address: b.mintAddress,
+        vault_pk_script: bytesToHex(b.vaultPkScript),
+        mint_pk_script: bytesToHex(b.mintPkScript),
+        oracle_pk: bytesToHex(ORACLE_A_KEY),
+        oracle_b_pk: bytesToHex(ORACLE_B_KEY),
+        oracle_c_pk: bytesToHex(ORACLE_C_KEY),
+        backup_pk_a: bytesToHex(BACKUP_A_KEY),
+        backup_pk_b: bytesToHex(BACKUP_B_KEY),
+        keeper_pk_a: bytesToHex(KEEPER_A_KEY),
+        keeper_pk_b: bytesToHex(KEEPER_B_KEY),
+        lane_count: 4,
+      },
+    });
+  };
+
+  const verified0 = makeVerifiedSeries(0, 2_400_000n);
+  const verified1 = makeVerifiedSeries(1, 4_500_000n);
+  const usdUnits = 100_000n * 10_000n;
+  const openIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    userPk: HOLDER_KEY,
+    series: verified0,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    collateral: 4_400_000n,
+    payoutAssetId: USD_ASSET_ID,
+    payoutAssetAmount: usdUnits,
+    deadline: BigInt(deadline),
+  });
+  const baseRailBWire = {
+    quote_id: "ab".repeat(32),
+    mm_id: "mm",
+    series_id: verified0.seriesId,
+    preview: false,
+    payout_rail: "usd" as const,
+    loan_amount_cents: "100000",
+    btc_notional_sats: "4400000",
+    payout_amount: usdUnits.toString(),
+    payout_asset_id: USD_ASSET_ID,
+    payout_pk_script: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+    opening_ltv: 0.95,
+    intent_address: openIntent.intentAddress,
+    intent_pk_script: bytesToHex(openIntent.intentPkScript),
+    deadline,
+    valid_until: deadline,
+  };
+
+  // M2: Rail B with minOpeningLtv and NO walletSpotCents MUST reject
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: baseRailBWire,
+        series: verified0,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "usd",
+        expectedPayoutPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+        maxCollateralSats: 4_400_000n,
+        expectedUsdAssetId: USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        minOpeningLtv: 0.9,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "missing_wallet_spot",
+  );
+  // M2: without minOpeningLtv or walletSpotCents, openingLtv is null (NEVER desk's 0.95)
+  const noSpotVerified = verifySeriesOpenQuote({
+    deskUrl: "https://desk.example",
+    wire: baseRailBWire,
+    series: verified0,
+    expectedLoanAmountCents: 100_000n,
+    expectedPayoutRail: "usd",
+    expectedPayoutPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+    maxCollateralSats: 4_400_000n,
+    expectedUsdAssetId: USD_ASSET_ID,
+    expectedUsdDecimals: 6,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec,
+  });
+  assert.equal(noSpotVerified.openingLtv, null);
+
+  // M3: rogue desk exit_delay (~388 days) MUST be rejected
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailBWire, exit_delay: 512 * 65_535 },
+        series: verified0,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "usd",
+        expectedPayoutPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+        maxCollateralSats: 4_400_000n,
+        expectedUsdAssetId: USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "exit_delay_mismatch",
+  );
+
+  // M4: post-fill Satora VHTLC expiry verification rejects short actual expiry and accepts covered expiry
+  assert.throws(
+    () =>
+      verifyFilledSatoraPayoutCoin({
+        payoutCoin: { pkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)), valueSats: 2_000_000n, expiresAtSec: nowSec + 4_000 },
+        expectedVhtlcPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+        expectedPayoutSats: 2_000_000n,
+        vhtlcRefundLocktimeSec: nowSec + 3_600,
+      }),
+    (err) => err instanceof VerificationError && err.code === "satora_filled_coin_expiry_short",
+  );
+  assert.equal(
+    verifyFilledSatoraPayoutCoin({
+      payoutCoin: { pkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)), valueSats: 2_000_000n, expiresAtSec: nowSec + 7_200 },
+      expectedVhtlcPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+      expectedPayoutSats: 2_000_000n,
+      vhtlcRefundLocktimeSec: nowSec + 3_600,
+    }).requiredCoinExpirySec,
+    nowSec + 5_400,
+  );
+
+  // M5: verifySeriesOpenQuote refuses kind=1 put series
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailBWire, series_id: verified1.seriesId },
+        series: verified1,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "usd",
+        expectedPayoutPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
+        maxCollateralSats: 4_400_000n,
+        expectedUsdAssetId: USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "series_kind_not_ncl",
+  );
+
+  // Product-neutral standard API: verifyOrderQuote handles buying kind=1 Put tokens for USD cleanly
+  const putOrder = bindOrderIntent({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    userPk: HOLDER_KEY,
+    give: { kind: "asset", assetId: USD_ASSET_ID, amount: 50_000_000n },
+    want: { kind: "asset", assetId: verified1.assetIds.longAssetId, amount: 1_000_000n },
+    allowPartial: false,
+    deadline: BigInt(deadline),
+  });
+  const verifiedOrder = verifyOrderQuote({
+    venueUrl: "https://venue.example",
+    network: "mutinynet",
+    wire: {
+      quote_id: "ef".repeat(32),
+      maker_id: "mm-1",
+      instrument_id: verified1.symbol,
+      preview: false,
+      give: { kind: "asset", asset_id: USD_ASSET_ID, amount: "50000000" },
+      want: { kind: "asset", asset_id: verified1.assetIds.longAssetId, amount: "1000000" },
+      allow_partial: false,
+      min_fill: "50000000",
+      order_address: putOrder.orderAddress,
+      order_pk_script: bytesToHex(putOrder.orderPkScript),
+      deadline,
+      valid_until: deadline,
+      exit_delay: 2_048,
+    },
+    expectedInstrumentId: verified1.symbol,
+    expectedGive: { kind: "asset", assetId: USD_ASSET_ID, amount: 50_000_000n },
+    expectedWant: { kind: "asset", assetId: verified1.assetIds.longAssetId },
+    minAcceptableWantAmount: 1_000_000n,
+    expectedAllowPartial: false,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec,
+  });
+  assert.equal(verifiedOrder.orderAddress, putOrder.orderAddress);
+
+  // L2: buildSeriesTokenBurn retires worthless tokens off-vault and reclaims carrier sats
+  const holderDefault = new DefaultVtxo.Script({
+    pubKey: HOLDER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const dustBurn = buildSeriesTokenBurn({
+    tokenSpends: [{
+      coin: { txid: "99".repeat(32), vout: 0, value: CARRIER_SATS, prevTx: dummyPrevTx(holderDefault.pkScript, CARRIER_SATS) },
+      tapLeafScript: holderDefault.forfeit(),
+      tapTree: holderDefault.encode(),
+    }],
+    burnAssets: [{ assetId: verified1.assetIds.longAssetId, inputs: [{ tokenSpendIndex: 0, amount: 1n }] }],
+    recipientPkScript: holderDefault.pkScript,
+    checkpoint: cp,
+  });
+  assert.equal(dustBurn.arkTx.getOutput(0).amount, CARRIER_SATS);
+
+  // L5: legacy singleOperatorKey: false mode compiles distinct script & drives submitEmulatorOffchain
+  const emuPub = Uint8Array.from([0x02, ...xOnlyFromByte(0x1f)]);
+  const legacyOpt = bindBilateralOption({
+    operatorKey: OP_KEY,
+    singleOperatorKey: false,
+    emulatorKey: emuPub,
+    side: 1,
+    kind: 0,
+    strike: 5_000_000n,
+    limit: 0n,
+    collateral: 5_000_000n,
+    premium: 500_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    writerPk: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+  const nativeOpt = bindBilateralOption({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    side: 1,
+    kind: 0,
+    strike: 5_000_000n,
+    limit: 0n,
+    collateral: 5_000_000n,
+    premium: 500_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    writerPk: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+  assert.notEqual(bytesToHex(legacyOpt.intentPkScript), bytesToHex(nativeOpt.intentPkScript));
+  const legacyCancel = buildOptionIntentCancel({
+    option: legacyOpt,
+    intentCoin: { txid: "aa".repeat(32), vout: 0, value: 500_000n, prevTx: dummyPrevTx(legacyOpt.intentPkScript, 500_000n) },
+    auto: false,
+    checkpoint: cp,
+  });
+  let sawCheckpoints = 0;
+  const emuRes = await submitEmulatorOffchain(
+    legacyCancel,
+    {
+      submitTx: async (arkTxB64: string, cps: string[]) => {
+        sawCheckpoints = cps.length;
+        return { signedArkTx: arkTxB64, signedCheckpointTxs: cps };
+      },
+    },
+  );
+  assert.equal(emuRes.txid, legacyCancel.arkTx.id);
+  assert.equal(sawCheckpoints, 1);
 });

@@ -22,6 +22,7 @@ import {
   quoteOptionPremium,
   quoteSeriesExit,
   quoteSeriesOpen,
+  quoteSeriesTrade,
   rankSeriesCashlessExitQuotes,
   rankSeriesOpenQuotes,
   rankSeriesUsdRepayQuotes,
@@ -432,4 +433,74 @@ test("MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, 
   assert.throws(() => inversePnlSats({ isLong: true, sizeUsdCents: 0n, entryCents: 5_000_000n, markCents: 5_000_000n }));
   assert.throws(() => fundingPayment({ notionalUnits: 100_000_000n, entryFundingIdx: 0n, currentFundingIdx: 2_000_000_000n }));
   assert.throws(() => isLiquidatable({ equity: 100n, notionalUnits: 1_000n, maintenanceMarginBps: 10_000n }));
+});
+
+test("audit M5 & rounding nit: quoteSeriesOpen rejects kind 1 puts, quoteSeriesTrade quotes kind 0 & 1 cleanly, and solvency holds across 20k+ fuzz cases", () => {
+  const expiry = 1_806_048_000n;
+  const env = { spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05, nowSec: Number(expiry) - 30 * 86_400 };
+
+  // M5: NCL loan adapter rejects kind 1 inverse put series
+  const badOpen = quoteSeriesOpen({
+    series: { kind: 1, strike1: 4_500_000n, strike2: 0n, expiry },
+    loanAmountCents: 100_000n,
+    payoutRail: "btc",
+    env,
+  });
+  assert.equal(badOpen.ok, false);
+  if (!badOpen.ok) assert.equal(badOpen.reason, "ncl_requires_kind_0");
+
+  // Product-neutral trade pricer handles kind 1 puts cleanly on both BTC and USD rails
+  const buyPut = quoteSeriesTrade({
+    series: { kind: 1, strike1: 4_500_000n, strike2: 0n, expiry },
+    side: "buy",
+    tokenSide: "long",
+    qtySats: 10_000_000n,
+    settlementRail: "usd",
+    usdDecimals: 6,
+    env,
+  });
+  assert.equal(buyPut.ok, true);
+  if (buyPut.ok) {
+    assert.equal(buyPut.quote.kind, 1);
+    assert.ok(buyPut.quote.quotedFraction > buyPut.quote.fairFraction);
+    assert.ok(buyPut.quote.priceUsdUnits === buyPut.quote.priceUsdCents * 10_000n);
+  }
+
+  // Audit parity fuzz: 20,000+ solvency checks across boundary prices for kind 0 & 1
+  let rng = 0x1234567;
+  const rand = (n: bigint) => {
+    rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+    return BigInt(rng) % n;
+  };
+  let checks = 0;
+  for (let i = 0; i < 4000; i++) {
+    const kind = (i % 2) as 0 | 1;
+    const strike1 = 1n + rand(10_000_000n);
+    let strike2 = 0n;
+    if (i % 3 === 0) {
+      strike2 = kind === 0
+        ? strike1 + 1n + rand(5_000_000n)
+        : (strike1 > 2n ? 1n + rand(strike1 - 1n) : 0n);
+    }
+    if (i % 7 === 0 && kind === 1 && strike1 > 2n) strike2 = strike1 / 2n;
+    const prices = [strike1, strike2 > 0n ? strike2 : strike1, 1n + rand(20_000_000n), strike1 > 1n ? strike1 - 1n : 1n, strike1 + 1n];
+    if (kind === 1 && strike2 > 0n) prices.push(strike1 - strike2);
+    for (const st of prices) {
+      if (st <= 0n) continue;
+      const Q = [1n, 2n, 10_000n, 1_000_000_000n][i % 4]!;
+      const q1 = Q > 1n ? 1n + rand(Q - 1n) : 1n;
+      const q2 = Q - q1;
+      const p = { kind, strike1, strike2, price: st };
+      const L = seriesLongPayoff({ ...p, qty: Q });
+      const S = seriesShortPayoff({ ...p, qty: Q });
+      assert.ok(L + S <= Q);
+      if (q2 > 0n) {
+        const l = seriesLongPayoff({ ...p, qty: q1 }) + seriesLongPayoff({ ...p, qty: q2 });
+        const s = seriesShortPayoff({ ...p, qty: q1 }) + seriesShortPayoff({ ...p, qty: q2 });
+        assert.ok(l <= L && s <= S && l + s <= Q);
+      }
+      checks++;
+    }
+  }
+  assert.ok(checks > 20_000);
 });

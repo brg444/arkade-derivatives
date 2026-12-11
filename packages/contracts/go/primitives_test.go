@@ -379,7 +379,13 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 		"onchain_output_indexes": []int{},
 		"cosigners_public_keys":  []string{hex.EncodeToString(opPriv.PubKey().SerializeCompressed())},
 	})
-	if err := execArkadeLeaf(t, harness, "reboardLinear", "reboardLinear", opPriv.PubKey(), reboardTx, 1, prevsReboard, nil, arkade.WithIntentMessage(string(singleCosignerMsg))); err != nil {
+	rebSigHash := mustArkadeSighash(t, reboardTx, prevsReboard, 1, harness.leafScripts["reboardLinear"])
+	authRebSig, _ := schnorr.Sign(pkAPriv, rebSigHash)
+	badRebSig, _ := schnorr.Sign(pkBPriv, rebSigHash)
+	if err := execArkadeLeaf(t, harness, "reboardLinear", "reboardLinear", opPriv.PubKey(), reboardTx, 1, prevsReboard, wire.TxWitness{badRebSig.Serialize()}, arkade.WithIntentMessage(string(singleCosignerMsg))); err == nil {
+		t.Fatalf("expected reboardLinear with unauthorized stranger signature to be rejected (C1)")
+	}
+	if err := execArkadeLeaf(t, harness, "reboardLinear", "reboardLinear", opPriv.PubKey(), reboardTx, 1, prevsReboard, wire.TxWitness{authRebSig.Serialize()}, arkade.WithIntentMessage(string(singleCosignerMsg))); err != nil {
 		t.Fatalf("reboardLinear failed: %v", err)
 	}
 	decoyPkt := mustAssetPacket(t, []asset.AssetGroup{{
@@ -389,7 +395,9 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 	}})
 	decoyTx := reboardTx.Copy()
 	decoyTx.TxOut[1] = extTxOut(t, decoyPkt)
-	if err := execArkadeLeaf(t, harness, "reboardLinear", "reboardLinear", opPriv.PubKey(), decoyTx, 1, prevsReboard, nil, arkade.WithIntentMessage(string(singleCosignerMsg))); err == nil {
+	decoySigHash := mustArkadeSighash(t, decoyTx, prevsReboard, 1, harness.leafScripts["reboardLinear"])
+	decoyAuthSig, _ := schnorr.Sign(pkAPriv, decoySigHash)
+	if err := execArkadeLeaf(t, harness, "reboardLinear", "reboardLinear", opPriv.PubKey(), decoyTx, 1, prevsReboard, wire.TxWitness{decoyAuthSig.Serialize()}, arkade.WithIntentMessage(string(singleCosignerMsg))); err == nil {
 		t.Fatalf("expected reboardLinear with decoy asset packet to be rejected")
 	}
 

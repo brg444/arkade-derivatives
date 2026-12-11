@@ -55,10 +55,12 @@ contract OptionIntent(
       if (payoutAmount == 0) {
         require(locked >= premium, "short premium");
         out2UserChange = locked - premium;
+        require(out2UserChange == 0 || out2UserChange > DUST, "sub-dust change");
       } else {
         require(locked >= premium + payoutAmount, "short deposit");
         out2IsPayout = 1;
         int change = locked - premium - payoutAmount;
+        require(change == 0 || change > DUST, "sub-dust change");
         if (change > DUST) {
           require(tx.outputs[3].value >= change, "change");
           require(tx.outputs[3].script == userScript, "change");
@@ -77,6 +79,7 @@ contract OptionIntent(
       require(tx.outputs[1].value >= collateral, "option size");
       require(out1 == optionScript, "option");
       out2UserChange = locked - collateral;
+      require(out2UserChange == 0 || out2UserChange > DUST, "sub-dust change");
     }
 
     if (out2IsPayout == 1 || out2UserChange > DUST) {

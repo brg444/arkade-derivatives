@@ -15,7 +15,7 @@ import {
   SECONDS_PER_YEAR,
 } from "./constants.js";
 import type { SeriesKind } from "./kinds.js";
-import { validateSeriesPayoffParams } from "./payoffs.js";
+import { nclCapCents, nclRepaymentCents, validateSeriesPayoffParams } from "./payoffs.js";
 
 const MIN_ADVANCE_FRACTION = 0.05;
 
@@ -262,8 +262,89 @@ export function priceSeriesIndicative(
   };
 }
 
+export type SeriesTradeQuoteCalc = {
+  kind: SeriesKind;
+  side: "buy" | "sell";
+  tokenSide: "long" | "short";
+  qtySats: bigint;
+  settlementRail: "btc" | "usd";
+  fairFraction: number;
+  quotedFraction: number;
+  priceSats: bigint;
+  priceUsdCents: bigint;
+  priceUsdUnits: bigint;
+  daysToMaturity: number;
+};
+
 /**
- * Quote exact `btcNotionalSats` required to advance `loanAmountCents` on a standardized series.
+ * Product-neutral quote for buying or selling Long or Short tokens of any standardized series
+ * (`kind 0` Call/NCL or `kind 1` Inverse Put/Put Spread) against Bitcoin or an Arkade USD asset.
+ *
+ * Unlike `quoteSeriesOpen` (which is the NCL loan adapter restricted to `kind 0`), this function
+ * applies pure option pricing with zero loan/repayment semantics.
+ */
+export function quoteSeriesTrade(input: {
+  series: SeriesTerms;
+  side: "buy" | "sell";
+  tokenSide: "long" | "short";
+  qtySats: bigint;
+  settlementRail: "btc" | "usd";
+  usdDecimals?: number;
+  env: SeriesPricingEnv;
+}): { ok: true; quote: SeriesTradeQuoteCalc } | { ok: false; reason: string } {
+  const { series, side, tokenSide, qtySats, settlementRail, env } = input;
+  if (!validPositiveFinite(env.fundingRate) || env.fundingRate > 1) {
+    return { ok: false, reason: "funding rate" };
+  }
+  if (qtySats <= DUST_SATS || qtySats > Q_MAX) {
+    return { ok: false, reason: "qty_sats" };
+  }
+  const core = computeSeriesCore(series, env, side === "sell");
+  if (!core) return { ok: false, reason: "series unavailable" };
+
+  const fairFraction = tokenSide === "long" ? core.fairLongFraction : Math.max(0, 1 - core.fairLongFraction);
+  const quotedFraction = side === "buy"
+    ? Math.min(1, fairFraction + core.spreadFraction)
+    : Math.max(0, fairFraction - core.spreadFraction);
+  if (!Number.isFinite(quotedFraction) || quotedFraction <= 0 || quotedFraction >= 1) {
+    return { ok: false, reason: "unquotable price" };
+  }
+
+  const priceSats = side === "buy"
+    ? BigInt(Math.ceil(Number(qtySats) * quotedFraction))
+    : BigInt(Math.floor(Number(qtySats) * quotedFraction));
+  if (settlementRail === "btc" && priceSats <= DUST_SATS) {
+    return { ok: false, reason: "price below dust" };
+  }
+  const rawUsdCents = (Number(qtySats) / Number(SATS_PER_BTC)) * env.spotCents * quotedFraction;
+  const priceUsdCents = side === "buy"
+    ? BigInt(Math.ceil(rawUsdCents))
+    : BigInt(Math.floor(rawUsdCents));
+  if (priceUsdCents <= 0n) return { ok: false, reason: "price below minimum" };
+  const scale = usdScaleFactor(input.usdDecimals ?? 2);
+
+  return {
+    ok: true,
+    quote: {
+      kind: core.kind,
+      side,
+      tokenSide,
+      qtySats,
+      settlementRail,
+      fairFraction,
+      quotedFraction,
+      priceSats,
+      priceUsdCents,
+      priceUsdUnits: priceUsdCents * scale,
+      daysToMaturity: core.days,
+    },
+  };
+}
+
+/**
+ * NCL loan adapter: quote exact `btcNotionalSats` required to advance `loanAmountCents` on a
+ * `kind 0` Call / Non-Callable Loan series. Rejects `kind !== 0` (audit M5 fix); use
+ * `quoteSeriesTrade` for `kind 1` inverse puts or product-neutral option trading.
  * Rounds `btcNotionalSats` UP so the desk never under-collects collateral against its quoted spread.
  */
 export function quoteSeriesOpen(input: {
@@ -279,6 +360,9 @@ export function quoteSeriesOpen(input: {
 }): { ok: true; quote: SeriesOpenQuoteCalc } | { ok: false; reason: string } {
   const { series, loanAmountCents, payoutRail, env } = input;
   const kind: SeriesKind = series.kind ?? 0;
+  if (kind !== 0) {
+    return { ok: false, reason: "ncl_requires_kind_0" };
+  }
   if (!validPositiveFinite(env.fundingRate) || env.fundingRate > 1) {
     return { ok: false, reason: "funding rate" };
   }
@@ -344,13 +428,13 @@ export function quoteSeriesOpen(input: {
     return { ok: false, reason: "pricing error" };
   }
 
-  const repaymentAmountCents = (series.strike1 * btcNotionalSats) / SATS_PER_BTC;
-  const capAmountCents = series.strike2 > 0n ? (series.strike2 * btcNotionalSats) / SATS_PER_BTC : null;
+  const repaymentAmountCents = nclRepaymentCents(series.strike1, btcNotionalSats);
+  const capAmountCents = nclCapCents(series.strike2, btcNotionalSats);
   const collateralUsdCents = (Number(btcNotionalSats) / Number(SATS_PER_BTC)) * env.spotCents;
   const openingLtv = collateralUsdCents > 0 ? Number(loanAmountCents) / collateralUsdCents : 0;
   const years = indicative.daysToMaturity / 365;
-  const simpleApr = kind === 0 && years > 0 && loanAmountCents > 0n
-    ? ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) / years
+  const simpleApr = years > 0 && loanAmountCents > 0n
+    ? Math.max(0, ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) / years)
     : 0;
   const premiumSats = btcNotionalSats > payoutSatsEquivalent ? btcNotionalSats - payoutSatsEquivalent : 0n;
 
@@ -388,6 +472,10 @@ export function quoteSeriesExit(input: {
   env: SeriesPricingEnv;
 }): { ok: true; quote: SeriesExitQuoteCalc } | { ok: false; reason: string } {
   const { series, mode, btcNotionalSats, env } = input;
+  const kind: SeriesKind = series.kind ?? 0;
+  if (mode === "usd_repay" && kind !== 0) {
+    return { ok: false, reason: "ncl_requires_kind_0" };
+  }
   if (!validPositiveFinite(env.fundingRate) || env.fundingRate > 1) {
     return { ok: false, reason: "funding rate" };
   }

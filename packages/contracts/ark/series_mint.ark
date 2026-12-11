@@ -7,6 +7,11 @@ import "./series_payoffs.ark";
 // Multiple carrier VTXOs (each holding 1 unit of controlAsset) act as parallel contention-free
 // mint lanes for the same series. Both `mint()` and `reboard()` pin the exact `controlAsset` ID
 // before `OP_TUNNEL`, defeating decoy-packet attacks.
+//
+// Security note (audit M7): `emergencySweep` (30-day 2-of-2 `backupPkA + backupPkB` on L1)
+// recovers the lane VTXO carrying `controlAsset` (and therefore issuance authority). Wallets
+// MUST re-run `verifySeriesLive` before redemptions and halt if any `controlAsset` unit leaves
+// `SeriesMint`.
 contract SeriesMint(
   AssetId controlAsset,
   AssetId longAsset,
@@ -15,6 +20,8 @@ contract SeriesMint(
   int expiry,
   pubkey backupPkA,
   pubkey backupPkB,
+  pubkey keeperPkA,
+  pubkey keeperPkB,
   int emergencyDelay
 ) {
   @allow(unsigned-spend-path, "permissionless 1:1 minting of Long and Short tokens backed by pure BTC locked in SeriesVault")
@@ -45,16 +52,27 @@ contract SeriesMint(
     require(tx.outputs[1].assets.length == 0, "vault must hold zero assets");
   }
 
-  @allow(unsigned-spend-path, "permissionless batch renewal preserving mint script, carrier sats, and exact control asset")
-  function reboard() {
+  // Authorized zero-custody batch renewal (audit C1 fix): gated by 1-of-2 hot keeper keys while
+  // pinning exact `controlAsset` and `OP_TUNNEL` on `register`, and allowing `delete` cleanup.
+  function reboard(int keeperIdx, signature keeperSig) {
     require(tx.version == 2, "intent only");
-    require(tx.proof.field("type") == "register", "register proof");
-    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
-    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
     require(this.activeInputIndex >= 1, "intent input");
-    require(tx.inputs[this.activeInputIndex].assets.length == 1, "single asset on lane");
-    require(tx.inputs[this.activeInputIndex].assets.lookup(controlAsset) == 1, "control asset present");
-    require(this.tunnel(this.activeInputIndex - 1), "same position");
+    require(keeperPkA != keeperPkB, "distinct keepers");
+    require(keeperIdx == 0 || keeperIdx == 1, "keeper idx");
+    pubkey kPk = keeperPkA;
+    if (keeperIdx == 1) {
+      kPk = keeperPkB;
+    }
+    require(checkSig(keeperSig, kPk), "keeper sig");
+    if (tx.proof.field("type") == "register") {
+      require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+      require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+      require(tx.inputs[this.activeInputIndex].assets.length == 1, "single asset on lane");
+      require(tx.inputs[this.activeInputIndex].assets.lookup(controlAsset) == 1, "control asset present");
+      require(this.tunnel(this.activeInputIndex - 1), "same position");
+    } else {
+      require(tx.proof.field("type") == "delete", "register or delete proof");
+    }
   }
 
   function emergencySweep(signature sigA, signature sigB) tapscript {

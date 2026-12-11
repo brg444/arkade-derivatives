@@ -23,6 +23,11 @@ export type MainnetDeskConfigInput = {
   backupAPubkey: string;
   /** Independent second guardian key for SeriesVault/SeriesMint 2-of-2 L1 emergency recovery. */
   backupBPubkey?: string;
+  /** Optional zero-custody hot keeper keys authorized for `reboard` renewals (audit C1 fix). */
+  keeperAPubkey?: string;
+  keeperBPubkey?: string;
+  /** True when tokenized 2-of-3 series are enabled (forbids testnet NUMS placeholder oracle keys on any network). */
+  seriesEnabled?: boolean;
   /** Optional legacy 2-key emulator pubkey (omitted in native `arkd >= 0.9.27` single-operator mode). */
   emulatorXOnlyPubkey?: string;
   backupOracleUrls: readonly string[];
@@ -56,6 +61,27 @@ export function assertDeskStartupConfig(input: MainnetDeskConfigInput): void {
   if (backupAPk === deskPk) throw new Error("BACKUP_A_PUBKEY must not match DESK_PUBKEY");
   if (oraclePk && backupAPk === oraclePk) throw new Error("BACKUP_A_PUBKEY must not match ORACLE_PUBKEY");
   if (backupBPk && backupBPk === backupAPk) throw new Error("BACKUP_B_PUBKEY must not match BACKUP_A_PUBKEY");
+
+  if (input.keeperAPubkey || input.keeperBPubkey) {
+    const keeperAPk = cleanHex64("KEEPER_A_PUBKEY", input.keeperAPubkey);
+    const keeperBPk = cleanHex64("KEEPER_B_PUBKEY", input.keeperBPubkey);
+    if (keeperAPk === keeperBPk) throw new Error("KEEPER_A_PUBKEY must not match KEEPER_B_PUBKEY");
+    if (keeperAPk === backupAPk || keeperBPk === backupAPk || (backupBPk && (keeperAPk === backupBPk || keeperBPk === backupBPk))) {
+      throw new Error("hot keeper keys must not alias cold L1 backup keys");
+    }
+  }
+
+  if (input.seriesEnabled) {
+    for (const [name, raw] of [
+      ["ORACLE_B_PUBKEY", input.oracleBPubkey],
+      ["ORACLE_C_PUBKEY", input.oracleCPubkey],
+    ] as const) {
+      const k = cleanHex64(name, raw);
+      if (k === TESTNET_UNUSED_ORACLE_B_PUBKEY || k === TESTNET_UNUSED_ORACLE_C_PUBKEY) {
+        throw new Error(`${name} cannot use an unspendable NUMS placeholder when 2-of-3 tokenized series are enabled`);
+      }
+    }
+  }
 
   if (!input.isMainnet) return;
 

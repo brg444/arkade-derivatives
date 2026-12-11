@@ -139,7 +139,8 @@ func TestBilateralOptionIntentAndVaultNativeArkd(t *testing.T) {
 				t.Fatalf("OptionVault.refund at voidAfter failed: %v", err)
 			}
 
-			// 1d. Native reboard with single cosigner passes; multi-cosigner proof MUST BE REJECTED
+			// 1d. Native reboard requires authorized party signature (C1 fix), rejects stranger & multi-cosigner,
+			//     and supports authenticated `delete` cleanup.
 			toSpend := dummyOutPoint(11, 0)
 			rebTx := wire.NewMsgTx(2)
 			rebTx.AddTxIn(wire.NewTxIn(&toSpend, nil, nil))
@@ -150,11 +151,25 @@ func TestBilateralOptionIntentAndVaultNativeArkd(t *testing.T) {
 				op:      wire.NewTxOut(collateral, vault.pkScript),
 			}}
 			goodProof := `{"type":"register","onchain_output_indexes":[],"cosigners_public_keys":["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}`
+			deleteProof := `{"type":"delete","expire_at":0}`
 			badMultiCosigner := `{"type":"register","onchain_output_indexes":[],"cosigners_public_keys":["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}`
-			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, nil, arkade.WithIntentMessage(goodProof)); err != nil {
-				t.Fatalf("OptionVault.reboard single cosigner failed: %v", err)
+			rebSighash := mustArkadeSighash(t, rebTx, rebPrev, 1, vault.leafScripts["reboard"])
+			writerRebSig, _ := schnorr.Sign(writerPriv, rebSighash)
+			strangerRebSig, _ := schnorr.Sign(payoutPriv, rebSighash)
+			// Witness stack order: reverse of (int partyIdx, signature partySig)
+			goodRebWit := wire.TxWitness{writerRebSig.Serialize(), int64Bytes(0)}
+			strangerRebWit := wire.TxWitness{strangerRebSig.Serialize(), int64Bytes(0)}
+
+			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, strangerRebWit, arkade.WithIntentMessage(goodProof)); err == nil {
+				t.Fatal("expected OptionVault.reboard to reject unauthorized stranger signature (C1)")
 			}
-			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, nil, arkade.WithIntentMessage(badMultiCosigner)); err == nil {
+			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, goodRebWit, arkade.WithIntentMessage(goodProof)); err != nil {
+				t.Fatalf("OptionVault.reboard authorized single cosigner failed: %v", err)
+			}
+			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, goodRebWit, arkade.WithIntentMessage(deleteProof)); err != nil {
+				t.Fatalf("OptionVault.reboard authorized delete proof failed: %v", err)
+			}
+			if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, rebTx, 1, rebPrev, goodRebWit, arkade.WithIntentMessage(badMultiCosigner)); err == nil {
 				t.Fatal("expected OptionVault.reboard to reject multi-cosigner proof")
 			}
 

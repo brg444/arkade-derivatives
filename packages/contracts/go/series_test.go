@@ -23,6 +23,8 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	oracleCPriv := privKeyFromByte(14)
 	backupAPriv := privKeyFromByte(15)
 	backupBPriv := privKeyFromByte(16)
+	keeperAPriv := privKeyFromByte(19)
+	keeperBPriv := privKeyFromByte(20)
 	userPriv := privKeyFromByte(17)
 	mmPriv := privKeyFromByte(18)
 
@@ -60,6 +62,8 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			"oracleC":         xOnlyPub(oracleCPriv),
 			"backupPkA":       xOnlyPub(backupAPriv),
 			"backupPkB":       xOnlyPub(backupBPriv),
+			"keeperPkA":       xOnlyPub(keeperAPriv),
+			"keeperPkB":       xOnlyPub(keeperBPriv),
 			"emergencyDelay":  int64Bytes(exitSequence(testEmergencyDelay)),
 		}
 		vault := compileArtifact(t, vaultArt, vArgs, cfg)
@@ -75,6 +79,8 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			"expiry":              int64Bytes(dia.expiry),
 			"backupPkA":           xOnlyPub(backupAPriv),
 			"backupPkB":           xOnlyPub(backupBPriv),
+			"keeperPkA":           xOnlyPub(keeperAPriv),
+			"keeperPkB":           xOnlyPub(keeperBPriv),
 			"emergencyDelay":      int64Bytes(exitSequence(testEmergencyDelay)),
 		}
 		mint := compileArtifact(t, mintArt, mArgs, cfg)
@@ -308,8 +314,10 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 		})
 	}
 
-	// 4. Native SeriesMint.reboard rejects decoy packet AND multi-cosigner proof; passes with controlAsset + single cosigner!
+	// 4. Native SeriesMint.reboard requires authorized keeper signature (C1 fix), rejects decoy packet
+	//    and multi-cosigner proof, passes with controlAsset + single cosigner, and supports `delete`.
 	goodProof := `{"type":"register","onchain_output_indexes":[],"cosigners_public_keys":["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}`
+	deleteProof := `{"type":"delete","expire_at":0}`
 	badCosigners := `{"type":"register","onchain_output_indexes":[],"cosigners_public_keys":["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}`
 	toSpend := dummyOutPoint(40, 0)
 	laneOp := dummyOutPoint(41, 0)
@@ -327,7 +335,9 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	decoyTx.AddTxIn(wire.NewTxIn(&laneOp, nil, nil))
 	decoyTx.AddTxOut(wire.NewTxOut(carrier, mint0.pkScript))
 	decoyTx.AddTxOut(makeAssetPacketTxOut(t, decoyPkt))
-	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, decoyTx, 1, rebPrev, nil, arkade.WithIntentMessage(goodProof)); err == nil {
+	decoySighash := mustArkadeSighash(t, decoyTx, rebPrev, 1, mint0.leafScripts["reboard"])
+	decoySig, _ := schnorr.Sign(keeperAPriv, decoySighash)
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, decoyTx, 1, rebPrev, wire.TxWitness{decoySig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(goodProof)); err == nil {
 		t.Fatal("expected SeriesMint.reboard to reject decoy asset packet")
 	}
 
@@ -341,10 +351,24 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	goodRebTx.AddTxIn(wire.NewTxIn(&laneOp, nil, nil))
 	goodRebTx.AddTxOut(wire.NewTxOut(carrier, mint0.pkScript))
 	goodRebTx.AddTxOut(makeAssetPacketTxOut(t, goodPkt))
-	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, nil, arkade.WithIntentMessage(badCosigners)); err == nil {
+	goodSighash := mustArkadeSighash(t, goodRebTx, rebPrev, 1, mint0.leafScripts["reboard"])
+	keeperASig, _ := schnorr.Sign(keeperAPriv, goodSighash)
+	keeperBSig, _ := schnorr.Sign(keeperBPriv, goodSighash)
+	strangerSig, _ := schnorr.Sign(mmPriv, goodSighash)
+
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{strangerSig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(goodProof)); err == nil {
+		t.Fatal("expected SeriesMint.reboard to reject unauthorized stranger signature (C1)")
+	}
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{keeperASig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(badCosigners)); err == nil {
 		t.Fatal("expected SeriesMint.reboard to reject multi-cosigner proof")
 	}
-	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, nil, arkade.WithIntentMessage(goodProof)); err != nil {
-		t.Fatalf("SeriesMint.reboard valid proof failed: %v", err)
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{keeperASig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(goodProof)); err != nil {
+		t.Fatalf("SeriesMint.reboard valid keeperA proof failed: %v", err)
+	}
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{keeperBSig.Serialize(), int64Bytes(1)}, arkade.WithIntentMessage(goodProof)); err != nil {
+		t.Fatalf("SeriesMint.reboard valid keeperB proof failed: %v", err)
+	}
+	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{keeperASig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(deleteProof)); err != nil {
+		t.Fatalf("SeriesMint.reboard valid keeperA delete proof failed: %v", err)
 	}
 }

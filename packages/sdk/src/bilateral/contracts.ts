@@ -55,13 +55,13 @@ export type BilateralOptionTerms = OperatorBindingOpts & {
   oraclePk: Uint8Array;
   oracleBPk: Uint8Array;
   oracleCPk: Uint8Array;
-  /** Key authorized for the L1 `refundBackup` leaf after `fallbackDelay`. */
+  /** Key authorized for L1 2-of-2 guardian recovery (`recoverWithWriter` / `recoverWithHolder`) after `fallbackDelay`. */
   backupPk: Uint8Array;
   /** Post-expiry void window in seconds (`>= MIN_VOID_AFTER_S` = 7 days). */
   voidAfter?: bigint;
-  /** BIP68-aligned Tier-2 backup delay in seconds (default ~6.1h). */
+  /** BIP68-aligned 2-of-2 guardian recovery delay in seconds (strictly > `finalExitDelay`, default ~30d). */
   fallbackDelay?: bigint;
-  /** BIP68-aligned Tier-3 2-of-2 unilateral exit delay in seconds (default ~30h). */
+  /** BIP68-aligned cooperative 2-of-2 unilateral exit delay in seconds (default ~30h). */
   finalExitDelay?: bigint;
 };
 
@@ -118,11 +118,11 @@ export function bindBilateralOption(terms: BilateralOptionTerms): BoundBilateral
   if (voidAfter < MIN_VOID_AFTER_S) {
     throw new Error(`OptionVault requires voidAfter >= ${MIN_VOID_AFTER_S}s (7 days), got ${voidAfter}`);
   }
-  if (fallbackDelay < exitDelay) {
-    throw new Error(`fallbackDelay (${fallbackDelay}s) must be >= exitDelay (${exitDelay}s)`);
+  if (finalExitDelay < exitDelay) {
+    throw new Error(`finalExitDelay (${finalExitDelay}s) must be >= exitDelay (${exitDelay}s)`);
   }
-  if (finalExitDelay <= fallbackDelay) {
-    throw new Error(`finalExitDelay (${finalExitDelay}s) must exceed fallbackDelay (${fallbackDelay}s)`);
+  if (fallbackDelay <= finalExitDelay) {
+    throw new Error(`fallbackDelay (${fallbackDelay}s) must exceed finalExitDelay (${finalExitDelay}s)`);
   }
 
   const oraclePk = xOnly(terms.oraclePk);
@@ -138,6 +138,9 @@ export function bindBilateralOption(terms: BilateralOptionTerms): BoundBilateral
     if (partySet.has(k)) {
       throw new Error("OptionVault oracle keys must not alias writerPk or holderPk");
     }
+  }
+  if (partySet.has(bytesToHex(backupPk))) {
+    throw new Error("OptionVault backupPk must not alias writerPk or holderPk");
   }
 
   const writer = terms.writerPayoutKey

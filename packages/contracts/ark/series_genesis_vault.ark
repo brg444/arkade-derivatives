@@ -7,7 +7,7 @@ pragma arkade ^0.2.0;
 //
 // `bind(mintScript, sig)` transfers the single controlAsset carrier whole to the publisher-signed
 // destination while forbidding any other asset group in that transaction.
-// Every wallet and market maker MUST run `verifySeriesGenesisLive` against the arkd indexer to confirm:
+// Every wallet and market maker MUST run `verifySeriesLive` against the arkd indexer to confirm:
 //   1. Every genesis controlAsset lane was bound specifically to the series's derived SeriesMint,
 //   2. The 1-unit genesis Long and Short placeholders were burned, and
 //   3. Every unspent controlAsset VTXO sits exclusively at SeriesMint.

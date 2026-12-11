@@ -24,8 +24,15 @@ contract SeriesVault(
   pubkey oracleC,
   pubkey backupPkA,
   pubkey backupPkB,
+  pubkey keeperPkA,
+  pubkey keeperPkB,
   int emergencyDelay
 ) {
+  // Pooled solvency invariant (audit L2): whenever `rem = locked - payout > 0`, the remaining
+  // sats belong to other circulating token holders (total supply is not on-chain), so sub-dust
+  // remainders (`1..329` sats) MUST NOT be folded into the current redeemer. Holders can merge
+  // tiny vault VTXOs or top up to `DUST` (`330` sats), and zero-payout tokens can be retired
+  // off-vault via a standard Arkade asset burn transaction.
   @allow(output-script-unchecked, "OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault")
   private function enforceVaultRemainder(int payout) {
     require(payout > 0, "zero payoff");
@@ -154,14 +161,27 @@ contract SeriesVault(
     require(tx.outputs[0].value >= tx.inputs[0].value + tx.inputs[1].value, "merge value");
   }
 
-  @allow(unsigned-spend-path, "permissionless batch renewal preserving vault script, value, and zero assets")
-  function reboard() {
+  // Authorized zero-custody batch renewal (audit C1 fix): gated by 1-of-2 hot keeper keys so
+  // unauthorized strangers cannot register aborted rounds and trigger arkd script bans.
+  // Keepers hold zero custody power: `register` enforces `OP_TUNNEL` preserving exact script,
+  // value, and zero assets, while `delete` lets an authenticated keeper cancel a dropped intent.
+  function reboard(int keeperIdx, signature keeperSig) {
     require(tx.version == 2, "intent only");
-    require(tx.proof.field("type") == "register", "register proof");
-    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
-    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
     require(this.activeInputIndex >= 1, "intent input");
-    require(this.tunnel(this.activeInputIndex - 1), "same position");
+    require(keeperPkA != keeperPkB, "distinct keepers");
+    require(keeperIdx == 0 || keeperIdx == 1, "keeper idx");
+    pubkey kPk = keeperPkA;
+    if (keeperIdx == 1) {
+      kPk = keeperPkB;
+    }
+    require(checkSig(keeperSig, kPk), "keeper sig");
+    if (tx.proof.field("type") == "register") {
+      require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+      require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+      require(this.tunnel(this.activeInputIndex - 1), "same position");
+    } else {
+      require(tx.proof.field("type") == "delete", "register or delete proof");
+    }
   }
 
   function emergencySweep(signature sigA, signature sigB) tapscript {

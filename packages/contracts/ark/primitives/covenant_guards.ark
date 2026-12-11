@@ -5,24 +5,30 @@ pragma arkade ^0.2.0;
 library CovenantGuards {
   const int CLOSE_DEADLINE_PACKET = 33;
 
-  // Enforce permissionless single-cosigner v2 batch renewal preserving exact script and value
-  // (and assets when `preserveAssets` is true).
-  function requireSingleCosignerReboard(bool preserveAssets) {
+  // Enforce authorized zero-custody single-cosigner v2 batch renewal (audit C1 fix).
+  // Requires `checkSig(renewerSig, renewerPk)` so unauthorized strangers cannot register aborted
+  // intents and trigger arkd script bans. Supports both `register` (preserving exact script, value,
+  // and optionally assets via `OP_TUNNEL`) and `delete` (cleanup of a dropped intent).
+  function requireAuthorizedReboard(pubkey renewerPk, signature renewerSig, bool preserveAssets) {
     require(tx.version == 2, "intent only");
-    require(tx.proof.field("type") == "register", "register proof");
-    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
-    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
     require(this.activeInputIndex >= 1, "intent input");
-    if (preserveAssets) {
-      require(
-        this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
-        "reboard tunnel assets"
-      );
+    require(checkSig(renewerSig, renewerPk), "renewer sig");
+    if (tx.proof.field("type") == "register") {
+      require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+      require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+      if (preserveAssets) {
+        require(
+          this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
+          "reboard tunnel assets"
+        );
+      } else {
+        require(
+          this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: false }),
+          "reboard tunnel btc"
+        );
+      }
     } else {
-      require(
-        this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: false }),
-        "reboard tunnel btc"
-      );
+      require(tx.proof.field("type") == "delete", "register or delete proof");
     }
   }
 

@@ -118,34 +118,56 @@ contract OptionVault(
     }
   }
 
-  @allow(unsigned-spend-path, "permissionless batch renewal preserving vault script and value with single cosigner")
-  function reboard() {
+  // Authorized zero-custody batch renewal (audit C1 fix): gated by writerPk (0), holderPk (1),
+  // or backupPk (2) so unauthorized strangers cannot trigger arkd script bans.
+  function reboard(int partyIdx, signature partySig) {
     require(tx.version == 2, "intent only");
-    require(tx.proof.field("type") == "register", "register proof");
-    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
-    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
     require(this.activeInputIndex >= 1, "intent input");
-    require(this.tunnel(this.activeInputIndex - 1), "same position");
+    require(partyIdx >= 0 && partyIdx <= 2, "party idx");
+    pubkey renewerPk = writerPk;
+    if (partyIdx == 1) {
+      renewerPk = holderPk;
+    }
+    if (partyIdx == 2) {
+      renewerPk = backupPk;
+    }
+    require(checkSig(partySig, renewerPk), "renewer sig");
+    if (tx.proof.field("type") == "register") {
+      require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+      require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+      require(this.tunnel(this.activeInputIndex - 1), "same position");
+    } else {
+      require(tx.proof.field("type") == "delete", "register or delete proof");
+    }
   }
 
   function close(signature writerSig, signature holderSig) {
-    if (tx.packet.has(CLOSE_DEADLINE_PACKET)) {
-      bytes dl = tx.packet(CLOSE_DEADLINE_PACKET);
-      require(size(dl) == 8, "close deadline size");
-      int closeDeadline = bytes2int(dl);
-      require(closeDeadline > 0 && !checkTime(closeDeadline), "close expired");
-    }
+    require(tx.packet.has(CLOSE_DEADLINE_PACKET), "missing close deadline");
+    bytes dl = tx.packet(CLOSE_DEADLINE_PACKET);
+    require(size(dl) == 8, "close deadline size");
+    int closeDeadline = bytes2int(dl);
+    require(closeDeadline > 0 && !checkTime(closeDeadline), "close expired");
     require(checkSig(writerSig, writerPk), "writer");
     require(checkSig(holderSig, holderPk), "holder");
   }
 
-  function refundBackup(signature backupSig) tapscript {
-    require(older(fallbackDelay));
-    require(checkSig(backupSig, tweak(backupPk, refund)));
-  }
-
+  // L1 recovery paths (audit M6 fix): eliminates single-key `backupPk` sweep completely.
+  // Cooperative `unilateral` (writer + holder) unlocks first at `finalExitDelay`.
+  // If one counterparty disappears after an unroll, the surviving counterparty + `backupPk`
+  // can recover after `fallbackDelay` (enforced > `finalExitDelay`, default 30 days).
+  // `backupPk` alone can never spend collateral on L1.
   function unilateral(signature writerSig, signature holderSig) tapscript {
     require(older(finalExitDelay));
     require(checkMultisig([writerPk, holderPk], [writerSig, holderSig]));
+  }
+
+  function recoverWithWriter(signature writerSig, signature backupSig) tapscript {
+    require(older(fallbackDelay));
+    require(checkMultisig([writerPk, backupPk], [writerSig, backupSig]));
+  }
+
+  function recoverWithHolder(signature holderSig, signature backupSig) tapscript {
+    require(older(fallbackDelay));
+    require(checkMultisig([holderPk, backupPk], [holderSig, backupSig]));
   }
 }

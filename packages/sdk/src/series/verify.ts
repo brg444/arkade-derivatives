@@ -65,6 +65,8 @@ export type WireSeriesDescriptor = {
   oracle_c_pk: string;
   backup_pk_a: string;
   backup_pk_b: string;
+  keeper_pk_a: string;
+  keeper_pk_b: string;
   emergency_delay?: number | string;
   lane_count: number;
 };
@@ -75,6 +77,8 @@ export type SeriesKeyPins = {
   oracleCPkHex?: string;
   backupPkAHex?: string;
   backupPkBHex?: string;
+  keeperPkAHex?: string;
+  keeperPkBHex?: string;
 };
 
 export type VerifiedSeries = BoundSeries & {
@@ -90,6 +94,10 @@ export type VerifiedSeries = BoundSeries & {
   backupKeys: {
     backupPkAHex: string;
     backupPkBHex: string;
+  };
+  keeperKeys: {
+    keeperPkAHex: string;
+    keeperPkBHex: string;
   };
 };
 
@@ -129,8 +137,10 @@ export function verifySeriesDescriptor(input: {
   const oracleCPk = parseXOnlyPubkey(wire.oracle_c_pk);
   const backupPkA = parseXOnlyPubkey(wire.backup_pk_a);
   const backupPkB = parseXOnlyPubkey(wire.backup_pk_b);
-  if (!oraclePk || !oracleBPk || !oracleCPk || !backupPkA || !backupPkB) {
-    throw new VerificationError("invalid_series_keys", "series carries malformed oracle or backup pubkey");
+  const keeperPkA = parseXOnlyPubkey(wire.keeper_pk_a);
+  const keeperPkB = parseXOnlyPubkey(wire.keeper_pk_b);
+  if (!oraclePk || !oracleBPk || !oracleCPk || !backupPkA || !backupPkB || !keeperPkA || !keeperPkB) {
+    throw new VerificationError("invalid_series_keys", "series carries malformed oracle, backup, or keeper pubkey");
   }
 
   const wireKeys = {
@@ -139,22 +149,37 @@ export function verifySeriesDescriptor(input: {
     oracleCPkHex: bytesToHex(oracleCPk),
     backupPkAHex: bytesToHex(backupPkA),
     backupPkBHex: bytesToHex(backupPkB),
+    keeperPkAHex: bytesToHex(keeperPkA),
+    keeperPkBHex: bytesToHex(keeperPkB),
   };
 
   const pins = input.pins ?? {};
-  const pinChecks: Array<[keyof SeriesKeyPins, string]> = [
+  const requiredMainnetPins: Array<[keyof SeriesKeyPins, string]> = [
     ["oraclePkHex", wireKeys.oraclePkHex],
     ["oracleBPkHex", wireKeys.oracleBPkHex],
     ["oracleCPkHex", wireKeys.oracleCPkHex],
     ["backupPkAHex", wireKeys.backupPkAHex],
     ["backupPkBHex", wireKeys.backupPkBHex],
   ];
+  const optionalPins: Array<[keyof SeriesKeyPins, string]> = [
+    ["keeperPkAHex", wireKeys.keeperPkAHex],
+    ["keeperPkBHex", wireKeys.keeperPkBHex],
+  ];
   const mainnet = isMainnetNetwork(network);
-  for (const [field, actual] of pinChecks) {
+  for (const [field, actual] of requiredMainnetPins) {
     const pinned = pins[field]?.trim().toLowerCase();
     if (mainnet && !pinned) {
       throw new VerificationError("mainnet_pin_required", `mainnet series requires pinned ${field}`);
     }
+    if (pinned) {
+      const parsedPin = parseXOnlyPubkey(pinned);
+      if (!parsedPin || bytesToHex(parsedPin) !== actual) {
+        throw new VerificationError("key_pin_mismatch", `series ${field} does not match pinned key`);
+      }
+    }
+  }
+  for (const [field, actual] of optionalPins) {
+    const pinned = pins[field]?.trim().toLowerCase();
     if (pinned) {
       const parsedPin = parseXOnlyPubkey(pinned);
       if (!parsedPin || bytesToHex(parsedPin) !== actual) {
@@ -179,6 +204,8 @@ export function verifySeriesDescriptor(input: {
     oracleCPk,
     backupPkA,
     backupPkB,
+    keeperPkA,
+    keeperPkB,
     emergencyDelay,
   });
 
@@ -215,6 +242,10 @@ export function verifySeriesDescriptor(input: {
     backupKeys: {
       backupPkAHex: wireKeys.backupPkAHex,
       backupPkBHex: wireKeys.backupPkBHex,
+    },
+    keeperKeys: {
+      keeperPkAHex: wireKeys.keeperPkAHex,
+      keeperPkBHex: wireKeys.keeperPkBHex,
     },
   };
 }
@@ -255,7 +286,8 @@ export type VerifiedSeriesOpenQuote = {
   payoutPkScriptHex: string;
   repaymentAmountCents: bigint;
   capAmountCents: bigint | null;
-  openingLtv: number;
+  /** Wallet-computed opening LTV from `walletSpotCents`, or `null` if no wallet spot was supplied (never desk-supplied). */
+  openingLtv: number | null;
   simpleApr: number;
   userPkHex: string;
   userPayoutKeyHex: string;
@@ -269,11 +301,13 @@ export type VerifiedSeriesOpenQuote = {
 };
 
 /**
- * Zero-trust open quote verifier enforcing all adversarial audit controls (Cases A–E):
+ * Zero-trust NCL loan open quote verifier (`kind === 0` only; audit M5 fix) enforcing all
+ * adversarial audit controls (Cases A–E, M2, M3):
  * - Case A: caller MUST supply `expectedPayoutPkScriptHex`; never falls back to desk response.
  * - Case B: Rail A requires caller `walletSpotCents` and enforces a tight deviation band + optional pinned `expectedPayoutAmount`.
- * - Case C: enforces caller `maxCollateralSats` cap (e.g. preview + 1%) + optional `minOpeningLtv` floor.
+ * - Case C & M2: enforces caller `maxCollateralSats` cap + `minOpeningLtv` (requires `walletSpotCents` on BOTH rails; never returns desk-supplied LTV).
  * - Case D: Rail B requires wallet-pinned `expectedUsdAssetId` and `expectedUsdDecimals` with exact unit equality.
+ * - M3: pins `expectedExitDelay` (from `arkd /v1/info`'s `unilateralExitDelay`) and rejects any desk mismatch.
  * - Computes `openingLtv`, `repaymentAmountCents`, `capAmountCents`, and `simpleApr` strictly from verified terms.
  */
 export function verifySeriesOpenQuote(input: {
@@ -291,12 +325,20 @@ export function verifySeriesOpenQuote(input: {
   expectedMinCoinExpiry?: number;
   expectedUsdAssetId?: string;
   expectedUsdDecimals?: number;
+  /** Expected server unilateral exit delay from `arkd /v1/info` (defaults to `DEFAULT_EXIT_DELAY_S`). */
+  expectedExitDelay?: bigint;
   userPkHex: string;
   userPayoutKeyHex?: string;
   operator: OperatorBindingOpts;
   nowSec: number;
 }): VerifiedSeriesOpenQuote {
   const { wire, series } = input;
+  if (series.kind !== 0) {
+    throw new VerificationError(
+      "series_kind_not_ncl",
+      `verifySeriesOpenQuote applies only to kind 0 NCL series (got kind=${series.kind}); use verifyOrderQuote for generic token trades`,
+    );
+  }
   if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
     throw new VerificationError("invalid_quote_id", "expected firm quote with 64-hex quote_id");
   }
@@ -388,7 +430,16 @@ export function verifySeriesOpenQuote(input: {
     throw new VerificationError("invalid_deadline", `intent deadline ${deadline} outside (now, now + 10m]`);
   }
 
-  const exitDelay = BigInt(wire.exit_delay ?? Number(DEFAULT_EXIT_DELAY_S));
+  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
+  if (wire.exit_delay !== undefined) {
+    if (!Number.isSafeInteger(wire.exit_delay) || wire.exit_delay <= 0 || BigInt(wire.exit_delay) !== expectedExitDelay) {
+      throw new VerificationError(
+        "exit_delay_mismatch",
+        `desk exit_delay (${wire.exit_delay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
+      );
+    }
+  }
+  const exitDelay = expectedExitDelay;
   const minCoinExpiry =
     typeof wire.min_coin_expiry === "number" && Number.isSafeInteger(wire.min_coin_expiry) && wire.min_coin_expiry > 0
       ? wire.min_coin_expiry
@@ -432,26 +483,31 @@ export function verifySeriesOpenQuote(input: {
     throw new VerificationError("intent_script_mismatch", "desk intent_pk_script failed local Taproot verification");
   }
 
-  const walletOpeningLtv = typeof input.walletSpotCents === "number" && input.walletSpotCents > 0
-    ? Number(loanAmountCents) / ((Number(btcNotionalSats) / Number(SATS_PER_BTC)) * input.walletSpotCents)
+  const hasWalletSpot = typeof input.walletSpotCents === "number"
+    && Number.isFinite(input.walletSpotCents)
+    && input.walletSpotCents > 0;
+  const walletOpeningLtv = hasWalletSpot
+    ? Number(loanAmountCents) / ((Number(btcNotionalSats) / Number(SATS_PER_BTC)) * input.walletSpotCents!)
     : null;
-  if (
-    walletOpeningLtv !== null
-    && typeof input.minOpeningLtv === "number"
-    && Number.isFinite(input.minOpeningLtv)
-    && input.minOpeningLtv > 0
-    && walletOpeningLtv < input.minOpeningLtv
-  ) {
-    throw new VerificationError(
-      "opening_ltv_too_low",
-      `wallet-computed opening LTV ${(walletOpeningLtv * 100).toFixed(1)}% is below floor ${(input.minOpeningLtv * 100).toFixed(1)}%`,
-    );
+  if (typeof input.minOpeningLtv === "number" && Number.isFinite(input.minOpeningLtv) && input.minOpeningLtv > 0) {
+    if (walletOpeningLtv === null) {
+      throw new VerificationError(
+        "missing_wallet_spot",
+        "walletSpotCents is required whenever minOpeningLtv is enforced",
+      );
+    }
+    if (walletOpeningLtv < input.minOpeningLtv) {
+      throw new VerificationError(
+        "opening_ltv_too_low",
+        `wallet-computed opening LTV ${(walletOpeningLtv * 100).toFixed(1)}% is below floor ${(input.minOpeningLtv * 100).toFixed(1)}%`,
+      );
+    }
   }
 
   const repaymentAmountCents = nclRepaymentCents(series.strike1, btcNotionalSats);
   const capAmountCents = nclCapCents(series.strike2, btcNotionalSats);
   const remainingDays = Math.max(1 / 24, (Number(series.expiry) - input.nowSec) / 86_400);
-  const verifiedSimpleApr = series.kind === 0 && loanAmountCents > 0n
+  const verifiedSimpleApr = loanAmountCents > 0n
     ? Math.max(0, ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) * (365 / remainingDays))
     : 0;
 
@@ -469,7 +525,7 @@ export function verifySeriesOpenQuote(input: {
     payoutPkScriptHex: bytesToHex(bound.payoutPkScript),
     repaymentAmountCents,
     capAmountCents,
-    openingLtv: walletOpeningLtv ?? wire.opening_ltv ?? 0,
+    openingLtv: walletOpeningLtv,
     simpleApr: verifiedSimpleApr,
     userPkHex: input.userPkHex.toLowerCase(),
     userPayoutKeyHex: bytesToHex(bound.userPkScript.subarray(2)),
@@ -531,12 +587,17 @@ export function verifySeriesExitQuote(input: {
   maxAcceptableRepayUsdCents?: bigint;
   expectedUsdAssetId?: string;
   expectedUsdDecimals?: number;
+  /** Expected server unilateral exit delay from `arkd /v1/info` (defaults to `DEFAULT_EXIT_DELAY_S`). */
+  expectedExitDelay?: bigint;
   userPkHex: string;
   userPayoutKeyHex?: string;
   operator: OperatorBindingOpts;
   nowSec: number;
 }): VerifiedSeriesExitQuote {
   const { wire, series } = input;
+  if (input.expectedMode === "usd_repay" && series.kind !== 0) {
+    throw new VerificationError("series_kind_not_ncl", `usd_repay applies only to kind 0 NCL series (got kind=${series.kind})`);
+  }
   if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
     throw new VerificationError("invalid_quote_id", "expected firm exit quote with 64-hex quote_id");
   }
@@ -599,7 +660,16 @@ export function verifySeriesExitQuote(input: {
   ) {
     throw new VerificationError("invalid_deadline", `exit intent deadline ${deadline} outside (now, now + 10m]`);
   }
-  const exitDelay = BigInt(wire.exit_delay ?? Number(DEFAULT_EXIT_DELAY_S));
+  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
+  if (wire.exit_delay !== undefined) {
+    if (!Number.isSafeInteger(wire.exit_delay) || wire.exit_delay <= 0 || BigInt(wire.exit_delay) !== expectedExitDelay) {
+      throw new VerificationError(
+        "exit_delay_mismatch",
+        `desk exit_delay (${wire.exit_delay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
+      );
+    }
+  }
+  const exitDelay = expectedExitDelay;
   const bound = bindSeriesExitIntent({
     ...input.operator,
     hrp: input.operator.hrp ?? hrpForNetwork(series.network),
@@ -719,6 +789,50 @@ export function verifySeriesSatoraSwapBinding(input: {
     throw new VerificationError(
       "funding_coins_short",
       `funding coins total ${fundingTotal} < required ${quote.requiredFundingSats} (collateral + carrier)`,
+    );
+  }
+  return { requiredCoinExpirySec };
+}
+
+/**
+ * Post-fill Satora payout VTXO verification (audit M4 fix).
+ *
+ * Pre-fill `min_coin_expiry` is an advisory desk promise because the filled VHTLC VTXO inherits the
+ * earliest batch expiry across ALL inputs of the atomic open tx (including MM coins and the mint
+ * lane). Callers MUST inspect the actual filled VHTLC VTXO from the Arkade indexer and run this
+ * verifier before releasing or relying on the Satora leg.
+ */
+export function verifyFilledSatoraPayoutCoin(input: {
+  payoutCoin: {
+    pkScriptHex: string;
+    valueSats: bigint;
+    expiresAtSec?: number;
+  };
+  expectedVhtlcPkScriptHex: string;
+  expectedPayoutSats: bigint;
+  vhtlcRefundLocktimeSec: number;
+  minSafetyMarginSec?: number;
+}): { requiredCoinExpirySec: number } {
+  const expectedScript = input.expectedVhtlcPkScriptHex.trim().toLowerCase();
+  if (input.payoutCoin.pkScriptHex.trim().toLowerCase() !== expectedScript) {
+    throw new VerificationError("satora_filled_script_mismatch", "filled payout VTXO script does not match Satora VHTLC");
+  }
+  if (input.payoutCoin.valueSats !== input.expectedPayoutSats) {
+    throw new VerificationError(
+      "satora_filled_value_mismatch",
+      `filled payout VTXO value ${input.payoutCoin.valueSats} != expected ${input.expectedPayoutSats}`,
+    );
+  }
+  const margin = input.minSafetyMarginSec ?? SATORA_MIN_COIN_EXPIRY_MARGIN_S;
+  const requiredCoinExpirySec = input.vhtlcRefundLocktimeSec + margin;
+  if (
+    input.payoutCoin.expiresAtSec === undefined
+    || !Number.isFinite(input.payoutCoin.expiresAtSec)
+    || input.payoutCoin.expiresAtSec < requiredCoinExpirySec
+  ) {
+    throw new VerificationError(
+      "satora_filled_coin_expiry_short",
+      `filled VHTLC VTXO expires at ${input.payoutCoin.expiresAtSec ?? 0}, below required ${requiredCoinExpirySec}`,
     );
   }
   return { requiredCoinExpirySec };

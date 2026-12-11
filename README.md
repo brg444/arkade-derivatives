@@ -150,12 +150,9 @@ Options and tokenized series are concrete instruments; perpetual swaps, leverage
 ### Pinned DIA + 2-of-3 Quorum Anti-Equivocation Oracles
 
 - **Dual cryptographic provenance:** Every settlement print carries a pinned DIA Lasernet EIP-712 ECDSA signature (`BTC/USD`, chain `1050`) verified in-script by `DiaCsfs`, paired with BIP-340 Schnorr co-signatures over `sha256("BTCUSD-FIX" || "fix" || le64(expiry) || le64(cents) || le64(time))` inside `[expiry, expiry + 60]`. Even a colluding oracle quorum cannot fabricate an off-market price.
-- **Staggered peer-agreement topology:** `createOracleService` enforces pinned 32-byte x-only peer pubkeys and HTTPS (loopback HTTP allowed for local tests). Before co-signing, followers fetch **all** peers in parallel. Recommended 3-oracle production topology:
-  - **Primary A:** `peerOracles: []`
-  - **Follower B:** `peerOracles: [A, C]`, `peerAdoptDelayS: 0`, `peerWaitS: 15`
-  - **Follower C:** `peerOracles: [A, B]`, `peerAdoptDelayS: 10`, `peerWaitS: 45`
-- **Split-view equivocation halt:** If a compromised primary serves conflicting valid DIA prints to B and C, parallel peer inspection detects the conflict, refuses to co-sign, persists no conflicting fixing, fires `onEquivocationAlert` and `AlertWebhook`, and returns HTTP `409 peer equivocation detected`.
-- **Crash-safe persistence:** `OracleStore` runs SQLite WAL with `PRAGMA synchronous = FULL` and `PRIMARY KEY (expiry)` anti-equivocation (`INSERT OR IGNORE`).
+- **Deterministic earliest-print consensus & DIA sample gossip:** Every oracle signs strictly the deterministic earliest DIA Lasernet print inside `[expiry, expiry + 60]` (tie-broken by lowest numeric `nonce`). Followers never blindly co-sign a single peer's fixing choice; instead, peers gossip raw DIA-signed prints via `GET /api/samples?expiry=...`, verify DIA Lasernet's EIP-712 signature locally, and finalize independently so no compromised primary can steer the 2-of-3 quorum inside the 60-second window.
+- **Split-view equivocation halt:** Parallel peer fixing inspection still detects conflicting signed peer fixings (`byPrint.size > 1`), refuses to sign, fires `onEquivocationAlert` and `AlertWebhook`, and returns HTTP `409 peer equivocation detected`.
+- **Crash-safe, permanent fixing retention:** `OracleStore` runs SQLite WAL with `PRAGMA synchronous = FULL` and `PRIMARY KEY (expiry)` anti-equivocation (`INSERT OR IGNORE`). Raw samples prune after 24 hours; signed fixings are **never** pruned so maturity redemptions and late settlements remain available indefinitely.
 
 ### Zero-Trust Series Sealing & Wallet Verifiers
 
@@ -171,9 +168,9 @@ Options and tokenized series are concrete instruments; perpetual swaps, leverage
 
 ### L1 Recovery & Keyless Renewal
 
-- **Bilateral `OptionVault` fallback ladder:** Primary DIA + `oraclePk` -> Tier-1 `+6h` backup DIA (`oracleB` or `oracleC`) -> `+7d` permissionless `refund()` -> L1 `refundBackup` (`tweak(backupPk, refund)` after `fallbackDelay`) -> L1 2-of-2 `unilateral` (`writerPk + holderPk` after `finalExitDelay`).
-- **Tokenized Series 30-day 2-of-2 L1 emergency sweep:** Both `SeriesVault` and `SeriesMint` enforce `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and require two distinct guardian keys (`backupPkA + backupPkB`) for L1 emergency sweeps.
-- **Keyless `SeriesRenewalKeeper`:** Anyone can run redundant copies using a throwaway ephemeral cosigner key (zero custody power). Renews vault VTXOs and mint lanes in separate small batches (default `4` legs, `3`-day renewal window), automatically falls back to per-leg submission if a batch fails so one spent coin never poisons healthy collateral, tracks exponential retry backoff per outpoint, and dispatches critical `AlertWebhook` notifications when any coin falls within `6` hours of batch expiry.
+- **Bilateral `OptionVault` L1 recovery:** Primary DIA + `oraclePk` -> Tier-1 `+6h` backup DIA (`oracleB` or `oracleC`) -> `+7d` permissionless `refund()` -> L1 cooperative 2-of-2 `unilateral` (`writerPk + holderPk` after `finalExitDelay` ~30h) -> L1 2-of-2 guardian recovery (`recoverWithWriter` / `recoverWithHolder` after `fallbackDelay` ~30d; `backupPk` alone can never spend collateral).
+- **Tokenized Series 30-day 2-of-2 L1 emergency sweep:** Both `SeriesVault` and `SeriesMint` enforce `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and require two distinct guardian keys (`backupPkA + backupPkB`) for L1 emergency sweeps. Because sweeping a `SeriesMint` lane transfers `controlAsset` (issuance authority), wallets MUST re-run `verifySeriesLive` before redemptions and halt if any `controlAsset` leaves `SeriesMint`.
+- **Authorized `SeriesRenewalKeeper` with full batch completion:** Renewals require a signature from one of two independent hot zero-custody keeper keys (`keeperPkA || keeperPkB`, blocking `arkd` script-ban DoS while preserving zero custody via `OP_TUNNEL`). Each batch retains a fresh `TreeSignerSession.random()` cosigner key through the complete `arkd` batch round (`createArkadeRenewalSubmitter` using `Batch.join` + `arkade.createArkadeBatchHandler` + authenticated `deleteIntent` cleanup), records success strictly upon confirmed `BatchFinalized` + commitment txid, and fires critical alerts on any conviction or ban error.
 
 ---
 

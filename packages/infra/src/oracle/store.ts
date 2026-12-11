@@ -29,8 +29,8 @@ export type StoredFixing = {
   oracleSig: string;
 };
 
-/** Select the newest sample strictly inside `[expiry, expiry + expiryLag]`. */
-export function chooseSample<T extends { time: number }>(
+/** Select the canonical earliest sample strictly inside `[expiry, expiry + expiryLag]` (ties broken by lowest nonce). */
+export function chooseSample<T extends { time: number; nonce?: string | bigint }>(
   samples: readonly T[],
   expiry: number,
   expiryLag: number,
@@ -38,7 +38,12 @@ export function chooseSample<T extends { time: number }>(
   const hi = expiry + expiryLag;
   const close = samples.filter((s) => s.time >= expiry && s.time <= hi);
   if (!close.length) return null;
-  return close.reduce((best, s) => (s.time >= best.time ? s : best));
+  return close.reduce((best, s) => {
+    if (s.time !== best.time) return s.time < best.time ? s : best;
+    const sn = s.nonce !== undefined ? BigInt(s.nonce) : 0n;
+    const bn = best.nonce !== undefined ? BigInt(best.nonce) : 0n;
+    return sn < bn ? s : best;
+  });
 }
 
 export function windowSettled(
@@ -110,13 +115,13 @@ export class OracleStore {
   private readonly stmtSampleCount: StatementSync;
   private readonly stmtHasSampleAfter: StatementSync;
   private readonly stmtChooseStrictSample: StatementSync;
+  private readonly stmtWindowSamples: StatementSync;
   private readonly stmtDueCandidates: StatementSync;
   private readonly stmtGetFixing: StatementSync;
   private readonly stmtInsertFixing: StatementSync;
   private readonly stmtRecentFixings: StatementSync;
   private readonly stmtFixingCount: StatementSync;
   private readonly stmtPruneSamples: StatementSync;
-  private readonly stmtPruneFixings: StatementSync;
 
   constructor(file: string) {
     this.file = file;
@@ -174,8 +179,16 @@ export class OracleStore {
        FROM samples
        WHERE time >= ? AND time <= ?
          AND raw IS NOT NULL AND nonce IS NOT NULL AND intent_expiry IS NOT NULL AND sig IS NOT NULL
-       ORDER BY time DESC, raw_key DESC
+       ORDER BY time ASC, CAST(nonce AS INTEGER) ASC, raw_key ASC
        LIMIT 1`,
+    );
+    this.stmtWindowSamples = this.db.prepare(
+      `SELECT price, time, raw, nonce, intent_expiry, sig
+       FROM samples
+       WHERE time >= ? AND time <= ?
+         AND raw IS NOT NULL AND nonce IS NOT NULL AND intent_expiry IS NOT NULL AND sig IS NOT NULL
+       ORDER BY time ASC, CAST(nonce AS INTEGER) ASC, raw_key ASC
+       LIMIT 64`,
     );
     this.stmtDueCandidates = this.db.prepare(
       `SELECT DISTINCT (time - (time % CAST(? AS INTEGER))) AS expiry
@@ -207,7 +220,6 @@ export class OracleStore {
     );
     this.stmtFixingCount = this.db.prepare(`SELECT COUNT(*) AS count FROM fixings`);
     this.stmtPruneSamples = this.db.prepare(`DELETE FROM samples WHERE time < ?`);
-    this.stmtPruneFixings = this.db.prepare(`DELETE FROM fixings WHERE expiry < ?`);
   }
 
   insertSample(sample: StoredSample): boolean {
@@ -245,6 +257,12 @@ export class OracleStore {
   chooseStrictSample(expiry: number, expiryLag: number): StoredSample | null {
     const row = this.stmtChooseStrictSample.get(expiry, expiry + expiryLag) as unknown as SampleRow | undefined;
     return row ? rowToSample(row) : null;
+  }
+
+  /** All verified signed DIA samples observed inside `[expiry, expiry + expiryLag]` in canonical order. */
+  getWindowSamples(expiry: number, expiryLag: number): StoredSample[] {
+    const rows = this.stmtWindowSamples.all(expiry, expiry + expiryLag) as unknown as SampleRow[];
+    return rows.map(rowToSample);
   }
 
   dueCandidateExpiries(now: number, expiryLag: number, gridS: number): number[] {
@@ -293,9 +311,9 @@ export class OracleStore {
     return Number(row?.count ?? 0);
   }
 
+  /** Prune raw price samples older than `SAMPLE_HISTORY_S`; signed `fixings` are NEVER pruned (audit M1 fix). */
   prune(now: number): void {
     this.stmtPruneSamples.run(now - SAMPLE_HISTORY_S);
-    this.stmtPruneFixings.run(now - FIXING_HISTORY_S);
   }
 
   close(): void {

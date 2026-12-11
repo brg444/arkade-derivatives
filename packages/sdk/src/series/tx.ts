@@ -670,3 +670,38 @@ export function buildSeriesExitCancel(input: {
     input.checkpoint,
   );
 }
+
+/**
+ * Retire zero-payout or unwanted series Long/Short tokens off-vault in a plain Arkade asset burn
+ * transaction without touching `SeriesVault` (audit L2 companion helper). Reclaims 100% of the
+ * token carrier satoshis back to `recipientPkScript`.
+ */
+export function buildSeriesTokenBurn(input: {
+  tokenSpends: SignedSpend[];
+  burnAssets: { assetId: string; inputs: { tokenSpendIndex: number; amount: bigint }[] }[];
+  recipientPkScript: Uint8Array;
+  checkpoint: CSVMultisigTapscript.Type;
+}): BuiltOffchainTx {
+  if (input.tokenSpends.length === 0) throw new Error("buildSeriesTokenBurn requires at least one tokenSpend");
+  if (input.burnAssets.length === 0) throw new Error("buildSeriesTokenBurn requires at least one burnAsset");
+  const totalSats = input.tokenSpends.reduce((s, sp) => s + BigInt(sp.coin.value), 0n);
+  if (totalSats < CARRIER_SATS) throw new Error(`carrier sats below dust: ${totalSats}`);
+
+  const groups = input.burnAssets.map((b) => {
+    if (b.inputs.length === 0) throw new Error(`burnAsset ${b.assetId} has no inputs`);
+    return AssetGroup.create(
+      AssetId.fromString(b.assetId),
+      null,
+      b.inputs.map((x) => AssetInput.create(x.tokenSpendIndex, x.amount)),
+      [],
+      [],
+    );
+  });
+
+  return buildCovenantTx(
+    [...input.tokenSpends],
+    [{ script: input.recipientPkScript, amount: totalSats }],
+    [Packet.create(groups)],
+    input.checkpoint,
+  );
+}

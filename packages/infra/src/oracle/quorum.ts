@@ -46,6 +46,7 @@ export function parseOracleFixing(
   body: unknown,
   expectedOraclePkHex?: string,
   diaKeys: readonly Uint8Array[] = DIA_PUBKEYS,
+  expectedExpiry?: number,
 ): OracleFixing | null {
   const root = record(body);
   if (!root) return null;
@@ -59,6 +60,7 @@ export function parseOracleFixing(
   const oraclePk = hexBytes(root.oraclePk, 32);
   if (
     expiry == null
+    || (expectedExpiry !== undefined && expiry !== expectedExpiry)
     || time == null
     || intentExpiry == null
     || price == null
@@ -99,8 +101,8 @@ export async function fetchOracleFixing(
   const res = await fetchFn(endpoint, { signal: opts?.signal });
   const raw = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) return { status: res.status, fixing: null, error: raw?.error ?? `oracle fixing ${res.status}` };
-  const fixing = parseOracleFixing(raw, expectedOraclePkHex, opts?.diaKeys);
-  if (!fixing) return { status: 502, fixing: null, invalidSignature: true, error: "invalid fixing signature" };
+  const fixing = parseOracleFixing(raw, expectedOraclePkHex, opts?.diaKeys, expiry);
+  if (!fixing) return { status: 502, fixing: null, invalidSignature: true, error: "invalid fixing signature or expiry mismatch" };
   return { status: 200, fixing };
 }
 

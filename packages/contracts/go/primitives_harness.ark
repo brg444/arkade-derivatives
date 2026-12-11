@@ -129,16 +129,14 @@ contract PrimitivesHarness(
     LinearVault.requireAssetSplit(marginAsset, locked, payoutA, scriptA, scriptB, DUST);
   }
 
-  @allow(unsigned-spend-path, "harness: exercises LinearVault.requireAssetReboard")
   @allow(output-value-unchecked, "LinearVault.requireAssetReboard uses OP_TUNNEL({ script: true, value: true, assets: true })")
-  function reboardLinear() {
-    LinearVault.requireAssetReboard(marginAsset);
+  function reboardLinear(signature renewerSig) {
+    LinearVault.requireAssetReboard(marginAsset, pkA, renewerSig);
   }
 
-  @allow(unsigned-spend-path, "harness: exercises CovenantGuards.requireSingleCosignerReboard")
-  @allow(output-value-unchecked, "CovenantGuards.requireSingleCosignerReboard uses OP_TUNNEL")
-  function reboardBtc() {
-    CovenantGuards.requireSingleCosignerReboard(false);
+  @allow(output-value-unchecked, "CovenantGuards.requireAuthorizedReboard uses OP_TUNNEL")
+  function reboardBtc(signature renewerSig) {
+    CovenantGuards.requireAuthorizedReboard(pkA, renewerSig, false);
   }
 
   function coopUpdate(signature sigA, signature sigB) {

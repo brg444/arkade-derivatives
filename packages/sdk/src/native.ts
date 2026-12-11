@@ -23,9 +23,11 @@ import {
   type ExtensionPacket,
   type Identity,
 } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
 import { base64 } from "@scure/base";
 
 import { bytesToHex, xOnly } from "./hex.js";
+import { calcArkadeProofSighash } from "./sighash.js";
 
 export type DerivativeProgramScript = InstanceType<typeof arkade.ArkadeProgramScript>;
 
@@ -243,7 +245,12 @@ export function buildCovenantTx(
       setArkPsbtField(checkpoints[vin]!, 0, ConditionWitness, condition);
     }
   });
-  attachExtension(arkTx, [...packets, EmulatorPacket.create(entries)]);
+  const allPackets: ExtensionPacket[] = entries.length > 0
+    ? [...packets, EmulatorPacket.create(entries)]
+    : [...packets];
+  if (allPackets.length > 0) {
+    attachExtension(arkTx, allPackets);
+  }
   return { arkTx, checkpoints, signIndexes };
 }
 
@@ -336,32 +343,34 @@ export type ReboardLeg = {
     /** Optional assets carried on this VTXO (REQUIRED for `SeriesMint` lanes holding `controlAsset`). */
     assets?: { assetId: string; amount: bigint }[];
   };
+  /** Pre-computed call arguments for `reboard(...)` (e.g. `{ keeperIdx: 0n, keeperSig }`). */
+  callArgs?: Record<string, bigint | Uint8Array>;
 };
 
-/**
- * Build a native BIP-322 v2 `register` intent proof renewing one or more `OptionVault`,
- * `SeriesVault`, and/or `SeriesMint` VTXOs in a single-cosigner Arkade batch.
- * Automatically attaches `operatorKeyTweaks` (`arkadetweak`), `PrevArkTxField`, `AssetPacket`,
- * and `EmulatorPacket` for every leg.
- */
-export function buildReboardProof(input: {
+export type ReboardSigner = Uint8Array | ((sighash: Uint8Array, legIndex: number) => Uint8Array | Promise<Uint8Array>);
+
+export type ReboardAuthSpec =
+  | { kind: "keeper"; keeperIdx: 0 | 1; signer: ReboardSigner }
+  | { kind: "party"; partyIdx: 0 | 1 | 2; signer: ReboardSigner }
+  | { kind: "single"; signer: ReboardSigner };
+
+async function runReboardSigner(signer: ReboardSigner, sighash: Uint8Array, legIndex: number): Promise<Uint8Array> {
+  if (signer instanceof Uint8Array) {
+    if (signer.length !== 32) throw new Error("reboard secret key must be 32 bytes");
+    return schnorr.sign(sighash, signer);
+  }
+  return await signer(sighash, legIndex);
+}
+
+function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.DeleteMessage>(input: {
   legs: readonly ReboardLeg[];
-  cosignerPubkeyHex: string;
-  validAt?: number;
-  expireAt?: number;
+  message: M;
 }): {
   proofTx: Proof;
-  message: Proof.RegisterMessage;
+  message: M;
   emulatorEntries: { vin: number; script: Uint8Array; witness: Uint8Array }[];
 } {
   if (input.legs.length === 0) throw new Error("buildReboardProof requires at least 1 leg");
-  const message: Proof.RegisterMessage = {
-    type: "register",
-    onchain_output_indexes: [],
-    valid_at: input.validAt ?? 0,
-    expire_at: input.expireAt ?? 0,
-    cosigners_public_keys: [input.cosignerPubkeyHex],
-  };
 
   const proofInputs = input.legs.map((leg) => {
     const fn = leg.script.functionByName("reboard");
@@ -381,7 +390,12 @@ export function buildReboardProof(input: {
 
   const emulatorEntries = input.legs.map((leg, k) => {
     const fn = leg.script.functionByName("reboard")!;
-    return { vin: k + 1, script: fn.arkadeScript!, witness: encodeWitness([]) };
+    const callArgs = leg.callArgs ?? {};
+    const witnessRefs = fn.def.arkadeScript?.witness ?? [];
+    const stack = witnessRefs.length > 0 && Object.keys(callArgs).length > 0
+      ? witnessRefs.map((ref) => arkade.witnessRefToBytes(ref, callArgs, leg.script.args))
+      : [];
+    return { vin: k + 1, script: fn.arkadeScript!, witness: encodeWitness(stack) };
   });
 
   const groups = new Map<string, { ins: [number, bigint][]; outs: [number, bigint][] }>();
@@ -417,31 +431,96 @@ export function buildReboardProof(input: {
     Extension.create(packets).txOut(),
   ];
 
-  const proofTx = Proof.create(message, proofInputs as never, outputs);
-  return { proofTx, message, emulatorEntries };
+  const proofTx = Proof.create(input.message, proofInputs as never, outputs);
+  return { proofTx, message: input.message, emulatorEntries };
 }
 
 /**
- * Build a compliant single-cosigner register intent message matching the native renewal proof guard:
- * `tx.proof.field("type") == "register" && !tx.proof.has("cosigners_public_keys.1")`.
+ * Build a native BIP-322 v2 `register` intent proof renewing one or more `OptionVault`,
+ * `SeriesVault`, and/or `SeriesMint` VTXOs in a single-cosigner Arkade batch.
+ * Automatically attaches `operatorKeyTweaks` (`arkadetweak`), `PrevArkTxField`, `AssetPacket`,
+ * and `EmulatorPacket` for every leg.
  */
-export function buildSingleCosignerReboardMessage(input: {
-  cosignerPublicKeyHex: string;
-  validAt: number;
-  expireAt: number;
-  inputTapTrees?: string[];
+export function buildReboardProof(input: {
+  legs: readonly ReboardLeg[];
+  cosignerPubkeyHex: string;
+  validAt?: number;
+  expireAt?: number;
 }): {
-  type: "register";
-  valid_at: number;
-  expire_at: number;
-  cosigners_public_keys: [string];
-  input_tap_trees?: string[];
+  proofTx: Proof;
+  message: Proof.RegisterMessage;
+  emulatorEntries: { vin: number; script: Uint8Array; witness: Uint8Array }[];
 } {
-  return {
+  const message: Proof.RegisterMessage = {
     type: "register",
-    valid_at: input.validAt,
-    expire_at: input.expireAt,
-    cosigners_public_keys: [input.cosignerPublicKeyHex],
-    ...(input.inputTapTrees ? { input_tap_trees: input.inputTapTrees } : {}),
+    onchain_output_indexes: [],
+    valid_at: input.validAt ?? 0,
+    expire_at: input.expireAt ?? 0,
+    cosigners_public_keys: [input.cosignerPubkeyHex],
+  };
+  return buildReboardProofWithMessage({ legs: input.legs, message });
+}
+
+/**
+ * Build AND sign both the BIP-322 v2 `register` intent proof and its companion `delete` cleanup
+ * proof for authorized `reboard` covenants (audit C1 fix). Computes exact witness-masked
+ * `ArkadeTapSighash` over every leg and embeds the signed witnesses into `EmulatorPacket`.
+ */
+export async function signReboardProof(input: {
+  legs: readonly ReboardLeg[];
+  cosignerPubkeyHex: string;
+  auth: ReboardAuthSpec;
+  validAt?: number;
+  expireAt?: number;
+}): Promise<{
+  proofTx: Proof;
+  message: Proof.RegisterMessage;
+  deleteProofTx: Proof;
+  deleteMessage: Proof.DeleteMessage;
+  emulatorEntries: { vin: number; script: Uint8Array; witness: Uint8Array }[];
+}> {
+  const registerMessage: Proof.RegisterMessage = {
+    type: "register",
+    onchain_output_indexes: [],
+    valid_at: input.validAt ?? 0,
+    expire_at: input.expireAt ?? 0,
+    cosigners_public_keys: [input.cosignerPubkeyHex],
+  };
+  const deleteMessage: Proof.DeleteMessage = {
+    type: "delete",
+    expire_at: input.expireAt ?? 0,
+  };
+
+  async function signForMessage<M extends Proof.RegisterMessage | Proof.DeleteMessage>(message: M) {
+    const unsigned = buildReboardProofWithMessage({
+      legs: input.legs.map((l) => ({ script: l.script, coin: l.coin })),
+      message,
+    });
+    const signedLegs: ReboardLeg[] = [];
+    for (let k = 0; k < input.legs.length; k += 1) {
+      const leg = input.legs[k]!;
+      const sighash = calcArkadeProofSighash({ proofTx: unsigned.proofTx, inputIndex: k + 1 });
+      const sig = await runReboardSigner(input.auth.signer, sighash, k);
+      const callArgs: Record<string, bigint | Uint8Array> =
+        input.auth.kind === "keeper"
+          ? { keeperIdx: BigInt(input.auth.keeperIdx), keeperSig: sig }
+          : input.auth.kind === "party"
+            ? { partyIdx: BigInt(input.auth.partyIdx), partySig: sig }
+            : { renewerSig: sig };
+      signedLegs.push({ ...leg, callArgs });
+    }
+    return buildReboardProofWithMessage({ legs: signedLegs, message });
+  }
+
+  const [reg, del] = await Promise.all([
+    signForMessage(registerMessage),
+    signForMessage(deleteMessage),
+  ]);
+  return {
+    proofTx: reg.proofTx,
+    message: reg.message,
+    deleteProofTx: del.proofTx,
+    deleteMessage: del.message,
+    emulatorEntries: reg.emulatorEntries,
   };
 }

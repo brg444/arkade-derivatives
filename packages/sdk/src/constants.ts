@@ -19,9 +19,9 @@ export const MIN_VOID_AFTER_S = 7n * 86_400n;
 export const DEFAULT_VOID_AFTER_S = 7n * 86_400n;
 /** Script-enforced Tier-1 DIA backup oracle delay on OptionVault (6 hours). */
 export const DIA_BACKUP_DELAY_S = 21_600n;
-/** BIP68 512s-aligned Tier-2 backup (~6.1h) and Tier-3 2-of-2 (~30h) OptionVault L1 exit delays. */
-export const FALLBACK_DELAY_S = 22_016n;
+/** BIP68 512s-aligned cooperative 2-of-2 unilateral exit (~30h) and 2-of-2 guardian recovery (~30d, strictly > unilateral). */
 export const FINAL_EXIT_DELAY_S = 108_032n;
+export const FALLBACK_DELAY_S = 2_591_744n;
 /** Script-enforced minimum BIP68-aligned L1 2-of-2 emergency sweep delay on SeriesVault & SeriesMint (~30 days). */
 export const MIN_EMERGENCY_DELAY_S = 2_591_744n;
 /** Default minimum remaining VTXO lifetime required when funding/opening a tokenized series position (24h). */

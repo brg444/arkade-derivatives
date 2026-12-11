@@ -1,0 +1,265 @@
+import type { BilateralKind, SeriesKind } from "@arkade-os/derivatives-pricing";
+
+import {
+  DEFAULT_EXIT_DELAY_S,
+  hrpForNetwork,
+  MAX_INTENT_DEADLINE_S,
+} from "../constants.js";
+import { bytesToHex, hexToBytes } from "../hex.js";
+import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
+import {
+  bindOrderIntent,
+  type OrderRailSpec,
+} from "../primitives/order-intent.js";
+import { VerificationError } from "../series/verify.js";
+
+/**
+ * Product-neutral standard API wire schema and zero-trust verifiers for Arkade derivatives.
+ *
+ * Keeps core market catalogs, RFQs, limit orders (`OrderIntent`), positions, and oracle fixings
+ * completely independent of any specific consumer UI or product packaging (such as NCL loans).
+ */
+
+export type WireInstrumentType = "series_token" | "bilateral_option" | "spot_or_custom";
+
+export type WireGreeksSnapshot = {
+  delta: number;
+  gamma: number;
+  vega_usd_per_iv_pt: number;
+  theta_usd_per_day: number;
+};
+
+export type WireInstrumentDescriptor = {
+  instrument_id: string;
+  symbol: string;
+  network: string;
+  instrument_type: WireInstrumentType;
+  series_kind?: SeriesKind;
+  bilateral_kind?: BilateralKind;
+  strike1_cents?: string;
+  strike2_cents?: string;
+  expiry?: number;
+  base_asset_id: string | null; // null = native Bitcoin
+  quote_asset_id: string | null; // null = native Bitcoin
+  long_asset_id?: string;
+  short_asset_id?: string;
+  mark_price_fraction?: number;
+  mark_iv?: number;
+  greeks?: WireGreeksSnapshot;
+  min_size?: string;
+  max_size?: string;
+  active: boolean;
+};
+
+export type WireOrderRail =
+  | { kind: "btc"; amount: string }
+  | { kind: "asset"; asset_id: string; amount: string };
+
+export type WireQuoteRequest = {
+  instrument_id: string;
+  side: "buy" | "sell";
+  give: WireOrderRail;
+  want_kind: "btc" | "asset";
+  want_asset_id?: string | null;
+  allow_partial?: boolean;
+  min_fill?: string;
+  user_pk: string;
+  user_payout_key?: string;
+  preview?: boolean;
+};
+
+export type WireOrderQuote = {
+  quote_id: string | null;
+  maker_id: string;
+  instrument_id: string;
+  preview: boolean;
+  give: WireOrderRail;
+  want: WireOrderRail;
+  allow_partial: boolean;
+  min_fill: string;
+  order_address?: string;
+  order_pk_script?: string;
+  deadline?: number;
+  valid_until: number;
+  exit_delay?: number;
+};
+
+export type VerifiedOrderQuote = {
+  venueUrl: string;
+  quoteId: string;
+  makerId: string;
+  instrumentId: string;
+  give: OrderRailSpec;
+  want: OrderRailSpec;
+  allowPartial: boolean;
+  minFill: bigint;
+  orderAddress: string;
+  orderPkScriptHex: string;
+  userPkScriptHex: string;
+  deadline: number;
+  validUntil: number;
+  exitDelay: bigint;
+  script: DerivativeProgramScript;
+};
+
+export type WirePositionSummary = {
+  position_id: string;
+  instrument_id: string;
+  symbol: string;
+  side: "long" | "short";
+  quantity: string;
+  collateral_sats?: string;
+  collateral_asset_id?: string | null;
+  collateral_asset_units?: string;
+  expiry?: number;
+  status: "open" | "matured" | "settled" | "closed";
+  greeks?: WireGreeksSnapshot;
+};
+
+export type WireFixingRecord = {
+  expiry: number;
+  symbol: string;
+  price_cents: string;
+  sample_time: number;
+  raw_price: string;
+  nonce: string;
+  intent_expiry: number;
+  dia_key: number;
+  dia_sig: string;
+  quorum_signatures: { oracle_idx: 0 | 1 | 2; oracle_pk: string; sig: string }[];
+};
+
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const ASSET_ID_RE = /^[0-9a-f]{68}$/;
+
+function parseWireRail(rail: WireOrderRail, label: string): OrderRailSpec {
+  const amount = BigInt(rail.amount);
+  if (rail.kind === "btc") return { kind: "btc", amount };
+  const assetId = rail.asset_id.trim().toLowerCase();
+  if (!ASSET_ID_RE.test(assetId)) {
+    throw new VerificationError(`invalid_${label}_asset`, `${label}.asset_id is malformed`);
+  }
+  return { kind: "asset", assetId, amount };
+}
+
+function railsMatchKindAndAsset(a: OrderRailSpec, b: OrderRailSpec): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "asset" && b.kind === "asset") {
+    return a.assetId.toLowerCase() === b.assetId.toLowerCase();
+  }
+  return true;
+}
+
+/**
+ * Product-neutral zero-trust verifier for any 4-rail `OrderIntent` quote (`BTC`/`Asset` x `BTC`/`Asset`).
+ * Enforces exact caller-requested `give` and `want` asset pins, minimum output floor, `expectedExitDelay`
+ * from `arkd /v1/info`, deadline safety window, and local Taproot script parity.
+ */
+export function verifyOrderQuote(input: {
+  venueUrl: string;
+  network: string;
+  wire: WireOrderQuote;
+  expectedInstrumentId: string;
+  expectedGive: OrderRailSpec;
+  expectedWant: { kind: "btc" } | { kind: "asset"; assetId: string };
+  minAcceptableWantAmount: bigint;
+  expectedAllowPartial?: boolean;
+  maxDeadlineS?: number;
+  /** Expected server unilateral exit delay from `arkd /v1/info` (defaults to `DEFAULT_EXIT_DELAY_S`). */
+  expectedExitDelay?: bigint;
+  userPkHex: string;
+  userPayoutKeyHex?: string;
+  operator: OperatorBindingOpts;
+  nowSec: number;
+}): VerifiedOrderQuote {
+  const { wire } = input;
+  if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+    throw new VerificationError("invalid_quote_id", "expected firm order quote with 64-hex quote_id");
+  }
+  if (wire.instrument_id !== input.expectedInstrumentId) {
+    throw new VerificationError("instrument_mismatch", "quote instrument_id mismatch");
+  }
+
+  const give = parseWireRail(wire.give, "give");
+  const want = parseWireRail(wire.want, "want");
+  if (!railsMatchKindAndAsset(give, input.expectedGive) || give.amount !== input.expectedGive.amount) {
+    throw new VerificationError("give_mismatch", "quote give rail or amount does not match caller request");
+  }
+  if (
+    want.kind !== input.expectedWant.kind
+    || (want.kind === "asset"
+      && input.expectedWant.kind === "asset"
+      && want.assetId.toLowerCase() !== input.expectedWant.assetId.toLowerCase())
+  ) {
+    throw new VerificationError("want_asset_mismatch", "quote want rail or asset does not match caller pin");
+  }
+  if (want.amount < input.minAcceptableWantAmount) {
+    throw new VerificationError(
+      "want_below_floor",
+      `quote want amount (${want.amount}) below caller floor (${input.minAcceptableWantAmount})`,
+    );
+  }
+  if (input.expectedAllowPartial !== undefined && wire.allow_partial !== input.expectedAllowPartial) {
+    throw new VerificationError("allow_partial_mismatch", "quote allow_partial does not match caller request");
+  }
+
+  const minFill = BigInt(wire.min_fill);
+  if (minFill <= 0n || minFill > give.amount) {
+    throw new VerificationError("invalid_min_fill", `min_fill out of bounds: ${minFill}`);
+  }
+
+  const deadline = wire.deadline ?? wire.valid_until;
+  const maxWindow = input.maxDeadlineS ?? MAX_INTENT_DEADLINE_S;
+  if (!Number.isSafeInteger(deadline) || deadline <= input.nowSec || deadline > input.nowSec + maxWindow) {
+    throw new VerificationError("invalid_deadline", `order deadline ${deadline} outside (now, now + ${maxWindow}s]`);
+  }
+
+  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
+  if (wire.exit_delay !== undefined) {
+    if (!Number.isSafeInteger(wire.exit_delay) || wire.exit_delay <= 0 || BigInt(wire.exit_delay) !== expectedExitDelay) {
+      throw new VerificationError(
+        "exit_delay_mismatch",
+        `venue exit_delay (${wire.exit_delay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
+      );
+    }
+  }
+
+  const bound = bindOrderIntent({
+    ...input.operator,
+    hrp: input.operator.hrp ?? hrpForNetwork(input.network),
+    userPk: hexToBytes(input.userPkHex),
+    ...(input.userPayoutKeyHex ? { userPayoutKey: hexToBytes(input.userPayoutKeyHex) } : {}),
+    give,
+    want,
+    allowPartial: wire.allow_partial,
+    minFill,
+    deadline: BigInt(deadline),
+    exitDelay: expectedExitDelay,
+  });
+
+  const derivedPkScriptHex = bytesToHex(bound.orderPkScript);
+  if (!wire.order_address || wire.order_address !== bound.orderAddress) {
+    throw new VerificationError("order_address_mismatch", "venue order_address failed local Taproot verification");
+  }
+  if (!wire.order_pk_script || wire.order_pk_script.toLowerCase() !== derivedPkScriptHex) {
+    throw new VerificationError("order_script_mismatch", "venue order_pk_script failed local Taproot verification");
+  }
+
+  return {
+    venueUrl: input.venueUrl,
+    quoteId: wire.quote_id.toLowerCase(),
+    makerId: wire.maker_id,
+    instrumentId: wire.instrument_id,
+    give,
+    want,
+    allowPartial: wire.allow_partial,
+    minFill,
+    orderAddress: bound.orderAddress,
+    orderPkScriptHex: derivedPkScriptHex,
+    userPkScriptHex: bytesToHex(bound.userPkScript),
+    deadline,
+    validUntil: wire.valid_until,
+    exitDelay: expectedExitDelay,
+    script: bound.script,
+  };
+}

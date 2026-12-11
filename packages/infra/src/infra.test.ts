@@ -21,6 +21,7 @@ import {
   createAlertWebhook,
   createOracleService,
   fetchSeriesQuorumFixing,
+  parseOracleFixing,
   SeriesRenewalKeeper,
   type EquivocationAlert,
   type OperationalAlert,
@@ -73,6 +74,27 @@ test("assertDeskStartupConfig enforces pairwise-distinct mainnet keys and HTTPS 
   assert.throws(
     () => assertDeskStartupConfig({ ...validMainnet, fundingRate: 0 }),
     /fundingRate/,
+  );
+  // Testnet with seriesEnabled=true MUST still reject unspendable NUMS oracle placeholders
+  assert.throws(
+    () =>
+      assertDeskStartupConfig({
+        ...validMainnet,
+        isMainnet: false,
+        seriesEnabled: true,
+        oracleBPubkey: TESTNET_UNUSED_ORACLE_B_PUBKEY,
+      }),
+    /NUMS placeholder/,
+  );
+  // Hot keeper keys must be distinct and never alias cold backup keys
+  assert.throws(
+    () =>
+      assertDeskStartupConfig({
+        ...validMainnet,
+        keeperAPubkey: validMainnet.backupAPubkey,
+        keeperBPubkey: xOnlyHex(0x17),
+      }),
+    /cold L1 backup keys/,
   );
 });
 
@@ -250,6 +272,99 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
   }
 });
 
+test("audit H2, M1 & L4: rogue primary cannot force non-canonical print, fixings survive > 30 days, and parseOracleFixing binds expiry", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "arkade-deriv-audit-h2-"));
+  const dia = localDiaFeed(privFromByte(0x31), () => 6_500_000n);
+  const expiry = 1_806_048_300;
+  let now = expiry + 56;
+  const [privA, privB, privC] = [privFromByte(0x41), privFromByte(0x42), privFromByte(0x43)];
+  const [pkA, pkB, pkC] = [privA, privB, privC].map((k) => bytesToHex(schnorr.getPublicKey(k)));
+
+  // Two genuine DIA prints inside [expiry, expiry+60]; canonical rule = EARLIEST (`time ASC, nonce ASC`).
+  const early = dia.sign(6_400_000n, expiry + 5, 11n, expiry + 3600);
+  const late = dia.sign(6_600_000n, expiry + 55, 12n, expiry + 3600);
+
+  // Rogue primary A signs the NON-CANONICAL late print ($66,000) and hides `early`.
+  const roguePayload = {
+    expiry,
+    price: "6600000",
+    time: late.time,
+    raw: late.price.toString(),
+    nonce: late.nonce.toString(),
+    intentExpiry: late.intentExpiry,
+    sig: bytesToHex(late.sig),
+    oracleSig: bytesToHex(
+      schnorr.sign(btcUsdFixDigest({ expiry: BigInt(expiry), cents: 6_600_000n, time: BigInt(late.time) }), privA),
+    ),
+    oraclePk: pkA,
+  };
+  const rogue = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url?.startsWith("/api/status")) return res.end(JSON.stringify({ fixings: [{ expiry }] }));
+    if (req.url?.startsWith("/api/samples")) return res.end(JSON.stringify({ expiry, samples: [] }));
+    res.end(JSON.stringify(roguePayload));
+  });
+  await new Promise<void>((r) => rogue.listen(0, "127.0.0.1", () => r()));
+  const rogueUrl = `http://127.0.0.1:${(rogue.address() as { port: number }).port}`;
+
+  // L4: parseOracleFixing with expectedExpiry rejects a valid signature for a different expiry
+  assert.ok(parseOracleFixing(roguePayload, pkA, [dia.key], expiry) !== null);
+  assert.equal(parseOracleFixing(roguePayload, pkA, [dia.key], expiry + 300), null);
+
+  const oracleC = await createOracleService({
+    dataDir: path.join(tmpDir, "c"),
+    oracleKey: privC,
+    diaKeys: [dia.key],
+    finalizeEveryMs: 0,
+    now: () => now,
+  });
+  const oracleB = await createOracleService({
+    dataDir: path.join(tmpDir, "b"),
+    oracleKey: privB,
+    diaKeys: [dia.key],
+    peerOracles: [
+      { url: rogueUrl, pubkeyHex: pkA },
+      { url: oracleC.url, pubkeyHex: pkC },
+    ],
+    finalizeEveryMs: 0,
+    now: () => now,
+  });
+
+  try {
+    // Honest C observed BOTH early and late prints; honest B missed `early` locally and only saw `late`.
+    await oracleC.ingestIntent(early);
+    await oracleC.ingestIntent(late);
+    await oracleB.ingestIntent(late);
+
+    // Advance past settlement window; B gossips verified raw DIA prints from C, ignores rogue A's late choice,
+    // and both B & C independently finalize on canonical `early` ($64,000)!
+    now = expiry + 95;
+    await oracleB.syncPeerFixings([expiry]);
+    oracleC.finalizeDue();
+
+    const q = await fetchSeriesQuorumFixing(
+      [rogueUrl, oracleB.url, oracleC.url],
+      expiry,
+      [pkA, pkB, pkC],
+      { diaKeys: [dia.key] },
+    );
+    assert.ok(q.quorum !== null, "honest B and C must form an independent quorum");
+    assert.equal(q.quorum!.fixing.cents, 6_400_000n, "quorum must pick canonical earliest print, not rogue A's late print");
+    assert.deepEqual([q.quorum!.oracleIdx1, q.quorum!.oracleIdx2], [1, 2]);
+
+    // M1: Advance clock 30 days past expiry and prune -> signed fixing MUST still return HTTP 200!
+    now = expiry + 30 * 86_400;
+    oracleC.finalizeDue();
+    const lateFetch = await fetch(`${oracleC.url}/api/fixing?expiry=${expiry}`);
+    assert.equal(lateFetch.status, 200, "signed fixings must never be pruned after 7 days (M1)");
+  } finally {
+    await oracleB.close();
+    await oracleC.close();
+    await new Promise<void>((r) => rogue.close(() => r()));
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg on failure, and alerts urgent expiries", async () => {
   const nowSec = 1_750_000_000;
   const series = bindSeries({
@@ -264,6 +379,8 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
     oracleCPk: schnorr.getPublicKey(privFromByte(0x06)),
     backupPkA: schnorr.getPublicKey(privFromByte(0x07)),
     backupPkB: schnorr.getPublicKey(privFromByte(0x08)),
+    keeperPkA: schnorr.getPublicKey(privFromByte(0x0b)),
+    keeperPkB: schnorr.getPublicKey(privFromByte(0x0c)),
   });
 
   const dummyTx = (pk: Uint8Array, amt: bigint) => {
@@ -284,6 +401,7 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
   });
 
   const keeper = new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
     batchSize: 2,
     renewalWindowS: 3 * 86_400,
     urgentWindowS: 6 * 3_600,
@@ -339,14 +457,18 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
   const res = await keeper.runCycle({
     candidates,
     nowSec,
-    submit: async ({ proofTx }) => {
+    submit: async ({ proofTx, deleteProofTx, signerSession, cosignerPubkeyHex }) => {
+      // H1: per-batch SignerSession retains active cosigner key matching message cosigner pubkey
+      assert.equal(bytesToHex(await signerSession.getPublicKey()), cosignerPubkeyHex);
+      assert.equal(deleteProofTx.inputsLength, proofTx.inputsLength);
       // Proof input 0 is BIP-322 synthetic to_spend; real legs sit at 1..N
       const legCount = proofTx.inputsLength - 1;
       submittedBatches.push(legCount);
       for (let i = 1; i < proofTx.inputsLength; i++) {
         const txidHex = bytesToHex(proofTx.getInput(i).txid!).toLowerCase();
-        if (txidHex === poisonedTxid) throw new Error("simulated spent VTXO");
+        if (txidHex === poisonedTxid) throw new Error("script_banned: simulated conviction on poisoned VTXO");
       }
+      return { finalized: true, commitmentTxid: "cc".repeat(32) };
     },
   });
 
@@ -355,8 +477,24 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
   assert.equal(res.renewed, 2); // healthy vault + mint lane renewed; poisoned isolated!
   assert.equal(res.failed, 1);
   assert.equal(res.urgentAlerts, 1);
-  assert.equal(alerts.length, 1);
+  assert.equal(res.convictionAlerts, 1); // conviction/ban error fires critical alert!
+  assert.equal(alerts.length, 2); // 1 urgent expiry + 1 conviction alert
   assert.deepEqual(submittedBatches, [2, 1, 1, 1]); // vault batch(2) failed -> leg(1) ok + leg(1) fail -> lane batch(1) ok
   assert.equal(keeper.getStatus(`${poisonedTxid}:0`)?.failureCount, 1);
+  assert.equal(keeper.getStatus(`${"aa".repeat(32)}:0`)?.lastCommitmentTxid, "cc".repeat(32));
   assert.ok((keeper.getStatus(`${poisonedTxid}:0`)?.nextRetryAt ?? 0) > nowSec);
+
+  // H1: submitter returning without finalized receipt MUST NOT record success
+  const unfinalizedKeeper = new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+    batchSize: 1,
+  });
+  const badRes = await unfinalizedKeeper.runCycle({
+    candidates: [candidates[0]!],
+    nowSec,
+    submit: async () => ({ finalized: false, commitmentTxid: "" }) as never,
+  });
+  assert.equal(badRes.renewed, 0);
+  assert.equal(badRes.failed, 1);
+  assert.equal(unfinalizedKeeper.getStatus(candidates[0]!.outpointKey)?.lastSuccessAt, null);
 });

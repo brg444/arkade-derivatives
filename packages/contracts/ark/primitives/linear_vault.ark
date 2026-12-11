@@ -74,18 +74,23 @@ library LinearVault {
     }
   }
 
-  // Enforce single-cosigner batch renewal preserving script, carrier value, and exact pinned `marginAsset`.
-  function requireAssetReboard(AssetId marginAsset) {
+  // Enforce authorized single-cosigner batch renewal (audit C1 fix) preserving script, carrier value,
+  // and exact pinned `marginAsset` on `register`, plus authenticated `delete` cleanup.
+  function requireAssetReboard(AssetId marginAsset, pubkey renewerPk, signature renewerSig) {
     require(tx.version == 2, "intent only");
-    require(tx.proof.field("type") == "register", "register proof");
-    require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
-    require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
     require(this.activeInputIndex >= 1, "intent input");
-    require(tx.inputs[this.activeInputIndex].assets.length == 1, "single margin asset");
-    require(tx.inputs[this.activeInputIndex].assets.lookup(marginAsset) > 0, "margin asset present");
-    require(
-      this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
-      "linear reboard tunnel"
-    );
+    require(checkSig(renewerSig, renewerPk), "renewer sig");
+    if (tx.proof.field("type") == "register") {
+      require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
+      require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
+      require(tx.inputs[this.activeInputIndex].assets.length == 1, "single margin asset");
+      require(tx.inputs[this.activeInputIndex].assets.lookup(marginAsset) > 0, "margin asset present");
+      require(
+        this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
+        "linear reboard tunnel"
+      );
+    } else {
+      require(tx.proof.field("type") == "delete", "register or delete proof");
+    }
   }
 }

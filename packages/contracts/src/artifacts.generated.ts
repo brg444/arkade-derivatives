@@ -261,6 +261,17 @@ export const OPTION_INTENT_ARTIFACT = {
           "OP_SUB",
           "OP_1",
           "OP_PUT",
+          "OP_OVER",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_OVER",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_ENDIF",
+          "OP_VERIFY",
           "OP_ELSE",
           "OP_6",
           "OP_PICK",
@@ -281,6 +292,17 @@ export const OPTION_INTENT_ARTIFACT = {
           "20",
           "OP_PICK",
           "OP_SUB",
+          "OP_DUP",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_DUP",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_ENDIF",
+          "OP_VERIFY",
           "OP_DUP",
           "330",
           "OP_GREATERTHAN",
@@ -406,6 +428,17 @@ export const OPTION_INTENT_ARTIFACT = {
           "OP_SUB",
           "OP_1",
           "OP_PUT",
+          "OP_OVER",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_OVER",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_ENDIF",
+          "OP_VERIFY",
           "OP_ENDIF",
           "OP_DUP",
           "1",
@@ -632,8 +665,8 @@ export const OPTION_INTENT_ARTIFACT = {
       ]
     }
   ],
-  "codeHash": "sha256:2e1864bacf9d03e75186c0696775a52a04648f52a095d8e58b2eb305d97d0135",
-  "fingerprint": "sha256:92837866d45f57c1d026715a250c37f6373132bacc3a7c4cf6bd01b2641387d6"
+  "codeHash": "sha256:44f124c4f3e6baad48a45c13b8a5f073d4abdf248518f9ea7415b2b1c455bc0f",
+  "fingerprint": "sha256:db5db53c405b99f9a3abc03116552a93cb9925c6dd69d3ccb576e8f619e705fa"
 };
 
 export const OPTION_VAULT_ARTIFACT = {
@@ -2610,39 +2643,63 @@ export const OPTION_VAULT_ARTIFACT = {
             "<OPERATOR_KEY:refund>",
             "OP_CHECKSIG"
           ]
-        },
-        {
-          "name": "refundBackup",
-          "witness": [
-            {
-              "name": "backupSig",
-              "type": "signature",
-              "encoding": "schnorr-64"
-            }
-          ],
-          "asm": [
-            "<fallbackDelay>",
-            "OP_CHECKSEQUENCEVERIFY",
-            "OP_DROP",
-            "<TWEAK:backupPk:refund>",
-            "OP_CHECKSIG"
-          ]
         }
       ]
     },
     {
       "name": "reboard",
       "arkade": {
-        "inputs": [],
+        "inputs": [
+          {
+            "name": "partyIdx",
+            "type": "int"
+          },
+          {
+            "name": "partySig",
+            "type": "signature"
+          }
+        ],
         "asm": [
           "OP_INSPECTVERSION",
           "2",
           "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "1",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_DUP",
+          "0",
+          "OP_GREATERTHANOREQUAL",
+          "OP_IF",
+          "OP_DUP",
+          "2",
+          "OP_LESSTHANOREQUAL",
+          "OP_ELSE",
+          "OP_0",
+          "OP_ENDIF",
+          "OP_VERIFY",
+          "<writerPk>",
+          "OP_OVER",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "<holderPk>",
+          "OP_NIP",
+          "OP_ENDIF",
+          "OP_SWAP",
+          "2",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "<backupPk>",
+          "OP_NIP",
+          "OP_ENDIF",
+          "OP_CHECKSIGVERIFY",
           "0x74797065",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
           "0x7265676973746572",
-          "OP_EQUALVERIFY",
+          "OP_EQUAL",
+          "OP_IF",
           "0x6f6e636861696e5f6f75747075745f696e6465786573",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
@@ -2655,14 +2712,19 @@ export const OPTION_VAULT_ARTIFACT = {
           "OP_VERIFY",
           "OP_PUSHCURRENTINPUTINDEX",
           "1",
-          "OP_GREATERTHANOREQUAL",
-          "OP_VERIFY",
-          "OP_PUSHCURRENTINPUTINDEX",
-          "1",
           "OP_SUB",
           "7",
           "0",
-          "OP_TUNNEL"
+          "OP_TUNNEL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "0x74797065",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x64656c657465",
+          "OP_EQUALVERIFY",
+          "OP_ENDIF",
+          "OP_1"
         ]
       },
       "leaves": [
@@ -2700,7 +2762,7 @@ export const OPTION_VAULT_ARTIFACT = {
           "33",
           "OP_INSPECTPACKET",
           "OP_NIP",
-          "OP_IF",
+          "OP_VERIFY",
           "33",
           "OP_INSPECTPACKET",
           "OP_VERIFY",
@@ -2721,12 +2783,13 @@ export const OPTION_VAULT_ARTIFACT = {
           "OP_0",
           "OP_ENDIF",
           "OP_VERIFY",
-          "OP_DROP",
-          "OP_ENDIF",
+          "OP_SWAP",
           "<writerPk>",
           "OP_CHECKSIGVERIFY",
+          "OP_SWAP",
           "<holderPk>",
-          "OP_CHECKSIG"
+          "OP_CHECKSIG",
+          "OP_NIP"
         ]
       },
       "leaves": [
@@ -2775,10 +2838,68 @@ export const OPTION_VAULT_ARTIFACT = {
           ]
         }
       ]
+    },
+    {
+      "name": "recoverWithWriter",
+      "leaves": [
+        {
+          "name": "recoverWithWriter",
+          "witness": [
+            {
+              "name": "writerSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "backupSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            }
+          ],
+          "asm": [
+            "<fallbackDelay>",
+            "OP_CHECKSEQUENCEVERIFY",
+            "OP_DROP",
+            "<writerPk>",
+            "OP_CHECKSIGVERIFY",
+            "<backupPk>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "recoverWithHolder",
+      "leaves": [
+        {
+          "name": "recoverWithHolder",
+          "witness": [
+            {
+              "name": "holderSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "backupSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            }
+          ],
+          "asm": [
+            "<fallbackDelay>",
+            "OP_CHECKSEQUENCEVERIFY",
+            "OP_DROP",
+            "<holderPk>",
+            "OP_CHECKSIGVERIFY",
+            "<backupPk>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
     }
   ],
-  "codeHash": "sha256:2682766543bac6c5414dfc445d41dc37492ebeed555d2c7b913f295c8ec379f0",
-  "fingerprint": "sha256:8b8ac4adba23a7dfa3ca56d75789a16e685ef055baee013dd8e061bc815077dd"
+  "codeHash": "sha256:cb392cb00ee4d924b8789e9ec07c405f612befaf95e4161dff0d479c53df6eb6",
+  "fingerprint": "sha256:1a9c4edfb525c76d502f16335193b6ef7540ee633ad45ca851c6f86eeb6f8a0f"
 };
 
 export const SERIES_GENESIS_VAULT_ARTIFACT = {
@@ -2876,7 +2997,7 @@ export const SERIES_GENESIS_VAULT_ARTIFACT = {
     }
   ],
   "codeHash": "sha256:79fac9522c697a815fc3d40e27faab8bb44bbec170f66dabb409631e50cc7307",
-  "fingerprint": "sha256:7134eca799aacb84f3187f050e25e203646f396c12cfbc47ddff8d80eb2f43f8"
+  "fingerprint": "sha256:b1dd288dc8ec2960edbc99883bc25bba6b35648d7357cca6f07a6998948939fc"
 };
 
 export const SERIES_MINT_ARTIFACT = {
@@ -2909,6 +3030,14 @@ export const SERIES_MINT_ARTIFACT = {
     },
     {
       "name": "backupPkB",
+      "type": "pubkey"
+    },
+    {
+      "name": "keeperPkA",
+      "type": "pubkey"
+    },
+    {
+      "name": "keeperPkB",
       "type": "pubkey"
     },
     {
@@ -3090,16 +3219,60 @@ export const SERIES_MINT_ARTIFACT = {
     {
       "name": "reboard",
       "arkade": {
-        "inputs": [],
+        "inputs": [
+          {
+            "name": "keeperIdx",
+            "type": "int"
+          },
+          {
+            "name": "keeperSig",
+            "type": "signature"
+          }
+        ],
         "asm": [
+          "<keeperPkB>",
+          "<keeperPkA>",
           "OP_INSPECTVERSION",
           "2",
           "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "1",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_2DUP",
+          "OP_SWAP",
+          "OP_EQUAL",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_2",
+          "OP_PICK",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_2",
+          "OP_PICK",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_ENDIF",
+          "OP_VERIFY",
+          "OP_ROT",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_OVER",
+          "OP_NIP",
+          "OP_ENDIF",
+          "OP_ROT",
+          "OP_SWAP",
+          "OP_CHECKSIGVERIFY",
           "0x74797065",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
           "0x7265676973746572",
-          "OP_EQUALVERIFY",
+          "OP_EQUAL",
+          "OP_IF",
           "0x6f6e636861696e5f6f75747075745f696e6465786573",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
@@ -3109,10 +3282,6 @@ export const SERIES_MINT_ARTIFACT = {
           "OP_INSPECTINTENTMESSAGE",
           "OP_NIP",
           "OP_NOT",
-          "OP_VERIFY",
-          "OP_PUSHCURRENTINPUTINDEX",
-          "1",
-          "OP_GREATERTHANOREQUAL",
           "OP_VERIFY",
           "OP_PUSHCURRENTINPUTINDEX",
           "OP_INSPECTINASSETCOUNT",
@@ -3130,7 +3299,17 @@ export const SERIES_MINT_ARTIFACT = {
           "OP_SUB",
           "7",
           "0",
-          "OP_TUNNEL"
+          "OP_TUNNEL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "0x74797065",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x64656c657465",
+          "OP_EQUALVERIFY",
+          "OP_ENDIF",
+          "OP_1",
+          "OP_NIP"
         ]
       },
       "leaves": [
@@ -3181,8 +3360,8 @@ export const SERIES_MINT_ARTIFACT = {
       ]
     }
   ],
-  "codeHash": "sha256:f21a0758c5744271e852233bd7ae2c93cf724ad579543d260dd5a5b2dfc9f8ab",
-  "fingerprint": "sha256:3ef9c763db2d5f7e56d7812ea560209a9938e16935c8330ee26ecd00a9433a30"
+  "codeHash": "sha256:fc626bf7e1cafd387f3af12e72410e79f31e6b2b1bde326215286ea26c4b74fa",
+  "fingerprint": "sha256:d9dfc4fdc4c7019a028e22a9a07d9993985550303b672a95e0ef7ae3de3a8e38"
 };
 
 export const SERIES_VAULT_ARTIFACT = {
@@ -3231,6 +3410,14 @@ export const SERIES_VAULT_ARTIFACT = {
     },
     {
       "name": "backupPkB",
+      "type": "pubkey"
+    },
+    {
+      "name": "keeperPkA",
+      "type": "pubkey"
+    },
+    {
+      "name": "keeperPkB",
       "type": "pubkey"
     },
     {
@@ -4780,16 +4967,60 @@ export const SERIES_VAULT_ARTIFACT = {
     {
       "name": "reboard",
       "arkade": {
-        "inputs": [],
+        "inputs": [
+          {
+            "name": "keeperIdx",
+            "type": "int"
+          },
+          {
+            "name": "keeperSig",
+            "type": "signature"
+          }
+        ],
         "asm": [
+          "<keeperPkB>",
+          "<keeperPkA>",
           "OP_INSPECTVERSION",
           "2",
           "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "1",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_2DUP",
+          "OP_SWAP",
+          "OP_EQUAL",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_2",
+          "OP_PICK",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_2",
+          "OP_PICK",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_ENDIF",
+          "OP_VERIFY",
+          "OP_ROT",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_OVER",
+          "OP_NIP",
+          "OP_ENDIF",
+          "OP_ROT",
+          "OP_SWAP",
+          "OP_CHECKSIGVERIFY",
           "0x74797065",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
           "0x7265676973746572",
-          "OP_EQUALVERIFY",
+          "OP_EQUAL",
+          "OP_IF",
           "0x6f6e636861696e5f6f75747075745f696e6465786573",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
@@ -4802,14 +5033,20 @@ export const SERIES_VAULT_ARTIFACT = {
           "OP_VERIFY",
           "OP_PUSHCURRENTINPUTINDEX",
           "1",
-          "OP_GREATERTHANOREQUAL",
-          "OP_VERIFY",
-          "OP_PUSHCURRENTINPUTINDEX",
-          "1",
           "OP_SUB",
           "7",
           "0",
-          "OP_TUNNEL"
+          "OP_TUNNEL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "0x74797065",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x64656c657465",
+          "OP_EQUALVERIFY",
+          "OP_ENDIF",
+          "OP_1",
+          "OP_NIP"
         ]
       },
       "leaves": [
@@ -4860,8 +5097,8 @@ export const SERIES_VAULT_ARTIFACT = {
       ]
     }
   ],
-  "codeHash": "sha256:3f75903c31701d1d2bf93f5b8dafcbe3968b91ae6b46380fc2681b36243752b7",
-  "fingerprint": "sha256:07e69123d09e7776bbe563321bcb7c7916156b4d3de84d8c2e3da9d6385e0273"
+  "codeHash": "sha256:8ac33e877a51ef29e7a0093fd5a88d7702265af44b79ce2cba9d9fbfb82f2ebb",
+  "fingerprint": "sha256:e097f872c9bfc0a5563f017c73b85866a5965282c9cb907e482acbd4ed0892c2"
 };
 
 export const SERIES_OPEN_INTENT_ARTIFACT = {
@@ -6567,5 +6804,5 @@ export const ORDER_INTENT_ARTIFACT = {
     }
   ],
   "codeHash": "sha256:588be626e6693986167008a7408575184ad76f009971b963afdb04610dbf4980",
-  "fingerprint": "sha256:2fa0f5b9aaea0c5e9d94dca9863063ae80d425350ea5c37aec9588635d67fe2e"
+  "fingerprint": "sha256:c95dffa16b224b98ff797314f279b92e1331f6fa06b1448d6aeda16fb749dd33"
 };

@@ -65,14 +65,16 @@ export type OracleServiceDeps = {
   sampleEveryMs?: number;
   finalizeEveryMs?: number;
   /**
-   * Pinned peer oracles consulted in parallel before finalizing locally:
-   * - Primary A: `peerOracles: []`
-   * - Follower B: `peerOracles: [A, C]`, `peerAdoptDelayS: 0`, `peerWaitS: 15`
-   * - Follower C: `peerOracles: [A, B]`, `peerAdoptDelayS: 10`, `peerWaitS: 45`
+   * Pinned peer oracles consulted for raw DIA sample gossip and equivocation monitoring.
+   * Audit H2 fix: followers NEVER blindly co-sign a single peer's fixing choice. Instead, peers
+   * gossip cryptographically verified DIA Lasernet prints via `/api/samples?expiry=...` and each
+   * oracle independently signs the deterministic canonical earliest print (`ORDER BY time ASC, nonce ASC`).
    */
   peerOracles?: readonly PeerOracleSpec[];
-  peerAdoptDelayS?: number;
+  /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing locally (default 0). */
   peerWaitS?: number;
+  /** Deprecated no-op kept for config compatibility; single-peer blind adoption is disabled (H2 fix). */
+  peerAdoptDelayS?: number;
   peerTimeoutMs?: number;
   onEquivocationAlert?: (alert: EquivocationAlert) => void;
   alertWebhook?: AlertWebhook;
@@ -205,8 +207,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     throw new Error(`gridS must be a positive multiple of ${FIX_GRID_S}`);
   }
   const peers = normalizePeers(deps.peerOracles, oraclePkHex);
-  const peerAdoptDelayS = peers.length > 0 ? Math.max(0, Math.floor(deps.peerAdoptDelayS ?? 0)) : 0;
-  const peerWaitS = peers.length > 0 ? Math.max(0, Math.floor(deps.peerWaitS ?? 15)) : 0;
+  const peerWaitS = peers.length > 0 ? Math.max(0, Math.floor(deps.peerWaitS ?? 0)) : 0;
   const peerTimeoutMs = Math.max(250, Math.floor(deps.peerTimeoutMs ?? 4_000));
   const equivocationAlerts = new Map<number, EquivocationAlert>();
   const network = deps.network ?? "mutinynet";
@@ -237,8 +238,9 @@ export async function createOracleService(deps: OracleServiceDeps) {
     return store.hasSampleAfter(closeEnd);
   }
 
-  function isLocalFallbackReady(expiryN: number, current: number): boolean {
-    if (peers.length === 0) return isWindowSettled(expiryN, current);
+  function isFinalizeReady(expiryN: number, current: number): boolean {
+    if (!isWindowSettled(expiryN, current)) return false;
+    if (peerWaitS <= 0) return true;
     return current >= expiryN + lagS + FIXING_GRACE_S + peerWaitS;
   }
 
@@ -274,7 +276,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     const dueExpiries = store.dueCandidateExpiries(current, lagS, gridS);
     let finalized = 0;
     for (const expiryN of dueExpiries) {
-      if (!isLocalFallbackReady(expiryN, current)) continue;
+      if (!isFinalizeReady(expiryN, current)) continue;
       const chosen = store.chooseStrictSample(expiryN, lagS);
       if (!chosen || !chosen.raw || !chosen.sig || !chosen.nonce || typeof chosen.intentExpiry !== "number") continue;
       if (
@@ -304,17 +306,48 @@ export async function createOracleService(deps: OracleServiceDeps) {
 
   let peerSyncInFlight: Promise<number> | null = null;
 
-  function syncPeerFixings(extraExpiries: readonly number[] = []): Promise<number> {
-    if (!deps.oracleKey || !oraclePkHex) return Promise.resolve(0);
-    if (peers.length === 0) return Promise.resolve(finalizeDue());
-    if (peerSyncInFlight) return peerSyncInFlight;
+  function ingestPeerSampleCandidate(expiryN: number, candidate: unknown): void {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return;
+    const rec = candidate as Record<string, unknown>;
+    try {
+      const raw = typeof rec.raw === "string" && /^[0-9]+$/.test(rec.raw) ? BigInt(rec.raw) : null;
+      const time = typeof rec.time === "number" && Number.isSafeInteger(rec.time) ? rec.time : null;
+      const nonce = typeof rec.nonce === "string" && /^[0-9]+$/.test(rec.nonce) ? BigInt(rec.nonce) : null;
+      const intentExpiry = typeof rec.intentExpiry === "number" && Number.isSafeInteger(rec.intentExpiry) ? rec.intentExpiry : null;
+      const sigHex = typeof rec.sig === "string" && /^[0-9a-fA-F]{128}$/.test(rec.sig) ? rec.sig.toLowerCase() : null;
+      if (raw == null || raw <= 0n || time == null || nonce == null || intentExpiry == null || !sigHex) return;
+      if (time < expiryN || time > expiryN + lagS) return;
+      const cents = centsOf(raw);
+      if (cents <= 0n || cents > PRICE_MAX) return;
+      const sig = hexToBytes(sigHex);
+      if (diaKeyIndex({ price: raw, time, nonce, intentExpiry, sig }, diaKeys) < 0) return;
+      store.insertSample({
+        price: cents.toString(),
+        time,
+        raw: raw.toString(),
+        nonce: nonce.toString(),
+        intentExpiry,
+        sig: sigHex,
+      });
+    } catch {
+      // Ignore malformed gossip sample
+    }
+  }
+
+  async function syncPeerFixings(extraExpiries: readonly number[] = []): Promise<number> {
+    if (!deps.oracleKey || !oraclePkHex) return 0;
+    if (peers.length === 0) return finalizeDue();
+    if (peerSyncInFlight) {
+      if (extraExpiries.length === 0) return peerSyncInFlight;
+      await peerSyncInFlight.catch(() => undefined);
+    }
     const run = (async (): Promise<number> => {
       const current = now();
       store.prune(current);
       const minExpiry = current - FIXING_HISTORY_S;
       const candidates = new Set<number>();
       for (const exp of extraExpiries) {
-        if (Number.isSafeInteger(exp) && exp > 1800 && exp % gridS === 0 && current >= exp + lagS && exp >= minExpiry) {
+        if (Number.isSafeInteger(exp) && exp > 1800 && exp % gridS === 0 && current >= exp + lagS) {
           if (!store.getFixing(exp)) candidates.add(exp);
         }
       }
@@ -346,22 +379,43 @@ export async function createOracleService(deps: OracleServiceDeps) {
       for (const expiryN of ordered) {
         if (store.getFixing(expiryN) || equivocationAlerts.has(expiryN)) continue;
 
+        // 1. Gossip verified raw DIA-signed prints from ALL peers in parallel so missing local
+        //    prints heal without ever trusting a peer's choice of fixing (audit H2 fix).
+        const peerSamplePages = await Promise.all(
+          peers.map((peer) => fetchPeerJson(`${peer.origin}/api/samples?expiry=${expiryN}`)),
+        );
+        for (const page of peerSamplePages) {
+          const samples = (page as { samples?: unknown } | null)?.samples;
+          if (Array.isArray(samples)) {
+            for (const s of samples) ingestPeerSampleCandidate(expiryN, s);
+          }
+        }
+
+        // 2. Fetch signed peer fixings in parallel to detect split-view equivocation AND ingest
+        //    any valid DIA print carried inside a peer's fixing into our local sample pool.
         const responses = await Promise.all(
           peers.map(async (peer) => {
             const raw = await fetchPeerJson(`${peer.origin}/api/fixing?expiry=${expiryN}`);
             if (!raw) return null;
-            const verified = parseOracleFixing(raw, peer.pubkeyHex, diaKeys);
+            const verified = parseOracleFixing(raw, peer.pubkeyHex, diaKeys, expiryN);
             if (!verified) return null;
-            if (verified.expiry !== expiryN) return null;
             if (verified.cents <= 0n || verified.cents > PRICE_MAX) return null;
             if (verified.time < expiryN || verified.time > expiryN + lagS) return null;
             if (verified.oraclePkHex === oraclePkHex) return null;
+            store.insertSample({
+              price: verified.cents.toString(),
+              time: verified.time,
+              raw: verified.price.toString(),
+              nonce: verified.nonce.toString(),
+              intentExpiry: verified.intentExpiry,
+              sig: bytesToHex(verified.sig),
+            });
             return verified;
           }),
         );
 
         const validFixings = responses.filter((f): f is NonNullable<typeof f> => f != null);
-        if (validFixings.length > 0) {
+        if (validFixings.length > 1) {
           const printKeyOf = (f: (typeof validFixings)[number]) =>
             `${f.cents}:${f.time}:${f.price}:${f.nonce}:${f.intentExpiry}:${bytesToHex(f.sig)}`;
           const byPrint = new Map<string, (typeof validFixings)[number][]>();
@@ -396,51 +450,23 @@ export async function createOracleService(deps: OracleServiceDeps) {
             });
             continue;
           }
+        }
 
-          const verified = validFixings[0]!;
-          const agreeingCount = validFixings.length;
-          const canAdoptSingle =
-            agreeingCount >= 2
-            || agreeingCount === peers.length
-            || current >= expiryN + lagS + peerAdoptDelayS;
-          if (!canAdoptSingle) continue;
-
-          store.insertSample({
-            price: verified.cents.toString(),
-            time: verified.time,
-            raw: verified.price.toString(),
-            nonce: verified.nonce.toString(),
-            intentExpiry: verified.intentExpiry,
-            sig: bytesToHex(verified.sig),
-          });
+        // 3. Finalize strictly from our own deterministic canonical rule (`ORDER BY time ASC, nonce ASC`)
+        //    over the union of cryptographically verified DIA prints once the window is settled.
+        if (!isWindowSettled(expiryN, current)) continue;
+        const chosen = store.chooseStrictSample(expiryN, lagS);
+        if (chosen && chosen.raw && chosen.sig && chosen.nonce && typeof chosen.intentExpiry === "number") {
           if (
             signAndStoreFixing(expiryN, {
-              raw: verified.price.toString(),
-              time: verified.time,
-              nonce: verified.nonce.toString(),
-              intentExpiry: verified.intentExpiry,
-              sig: bytesToHex(verified.sig),
+              raw: chosen.raw,
+              time: chosen.time,
+              nonce: chosen.nonce,
+              intentExpiry: chosen.intentExpiry,
+              sig: chosen.sig,
             })
           ) {
             finalized += 1;
-          }
-          continue;
-        }
-
-        if (isLocalFallbackReady(expiryN, current)) {
-          const chosen = store.chooseStrictSample(expiryN, lagS);
-          if (chosen && chosen.raw && chosen.sig && chosen.nonce && typeof chosen.intentExpiry === "number") {
-            if (
-              signAndStoreFixing(expiryN, {
-                raw: chosen.raw,
-                time: chosen.time,
-                nonce: chosen.nonce,
-                intentExpiry: chosen.intentExpiry,
-                sig: chosen.sig,
-              })
-            ) {
-              finalized += 1;
-            }
           }
         }
       }
@@ -515,6 +541,23 @@ export async function createOracleService(deps: OracleServiceDeps) {
     };
   }
 
+  function getWindowSamples(expiryParam: string | null) {
+    if (!expiryParam || !/^[0-9]+$/.test(expiryParam)) throw new OracleHttpError(400, "expiry");
+    const expiry = BigInt(expiryParam);
+    if (expiry <= 1800n || expiry % BigInt(gridS) !== 0n) throw new OracleHttpError(400, "expiry grid");
+    const expiryN = Number(expiry);
+    if (!Number.isSafeInteger(expiryN)) throw new OracleHttpError(400, "expiry");
+    const rows = store.getWindowSamples(expiryN, lagS).map((s) => ({
+      price: s.price,
+      time: s.time,
+      raw: s.raw,
+      nonce: s.nonce,
+      intentExpiry: s.intentExpiry,
+      sig: s.sig,
+    }));
+    return { expiry: expiryN, samples: rows };
+  }
+
   function getFixing(expiryParam: string | null) {
     if (!deps.oracleKey || !oraclePkHex) throw new OracleHttpError(400, "ORACLE_KEY is required");
     if (!expiryParam || !/^[0-9]+$/.test(expiryParam)) throw new OracleHttpError(400, "expiry");
@@ -548,6 +591,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     try {
       if (req.method === "GET" && (url === "/" || url === "/api/status")) return sendJson(res, 200, status());
       if (req.method === "GET" && url === "/api/prices") return sendJson(res, 200, pricePage(parsed.searchParams));
+      if (req.method === "GET" && url === "/api/samples") return sendJson(res, 200, getWindowSamples(parsed.searchParams.get("expiry")));
       if (req.method === "GET" && url === "/api/fixing") return sendJson(res, 200, getFixing(parsed.searchParams.get("expiry")));
       if (req.method === "POST" && url === "/api/intent") {
         requireAdmin(req);

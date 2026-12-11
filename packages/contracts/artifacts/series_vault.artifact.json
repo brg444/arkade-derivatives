@@ -47,6 +47,14 @@
       "type": "pubkey"
     },
     {
+      "name": "keeperPkA",
+      "type": "pubkey"
+    },
+    {
+      "name": "keeperPkB",
+      "type": "pubkey"
+    },
+    {
       "name": "emergencyDelay",
       "type": "int"
     }
@@ -1593,16 +1601,60 @@
     {
       "name": "reboard",
       "arkade": {
-        "inputs": [],
+        "inputs": [
+          {
+            "name": "keeperIdx",
+            "type": "int"
+          },
+          {
+            "name": "keeperSig",
+            "type": "signature"
+          }
+        ],
         "asm": [
+          "<keeperPkB>",
+          "<keeperPkA>",
           "OP_INSPECTVERSION",
           "2",
           "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "1",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_2DUP",
+          "OP_SWAP",
+          "OP_EQUAL",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_2",
+          "OP_PICK",
+          "0",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_1",
+          "OP_ELSE",
+          "OP_2",
+          "OP_PICK",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_ENDIF",
+          "OP_VERIFY",
+          "OP_ROT",
+          "1",
+          "OP_NUMEQUAL",
+          "OP_IF",
+          "OP_OVER",
+          "OP_NIP",
+          "OP_ENDIF",
+          "OP_ROT",
+          "OP_SWAP",
+          "OP_CHECKSIGVERIFY",
           "0x74797065",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
           "0x7265676973746572",
-          "OP_EQUALVERIFY",
+          "OP_EQUAL",
+          "OP_IF",
           "0x6f6e636861696e5f6f75747075745f696e6465786573",
           "OP_INSPECTINTENTMESSAGE",
           "OP_VERIFY",
@@ -1615,14 +1667,20 @@
           "OP_VERIFY",
           "OP_PUSHCURRENTINPUTINDEX",
           "1",
-          "OP_GREATERTHANOREQUAL",
-          "OP_VERIFY",
-          "OP_PUSHCURRENTINPUTINDEX",
-          "1",
           "OP_SUB",
           "7",
           "0",
-          "OP_TUNNEL"
+          "OP_TUNNEL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "0x74797065",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x64656c657465",
+          "OP_EQUALVERIFY",
+          "OP_ENDIF",
+          "OP_1",
+          "OP_NIP"
         ]
       },
       "leaves": [
@@ -1673,13 +1731,13 @@
       ]
     }
   ],
-  "codeHash": "sha256:3f75903c31701d1d2bf93f5b8dafcbe3968b91ae6b46380fc2681b36243752b7",
+  "codeHash": "sha256:8ac33e877a51ef29e7a0093fd5a88d7702265af44b79ce2cba9d9fbfb82f2ebb",
   "source": {
     "entry": "series_vault.ark",
     "files": {
       "dia_csfs.ark": "pragma arkade ^0.2.0;\n\n// Shared direct-CSFS BTC/USD price verification library for native arkd Arkade Script.\n// Verifies BOTH the pinned DIA Lasernet EIP-712 OracleUpdate signature and an oracle's\n// BIP340 Schnorr canonical fixing signature on the stack.\n// Zero shared on-chain beacon coin, zero read fee, zero adminPk governance risk.\nlibrary DiaCsfs {\n  const int PRICE_MAX = 1000000000;\n  const int EXPIRY_LAG = 60;\n  const int GRID = 300;\n  const int SCALE = 10000000000000000;\n  const int HALF = 5000000000000000;\n\n  function word(int n) bytes {\n    return reverseBytes(int2bytes(n, 32));\n  }\n\n  function verifyFixing(\n    int expiry,\n    pubkey oraclePk,\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    signature oracleSig\n  ) int {\n    require(expiry > 1800, \"expiry\");\n    require(expiry % GRID == 0, \"expiry grid\");\n    require(checkTime(expiry + EXPIRY_LAG), \"before expiry close\");\n    require(price > 0, \"nonpositive price\");\n    require(time >= expiry, \"sample before expiry\");\n    require(time <= expiry + EXPIRY_LAG, \"sample after close\");\n\n    int q = price / SCALE;\n    int r = price % SCALE;\n    int st = q;\n    if (r >= HALF) {\n      st = q + 1;\n    }\n    require(st > 0, \"price\");\n    require(st <= PRICE_MAX, \"price cap\");\n\n    bytes body = 0x24e574fa7512cc24e9109b981256e33759d91bc2ee9b74a2bf633e013c0620b5\n      + 0xef9b6324ed493183babb66ed98fcf36e9bcb0243ae4c5a29fcd99184b08f1899\n      + 0xe6bbd6277e1bf288eed5e8d1780f9a50b239e86b153736bceebccf4ea79d90b3\n      + word(1050)\n      + word(nonce)\n      + word(intentExpiry)\n      + 0xee62665949c883f9e0f6f002eac32e00bd59dfe6c34e92a91c37d6a8322d6489\n      + word(price)\n      + word(time)\n      + 0xf5a695b63ab16fd8278cb1cf7d29f274a9574b64e0b894750e08c990fc8891bc;\n    bytes32 message = bytes32(digest(\n      0x1901\n        + 0xf57d55f057fd4aba6b1a7f8bccb6a3e826cf71fd34971f22a39d7ffd6e620fb3\n        + bytes32(digest(body, 4)),\n      4\n    ));\n    // Pinned DIA Lasernet BTC/USD signers (0 = active 0x6f8b0911..., 1 = secondary 0x10e34723...).\n    bytes diaPk = 0x1002b79a8537202478fb5285c4b580d32160471c2671ad8cc0711f9dd8c88f962277;\n    if (diaKey == 1) {\n      diaPk = 0x100211ee120bca9f272034d98b1b026bb4ab735ebeb5da8be6a69bf7ee0ea24cfd48;\n    } else {\n      require(diaKey == 0, \"dia key\");\n    }\n    require(checkSigFromStack(sig, diaPk, message), \"dia\");\n\n    let fixMsg = sha256(\n      bytes(\"BTCUSD-FIX\") + bytes(\"fix\") + int2bytes(expiry, 8) + int2bytes(st, 8) + int2bytes(time, 8)\n    );\n    require(checkSigFromStack(oracleSig, oraclePk, fixMsg), \"oracle\");\n    return st;\n  }\n}\n",
       "series_payoffs.ark": "pragma arkade ^0.2.0;\n\n// Generalized tokenized fungible derivative series payoffs with provable multi-holder\n// floor-both-sides solvency:\n//   For every single canonical closing price `st` and every token split q1 + q2 = Q:\n//     longPayoff(q1) + longPayoff(q2) <= longPayoff(Q)\n//     shortPayoff(q1) + shortPayoff(q2) <= shortPayoff(Q)\n//     longPayoff(Q) + shortPayoff(Q) <= Q\n//\n// Series kinds:\n//   0: Call / Non-Callable Loan (NCL) series:\n//        strike1 > 0, strike2 == 0 (uncapped) OR strike2 > strike1 (capped)\n//        - st <= strike1:               Long = 0,                               Short = qty\n//        - strike1 < st <= strike2:     Long = floor(qty*(st-strike1)/st),      Short = floor(qty*strike1/st)\n//        - st > strike2 (when > 0):     Long = floor(qty*(strike2-strike1)/st), Short = floor(qty*(st-(strike2-strike1))/st)\n//   1: Inverse Put / Put Spread series:\n//        strike1 > 0, strike2 == 0 (unlimited inverse put) OR 0 < strike2 < strike1 (bounded put spread)\n//        eff = max(st, strike2)\n//        - eff >= strike1:              Long = 0,                               Short = qty\n//        - diff = strike1 - eff >= st:  Long = qty,                             Short = 0\n//        - 0 < diff < st:               Long = floor(qty*diff/st),              Short = floor(qty*(st-diff)/st)\nlibrary SeriesPayoffs {\n  const int DUST = 330;\n  const int MIN_MINT = 10000;\n  const int Q_MAX = 1000000000;\n  const int PRICE_MAX = 1000000000;\n\n  function validateSeriesParams(int kind, int strike1, int strike2) {\n    require(kind == 0 || kind == 1, \"series kind\");\n    require(strike1 > 0 && strike1 <= PRICE_MAX, \"strike1\");\n    if (kind == 0) {\n      require(strike2 == 0 || (strike2 > strike1 && strike2 <= PRICE_MAX), \"call strike2\");\n    } else {\n      require(strike2 == 0 || (strike2 > 0 && strike2 < strike1), \"put strike2\");\n    }\n  }\n\n  function longPayoff(int kind, int st, int strike1, int strike2, int qty) int {\n    validateSeriesParams(kind, strike1, strike2);\n    require(st > 0 && st <= PRICE_MAX, \"price\");\n    require(qty > 0 && qty <= Q_MAX, \"qty\");\n\n    int pay = 0;\n    if (kind == 0) {\n      if (st > strike1) {\n        int eff = st;\n        if (strike2 > 0 && eff > strike2) {\n          eff = strike2;\n        }\n        pay = qty * (eff - strike1) / st;\n      }\n    } else {\n      int eff = st;\n      if (strike2 > 0 && eff < strike2) {\n        eff = strike2;\n      }\n      if (eff < strike1) {\n        int diff = strike1 - eff;\n        if (diff >= st) {\n          pay = qty;\n        } else {\n          pay = qty * diff / st;\n        }\n      }\n    }\n    require(pay >= 0 && pay <= qty, \"long bounds\");\n    return pay;\n  }\n\n  function shortPayoff(int kind, int st, int strike1, int strike2, int qty) int {\n    validateSeriesParams(kind, strike1, strike2);\n    require(st > 0 && st <= PRICE_MAX, \"price\");\n    require(qty > 0 && qty <= Q_MAX, \"qty\");\n\n    int pay = qty;\n    if (kind == 0) {\n      if (st > strike1) {\n        if (strike2 > 0 && st > strike2) {\n          pay = qty * (st - (strike2 - strike1)) / st;\n        } else {\n          pay = qty * strike1 / st;\n        }\n      }\n    } else {\n      int eff = st;\n      if (strike2 > 0 && eff < strike2) {\n        eff = strike2;\n      }\n      if (eff < strike1) {\n        int diff = strike1 - eff;\n        if (diff >= st) {\n          pay = 0;\n        } else {\n          pay = qty * (st - diff) / st;\n        }\n      }\n    }\n    require(pay >= 0 && pay <= qty, \"short bounds\");\n    return pay;\n  }\n}\n",
-      "series_vault.ark": "pragma arkade ^0.2.0;\n\nimport \"./dia_csfs.ark\";\nimport \"./series_payoffs.ark\";\n\n// Pooled BTC collateral vault for one tokenized fungible derivative series (native arkd).\n//\n// Supports:\n//   - kind 0: Non-Callable Loans (NCL) / Tokenized Calls / Bull Call Spreads (strike2 == 0 or strike2 > strike1)\n//   - kind 1: Tokenized Inverse Puts / Bear Put Spreads (strike2 == 0 or 0 < strike2 < strike1)\n//\n// Maturity settlement requires BOTH a pinned DIA Lasernet EIP-712 print in [expiry, expiry + 60]\n// AND a 2-of-3 quorum of distinct oracle signatures from {oraclePk, oracleB, oracleC} over the\n// exact same (expiry, st, time) tuple.\ncontract SeriesVault(\n  int kind,\n  int strike1,\n  int strike2,\n  int expiry,\n  AssetId longAsset,\n  AssetId shortAsset,\n  pubkey oraclePk,\n  pubkey oracleB,\n  pubkey oracleC,\n  pubkey backupPkA,\n  pubkey backupPkB,\n  int emergencyDelay\n) {\n  @allow(output-script-unchecked, \"OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault\")\n  private function enforceVaultRemainder(int payout) {\n    require(payout > 0, \"zero payoff\");\n    int locked = tx.input.current.value;\n    require(locked >= payout, \"vault underfunded\");\n    int rem = locked - payout;\n    if (rem > 0) {\n      require(this.tunnel(0, { script: true, value: false, assets: true }), \"vault change\");\n      require(tx.outputs[0].value >= rem, \"vault remainder\");\n      require(tx.outputs[0].value >= SeriesPayoffs.DUST, \"remainder dust\");\n    }\n  }\n\n  private function verifyQuorumFixing(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) int {\n    require(oracleB != oraclePk && oracleC != oraclePk && oracleB != oracleC, \"distinct oracles\");\n    require(idx1 == 0 || idx1 == 1, \"idx1\");\n    require(idx2 == 1 || idx2 == 2, \"idx2\");\n    require(idx1 < idx2, \"ordered quorum\");\n\n    pubkey pk1 = oraclePk;\n    if (idx1 == 1) {\n      pk1 = oracleB;\n    }\n    pubkey pk2 = oracleB;\n    if (idx2 == 2) {\n      pk2 = oracleC;\n    }\n\n    int st = DiaCsfs.verifyFixing(expiry, pk1, price, time, nonce, intentExpiry, diaKey, sig, sig1);\n    let fixMsg = sha256(\n      bytes(\"BTCUSD-FIX\") + bytes(\"fix\") + int2bytes(expiry, 8) + int2bytes(st, 8) + int2bytes(time, 8)\n    );\n    require(checkSigFromStack(sig2, pk2, fixMsg), \"oracle quorum 2\");\n    return st;\n  }\n\n  @allow(unsigned-spend-path, \"permissionless 1:1 burn of equal Long and Short tokens releases exact BTC collateral\")\n  function burn() {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    SeriesPayoffs.validateSeriesParams(kind, strike1, strike2);\n\n    let lg = tx.assetGroups.lookup(longAsset);\n    let sg = tx.assetGroups.lookup(shortAsset);\n    int ld = lg.delta;\n    int sd = sg.delta;\n    require(ld < 0, \"must burn long\");\n    require(sd == ld, \"equal burn\");\n\n    int burned = 0 - ld;\n    require(burned <= SeriesPayoffs.Q_MAX, \"burn cap\");\n    enforceVaultRemainder(burned);\n  }\n\n  @allow(unsigned-spend-path, \"post-expiry Long redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum\")\n  function redeemLong(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    int st = verifyQuorumFixing(price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2);\n\n    let lg = tx.assetGroups.lookup(longAsset);\n    int ld = lg.delta;\n    require(ld < 0, \"must burn long\");\n    int burned = 0 - ld;\n    int payout = SeriesPayoffs.longPayoff(kind, st, strike1, strike2, burned);\n    enforceVaultRemainder(payout);\n  }\n\n  @allow(unsigned-spend-path, \"post-expiry Short redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum\")\n  function redeemShort(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    int st = verifyQuorumFixing(price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2);\n\n    let sg = tx.assetGroups.lookup(shortAsset);\n    int sd = sg.delta;\n    require(sd < 0, \"must burn short\");\n    int burned = 0 - sd;\n    int payout = SeriesPayoffs.shortPayoff(kind, st, strike1, strike2, burned);\n    enforceVaultRemainder(payout);\n  }\n\n  @allow(unsigned-spend-path, \"permissionless 2-to-1 vault consolidation preserving script, total value, and zero assets\")\n  @allow(output-script-unchecked, \"OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault\")\n  function merge() {\n    require(tx.version == 3, \"v3 tx\");\n    require(tx.numInputs == 2, \"two inputs\");\n    require(tx.inputs[0].script == tx.inputs[1].script, \"same vault\");\n    require(this.tunnel(0, { script: true, value: false, assets: true }), \"merge tunnel\");\n    require(tx.outputs[0].value >= tx.inputs[0].value + tx.inputs[1].value, \"merge value\");\n  }\n\n  @allow(unsigned-spend-path, \"permissionless batch renewal preserving vault script, value, and zero assets\")\n  function reboard() {\n    require(tx.version == 2, \"intent only\");\n    require(tx.proof.field(\"type\") == \"register\", \"register proof\");\n    require(tx.proof.field(\"onchain_output_indexes\") == \"[]\", \"onchain output\");\n    require(!tx.proof.has(\"cosigners_public_keys.1\"), \"single cosigner\");\n    require(this.activeInputIndex >= 1, \"intent input\");\n    require(this.tunnel(this.activeInputIndex - 1), \"same position\");\n  }\n\n  function emergencySweep(signature sigA, signature sigB) tapscript {\n    require(older(emergencyDelay));\n    require(checkMultisig([backupPkA, backupPkB], [sigA, sigB]));\n  }\n}\n"
+      "series_vault.ark": "pragma arkade ^0.2.0;\n\nimport \"./dia_csfs.ark\";\nimport \"./series_payoffs.ark\";\n\n// Pooled BTC collateral vault for one tokenized fungible derivative series (native arkd).\n//\n// Supports:\n//   - kind 0: Non-Callable Loans (NCL) / Tokenized Calls / Bull Call Spreads (strike2 == 0 or strike2 > strike1)\n//   - kind 1: Tokenized Inverse Puts / Bear Put Spreads (strike2 == 0 or 0 < strike2 < strike1)\n//\n// Maturity settlement requires BOTH a pinned DIA Lasernet EIP-712 print in [expiry, expiry + 60]\n// AND a 2-of-3 quorum of distinct oracle signatures from {oraclePk, oracleB, oracleC} over the\n// exact same (expiry, st, time) tuple.\ncontract SeriesVault(\n  int kind,\n  int strike1,\n  int strike2,\n  int expiry,\n  AssetId longAsset,\n  AssetId shortAsset,\n  pubkey oraclePk,\n  pubkey oracleB,\n  pubkey oracleC,\n  pubkey backupPkA,\n  pubkey backupPkB,\n  pubkey keeperPkA,\n  pubkey keeperPkB,\n  int emergencyDelay\n) {\n  // Pooled solvency invariant (audit L2): whenever `rem = locked - payout > 0`, the remaining\n  // sats belong to other circulating token holders (total supply is not on-chain), so sub-dust\n  // remainders (`1..329` sats) MUST NOT be folded into the current redeemer. Holders can merge\n  // tiny vault VTXOs or top up to `DUST` (`330` sats), and zero-payout tokens can be retired\n  // off-vault via a standard Arkade asset burn transaction.\n  @allow(output-script-unchecked, \"OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault\")\n  private function enforceVaultRemainder(int payout) {\n    require(payout > 0, \"zero payoff\");\n    int locked = tx.input.current.value;\n    require(locked >= payout, \"vault underfunded\");\n    int rem = locked - payout;\n    if (rem > 0) {\n      require(this.tunnel(0, { script: true, value: false, assets: true }), \"vault change\");\n      require(tx.outputs[0].value >= rem, \"vault remainder\");\n      require(tx.outputs[0].value >= SeriesPayoffs.DUST, \"remainder dust\");\n    }\n  }\n\n  private function verifyQuorumFixing(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) int {\n    require(oracleB != oraclePk && oracleC != oraclePk && oracleB != oracleC, \"distinct oracles\");\n    require(idx1 == 0 || idx1 == 1, \"idx1\");\n    require(idx2 == 1 || idx2 == 2, \"idx2\");\n    require(idx1 < idx2, \"ordered quorum\");\n\n    pubkey pk1 = oraclePk;\n    if (idx1 == 1) {\n      pk1 = oracleB;\n    }\n    pubkey pk2 = oracleB;\n    if (idx2 == 2) {\n      pk2 = oracleC;\n    }\n\n    int st = DiaCsfs.verifyFixing(expiry, pk1, price, time, nonce, intentExpiry, diaKey, sig, sig1);\n    let fixMsg = sha256(\n      bytes(\"BTCUSD-FIX\") + bytes(\"fix\") + int2bytes(expiry, 8) + int2bytes(st, 8) + int2bytes(time, 8)\n    );\n    require(checkSigFromStack(sig2, pk2, fixMsg), \"oracle quorum 2\");\n    return st;\n  }\n\n  @allow(unsigned-spend-path, \"permissionless 1:1 burn of equal Long and Short tokens releases exact BTC collateral\")\n  function burn() {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    SeriesPayoffs.validateSeriesParams(kind, strike1, strike2);\n\n    let lg = tx.assetGroups.lookup(longAsset);\n    let sg = tx.assetGroups.lookup(shortAsset);\n    int ld = lg.delta;\n    int sd = sg.delta;\n    require(ld < 0, \"must burn long\");\n    require(sd == ld, \"equal burn\");\n\n    int burned = 0 - ld;\n    require(burned <= SeriesPayoffs.Q_MAX, \"burn cap\");\n    enforceVaultRemainder(burned);\n  }\n\n  @allow(unsigned-spend-path, \"post-expiry Long redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum\")\n  function redeemLong(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    int st = verifyQuorumFixing(price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2);\n\n    let lg = tx.assetGroups.lookup(longAsset);\n    int ld = lg.delta;\n    require(ld < 0, \"must burn long\");\n    int burned = 0 - ld;\n    int payout = SeriesPayoffs.longPayoff(kind, st, strike1, strike2, burned);\n    enforceVaultRemainder(payout);\n  }\n\n  @allow(unsigned-spend-path, \"post-expiry Short redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum\")\n  function redeemShort(\n    int price,\n    int time,\n    int nonce,\n    int intentExpiry,\n    int diaKey,\n    signature sig,\n    int idx1,\n    signature sig1,\n    int idx2,\n    signature sig2\n  ) {\n    require(this.activeInputIndex == 0, \"vault is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(longAsset != shortAsset, \"distinct assets\");\n    int st = verifyQuorumFixing(price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2);\n\n    let sg = tx.assetGroups.lookup(shortAsset);\n    int sd = sg.delta;\n    require(sd < 0, \"must burn short\");\n    int burned = 0 - sd;\n    int payout = SeriesPayoffs.shortPayoff(kind, st, strike1, strike2, burned);\n    enforceVaultRemainder(payout);\n  }\n\n  @allow(unsigned-spend-path, \"permissionless 2-to-1 vault consolidation preserving script, total value, and zero assets\")\n  @allow(output-script-unchecked, \"OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault\")\n  function merge() {\n    require(tx.version == 3, \"v3 tx\");\n    require(tx.numInputs == 2, \"two inputs\");\n    require(tx.inputs[0].script == tx.inputs[1].script, \"same vault\");\n    require(this.tunnel(0, { script: true, value: false, assets: true }), \"merge tunnel\");\n    require(tx.outputs[0].value >= tx.inputs[0].value + tx.inputs[1].value, \"merge value\");\n  }\n\n  // Authorized zero-custody batch renewal (audit C1 fix): gated by 1-of-2 hot keeper keys so\n  // unauthorized strangers cannot register aborted rounds and trigger arkd script bans.\n  // Keepers hold zero custody power: `register` enforces `OP_TUNNEL` preserving exact script,\n  // value, and zero assets, while `delete` lets an authenticated keeper cancel a dropped intent.\n  function reboard(int keeperIdx, signature keeperSig) {\n    require(tx.version == 2, \"intent only\");\n    require(this.activeInputIndex >= 1, \"intent input\");\n    require(keeperPkA != keeperPkB, \"distinct keepers\");\n    require(keeperIdx == 0 || keeperIdx == 1, \"keeper idx\");\n    pubkey kPk = keeperPkA;\n    if (keeperIdx == 1) {\n      kPk = keeperPkB;\n    }\n    require(checkSig(keeperSig, kPk), \"keeper sig\");\n    if (tx.proof.field(\"type\") == \"register\") {\n      require(tx.proof.field(\"onchain_output_indexes\") == \"[]\", \"onchain output\");\n      require(!tx.proof.has(\"cosigners_public_keys.1\"), \"single cosigner\");\n      require(this.tunnel(this.activeInputIndex - 1), \"same position\");\n    } else {\n      require(tx.proof.field(\"type\") == \"delete\", \"register or delete proof\");\n    }\n  }\n\n  function emergencySweep(signature sigA, signature sigB) tapscript {\n    require(older(emergencyDelay));\n    require(checkMultisig([backupPkA, backupPkB], [sigA, sigB]));\n  }\n}\n"
     }
   },
   "compiler": {
@@ -1689,5 +1747,5 @@
       "optimize": true
     }
   },
-  "fingerprint": "sha256:07e69123d09e7776bbe563321bcb7c7916156b4d3de84d8c2e3da9d6385e0273"
+  "fingerprint": "sha256:e097f872c9bfc0a5563f017c73b85866a5965282c9cb907e482acbd4ed0892c2"
 }

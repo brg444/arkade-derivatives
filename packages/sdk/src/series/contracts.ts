@@ -13,6 +13,8 @@ import {
   DUMMY_PAYOUT_ASSET_ID,
   EXPIRY_GRID_S,
   MIN_EMERGENCY_DELAY_S,
+  TESTNET_UNUSED_ORACLE_B_PUBKEY,
+  TESTNET_UNUSED_ORACLE_C_PUBKEY,
 } from "../constants.js";
 import {
   addressOf,
@@ -81,6 +83,9 @@ export type SeriesBindParams = OperatorBindingOpts & {
   oracleCPk: Uint8Array;
   backupPkA: Uint8Array;
   backupPkB: Uint8Array;
+  /** Zero-custody hot renewer keys (`1-of-2` authorized to trigger `reboard` renewals; audit C1 fix). */
+  keeperPkA: Uint8Array;
+  keeperPkB: Uint8Array;
   /** BIP68-aligned L1 emergency recovery CSV delay (`>= MIN_EMERGENCY_DELAY_S`, ~30 days). */
   emergencyDelay?: bigint;
 };
@@ -145,15 +150,35 @@ export function bindSeries(params: SeriesBindParams): BoundSeries {
   const oracleC = xOnly(params.oracleCPk);
   const backupPkA = xOnly(params.backupPkA);
   const backupPkB = xOnly(params.backupPkB);
+  const keeperPkA = xOnly(params.keeperPkA);
+  const keeperPkB = xOnly(params.keeperPkB);
+
+  const oracleHexes = [bytesToHex(oraclePk), bytesToHex(oracleB), bytesToHex(oracleC)];
+  for (const h of oracleHexes) {
+    if (h === TESTNET_UNUSED_ORACLE_B_PUBKEY || h === TESTNET_UNUSED_ORACLE_C_PUBKEY) {
+      throw new Error("SeriesVault requires real 2-of-3 oracle keys; unspendable NUMS placeholder keys are forbidden");
+    }
+  }
   const roleKeys = new Set([
-    bytesToHex(oraclePk),
-    bytesToHex(oracleB),
-    bytesToHex(oracleC),
+    ...oracleHexes,
     bytesToHex(backupPkA),
     bytesToHex(backupPkB),
   ]);
   if (roleKeys.size !== 5) {
     throw new Error("SeriesVault requires 5 distinct keys across oraclePk, oracleB, oracleC, backupPkA, and backupPkB");
+  }
+  const kAHex = bytesToHex(keeperPkA);
+  const kBHex = bytesToHex(keeperPkB);
+  if (kAHex === kBHex) {
+    throw new Error("SeriesVault requires distinct keeperPkA and keeperPkB");
+  }
+  if (
+    kAHex === bytesToHex(backupPkA)
+    || kAHex === bytesToHex(backupPkB)
+    || kBHex === bytesToHex(backupPkA)
+    || kBHex === bytesToHex(backupPkB)
+  ) {
+    throw new Error("hot keeper keys (keeperPkA, keeperPkB) must not alias cold L1 backup keys (backupPkA, backupPkB)");
   }
 
   const emergencyDelay = params.emergencyDelay ?? MIN_EMERGENCY_DELAY_S;
@@ -173,6 +198,8 @@ export function bindSeries(params: SeriesBindParams): BoundSeries {
     oracleC,
     backupPkA,
     backupPkB,
+    keeperPkA,
+    keeperPkB,
     emergencyDelay: exitSequence(emergencyDelay),
   };
   const vaultScript = compileDerivativeScript("SeriesVault", vaultArgs, params);
@@ -185,6 +212,8 @@ export function bindSeries(params: SeriesBindParams): BoundSeries {
     expiry: params.expiry,
     backupPkA,
     backupPkB,
+    keeperPkA,
+    keeperPkB,
     emergencyDelay: exitSequence(emergencyDelay),
   };
   const mintScript = compileDerivativeScript("SeriesMint", mintArgs, params);

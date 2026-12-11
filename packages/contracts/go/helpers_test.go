@@ -28,8 +28,8 @@ import (
 
 const (
 	testOperatorExitDelay int64 = 2_048
-	testFallbackDelay     int64 = 22_016
-	testFinalExitDelay    int64 = 108_032
+	testFallbackDelay     int64 = 2_591_744 // ~30d (> testFinalExitDelay) for 2-of-2 backup recovery
+	testFinalExitDelay    int64 = 108_032   // ~30h cooperative 2-of-2 unilateral exit
 	testEmergencyDelay    int64 = 2_591_744 // 5062 * 512s (~30d BIP68 relative CSV)
 )
 

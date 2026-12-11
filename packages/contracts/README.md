@@ -35,10 +35,10 @@ flowchart LR
   Vault -->|"settle() (DIA + oraclePk)"| Payouts["Holder + Writer Payouts"]
   Vault -->|"settleDiaBackup() (+6h, oracleB/C)"| Payouts
   Vault -->|"close() (writerSig + holderSig + packet 33)"| Payouts
-  Vault -->|"reboard() (single-cosigner register proof)"| Vault
+  Vault -->|"reboard(partyIdx, partySig) (authorized renewal)"| Vault
   Vault -->|"refund() (+7d void window)"| VoidSplit["Premium -> Holder, Remainder -> Writer"]
-  Vault -->|"refundBackup() (L1 fallbackDelay)"| VoidSplit
   Vault -->|"unilateral() (L1 finalExitDelay, 2-of-2)"| L1Exit["Cooperative L1 Exit"]
+  Vault -->|"recoverWithWriter / recoverWithHolder (L1 fallbackDelay, 2-of-2)"| GuardianExit["2-of-2 Guardian L1 Recovery"]
 ```
 
 ### `OptionIntent` Spend Paths
@@ -56,11 +56,11 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | `settle(...)` | Arkade Script (`OP⊕f`) | Pinned DIA EIP-712 print + `oraclePk` Schnorr fixing | `tx.numInputs == 1`, `time in [expiry, expiry + 60]`. Computes bounded `Payoffs.holderPayoff(kind, st, strike, limit, collateral)` for kinds `0..7` and enforces dust-folded payouts (`<= 330` sats folded into surviving counterparty). |
 | `settleDiaBackup(...)` | Arkade Script (`OP⊕f`) | After `expiry + 6h`, pinned DIA print + `oracleB` or `oracleC` | Independent Tier-1 backup fixing path; enforces distinct oracle keys that never alias `writerPk` or `holderPk`. |
-| `close(writerSig, holderSig)` | Arkade Script (`OP⊕f`) | Both `writerPk` and `holderPk` over witness-masked `ArkadeTapSighash` | Reads 8-byte little-endian `closeDeadline` from `tx.extension.packet(33)` and requires `!checkTime(closeDeadline)` so stale close signatures cannot be replayed. |
-| `reboard()` | Arkade Script (`OP⊕f`) | Permissionless batch renewal proof | `tx.version == 2`, `tx.proof.field("type") == "register"`, `!tx.proof.has("cosigners_public_keys.1")`, `this.tunnel(activeInputIndex - 1, { script: true, value: true, assets: false })`. |
+| `close(writerSig, holderSig)` | Arkade Script (`OP⊕f`) | Both `writerPk` and `holderPk` over witness-masked `ArkadeTapSighash` | Mandatory 8-byte little-endian `closeDeadline` in `tx.extension.packet(33)` with `!checkTime(closeDeadline)` so stale close signatures cannot be replayed. |
+| `reboard(partyIdx, partySig)` | Arkade Script (`OP⊕f`) | Authorized party (`writerPk`, `holderPk`, or `backupPk`) | `tx.version == 2`, `checkSig(partySig, renewerPk)` (defeats `arkd` script-ban DoS); on `register`, enforces `onchain_output_indexes == "[]"`, single cosigner, and `this.tunnel(activeInputIndex - 1)` (flags 7: script, value, and assets); also supports authenticated `delete` cleanup. |
 | `refund()` | Arkade Script (`OP⊕f`) | Permissionless after `expiry + voidAfter` (`>= 7d`) | Returns `premium` to `holderScript` and `locked - premium` to `writerScript` if all oracles fail for 7+ days. |
-| `refundBackup` | Tapscript CSV + Arkade Script (L1) | `older(fallbackDelay)` + `tweak(backupPk, refund)` | Binds `backupPk` cryptographically to the exact `refund()` covenant bytecode on L1. |
-| `unilateral` | Pure Tapscript (L1) | `older(finalExitDelay)` + `writerPk` + `holderPk` | 2-of-2 L1 recovery after both parties agree. |
+| `unilateral` | Pure Tapscript (L1) | `older(finalExitDelay)` + `writerPk` + `holderPk` | Cooperative 2-of-2 L1 recovery (~30 hours), unlocking strictly before guardian recovery. |
+| `recoverWithWriter` / `recoverWithHolder` | Pure Tapscript (L1) | `older(fallbackDelay)` + 2-of-2 (`writerPk + backupPk` or `holderPk + backupPk`) | Eliminates single-key `backupPk` sweep completely; unlocks strictly after `finalExitDelay` (default ~30 days) only if one counterparty disappears. |
 
 ---
 
@@ -84,8 +84,8 @@ flowchart LR
   Vault -->|"burn() (anytime, oracle-free)"| PairRelease["1:1 Bitcoin Release (Long + Short burned)"]
   Vault -->|"redeemLong() / redeemShort() (2-of-3 quorum)"| MaturityPayout["Pro-Rata Maturity Bitcoin"]
   Vault -->|"merge() (2-to-1 pure Bitcoin)"| Vault
-  Vault -->|"reboard() (single-cosigner proof)"| Vault
-  Mint -->|"reboard() (controlAsset pinned)"| Mint
+  Vault -->|"reboard(keeperIdx, keeperSig) (1-of-2 hot keeper)"| Vault
+  Mint -->|"reboard(keeperIdx, keeperSig) (controlAsset pinned)"| Mint
 ```
 
 ### Key Covenant Guarantees
@@ -94,7 +94,8 @@ flowchart LR
 - **Exact `controlAsset` pinning on `SeriesMint`:** Both `mint()` and `reboard()` check `tx.input.current.assets.lookup(controlAsset) == 1`, defeating decoy asset-packet attacks on v2 renewal proofs.
 - **Borrower-funded carrier sats on `SeriesOpenIntent`:** `finalize()` requires `locked >= collateral + 330` and sends `locked - collateral` directly to the borrower's Long output (`vout 3`), eliminating market-maker dust subsidies on open while `SeriesExitIntent` returns 100% of the borrower's locked carrier sats (`minBtcOut + tx.input.current.value`) on exit.
 - **Generalized multi-holder solvency (`SeriesPayoffs`):** Supports both `kind = 0` (Call / Non-Callable Loan, uncapped or capped at `strike2 > strike1`) and `kind = 1` (Inverse Put / Put Spread, unlimited or bounded at `0 < strike2 < strike1`). Independent floor division on Long and Short payoffs guarantees `sum(longPayoff(qi)) + sum(shortPayoff(mj)) <= Q_total` for any token split at a single canonical price enforced by a **2-of-3 oracle quorum**.
-- **30-day 2-of-2 L1 emergency recovery:** `SeriesVault` and `SeriesMint` both require `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and two distinct guardian signatures (`backupPkA` + `backupPkB`) for L1 emergency sweeps.
+- **Authorized zero-custody renewal (`keeperPkA || keeperPkB`):** Both `SeriesVault.reboard` and `SeriesMint.reboard` require a witness-masked signature from one of two distinct hot keeper keys (distinct from cold `backupPkA`/`backupPkB`), defeating `arkd` script-ban DoS attacks while keeping keeper custody strictly zero via `OP_TUNNEL`.
+- **30-day 2-of-2 L1 emergency recovery & `controlAsset` custody note:** `SeriesVault` and `SeriesMint` both require `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and two distinct guardian signatures (`backupPkA` + `backupPkB`) for L1 emergency sweeps. Sweeping a `SeriesMint` lane transfers its `controlAsset` unit (and issuance right) to the guardians; wallets MUST re-run `verifySeriesLive` before redemptions and halt if any `controlAsset` unit leaves `SeriesMint`.
 
 ---
 
@@ -107,8 +108,8 @@ Beyond fixed-expiry bilateral options and tokenized series, `ark/primitives/` sh
 | `OracleStream` | `ark/primitives/oracle_stream.ark` | Library | Generalized multi-symbol DIA EIP-712 print verification (`verifyDiaPrint(symbolHash, ...)`), reusable 2-of-3 BIP-340 quorum verification (`verifyQuorum2of3`), rolling fresh mark-price verification (`verifyFreshMark`, `time <= now <= time + maxAge`), and `O(1)` biased cumulative funding-index attestations (`verifyFundingIndex`). |
 | `MarginMath` | `ark/primitives/margin_math.ark` | Library | Overflow-safe 64-bit integer margin math for both inverse (Bitcoin-margined) and linear (USD-asset-margined) vaults: zero-sum `inversePnlSats`, zero-sum `linearPnlUnits`, `O(1)` `fundingPayment`, bounded `clampEquity`, ceiling `isLiquidatable`, and dust-folded `liquidationBounty`. |
 | `StatePacket` | `ark/primitives/state_packet.ark` | Library | Canonical 64-byte position-state codec over extension `packet(34)` (`8 × 8`-byte little-endian slots: `version`, `mode`, `seq`, `size`, `entryPrice`, `entryFunding`, `collateral`, `maintBps`), indexer publication check (`requirePublished`), and bilateral 2-of-2 off-chain state verification (`verifySignedState`). |
-| `LinearVault` | `ark/primitives/linear_vault.ark` | Library | Arkade Asset-margined vault accounting: `requireAssetLocked`, exact 2-way `requireAssetSplit` with carrier-sat enforcement, partial withdrawal `requireAssetRemainder`, and single-cosigner `requireAssetReboard` pinning the exact `marginAsset` against decoy-packet attacks. |
-| `CovenantGuards` | `ark/primitives/covenant_guards.ark` | Library | Reusable lifecycle guards ready for `@arkade-os/compiler@0.3.0` inheritance: `requireSingleCosignerReboard`, `requireFreshDeadlinePacket`, bilateral `requireCoopAuth` (`packet(33)` deadline + 2-of-2 witness-masked `ArkadeTapSighash`), and `requireRefundTunnel`. |
+| `LinearVault` | `ark/primitives/linear_vault.ark` | Library | Arkade Asset-margined vault accounting: `requireAssetLocked`, exact 2-way `requireAssetSplit` with carrier-sat enforcement, partial withdrawal `requireAssetRemainder`, and authorized single-cosigner `requireAssetReboard(marginAsset, renewerPk, renewerSig)` pinning the exact `marginAsset`. |
+| `CovenantGuards` | `ark/primitives/covenant_guards.ark` | Library | Reusable lifecycle guards ready for `@arkade-os/compiler@0.3.0` inheritance: `requireAuthorizedReboard(renewerPk, renewerSig, preserveAssets)`, `requireFreshDeadlinePacket`, bilateral `requireCoopAuth` (`packet(33)` deadline + 2-of-2 witness-masked `ArkadeTapSighash`), and `requireRefundTunnel`. |
 | `OrderIntent` | `ark/primitives/order_intent.ark` | Contract | Standalone 4-rail atomic RFQ / limit-order escrow (`BTC -> BTC`, `BTC -> Asset`, `Asset -> BTC`, `Asset -> Asset`) supporting Fill-or-Kill (`allowPartial = 0`, up to `10^15` atomic units) and recursive pro-rata partial fills (`allowPartial = 1`, anti-dust-spam `minFill`, exact remainder tunneling). |
 
 ### `OrderIntent` Spend Paths
