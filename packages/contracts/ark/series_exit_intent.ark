@@ -1,0 +1,55 @@
+pragma arkade ^0.2.0;
+
+import "./series_payoffs.ark";
+
+// Atomic early-exit intent for tokenized fungible derivative series (native arkd).
+//
+// Supports both cashless early exit and atomic USD early repayment (`usd_repay`).
+// Requiring outputs[0].value >= minBtcOut + tx.input.current.value guarantees the user always
+// receives their own carrier sats (funded at opening) alongside the quoted Bitcoin payout.
+contract SeriesExitIntent(
+  pubkey userPk,
+  ScriptPubKey userScript,
+  int minBtcOut,
+  int deadline
+) {
+  @allow(unsigned-spend-path, "permissionless atomic early exit delivering pure BTC >= minBtcOut + locked sats to userScript before deadline")
+  function finalize() {
+    require(this.activeInputIndex == 0, "exit intent is input 0");
+    require(tx.version == 3, "v3 tx");
+    require(minBtcOut > SeriesPayoffs.DUST && minBtcOut <= SeriesPayoffs.Q_MAX, "minBtcOut");
+    require(!checkTime(deadline), "expired");
+    require(tx.outputs[0].script == userScript, "user script");
+    require(tx.outputs[0].value >= minBtcOut + tx.input.current.value, "btc payout and locked sats");
+    require(tx.outputs[0].assets.length == 0, "btc payout pure btc");
+  }
+
+  @allow(output-value-unchecked, "OP_TUNNEL({ value: true, assets: true }) preserves exact input value and assets")
+  private function refundToUser() {
+    require(tx.numInputs == 1, "one input");
+    require(tx.version == 3, "v3 tx");
+    require(checkTime(deadline), "open");
+    require(tx.outputs[0].script == userScript, "user");
+    require(this.tunnel(0, { script: false, value: true, assets: true }), "refund tunnel");
+  }
+
+  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
+  function cancel() {
+    refundToUser();
+  }
+
+  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
+  function cancelAuto() {
+    refundToUser();
+  }
+
+  function cancelCltv(signature opSig) tapscript {
+    require(after(deadline));
+    require(checkSig(opSig, tweak(operator, cancelAuto)));
+  }
+
+  function unilateral(signature userSig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkSig(userSig, userPk));
+  }
+}

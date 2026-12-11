@@ -1,0 +1,447 @@
+import {
+  ALL_CONTRACT_ARTIFACTS,
+  type DerivativeContractName,
+} from "@arkade-os/derivatives-contracts";
+import {
+  arkade,
+  assertSubmittedArkTxid,
+  asset,
+  buildOffchainTx,
+  combineTapscriptSigs,
+  ConditionWitness,
+  EmulatorPacket,
+  Extension,
+  matchServerCheckpoints,
+  P2A,
+  PrevArkTxField,
+  Proof,
+  setArkPsbtField,
+  Transaction,
+  type ArkTxInput,
+  type CSVMultisigTapscript,
+  type EmulatorProvider,
+  type ExtensionPacket,
+  type Identity,
+} from "@arkade-os/sdk";
+import { base64 } from "@scure/base";
+
+import { bytesToHex, xOnly } from "./hex.js";
+
+export type DerivativeProgramScript = InstanceType<typeof arkade.ArkadeProgramScript>;
+
+export type OperatorBindingOpts = {
+  /** Operator x-only (32B) or compressed (33B) signer pubkey from `arkd /v1/info`. */
+  operatorKey: Uint8Array;
+  /**
+   * Native `arkd >= 0.9.27` single-operator-key mode (`OP⊕f`, zero external emulator sidecar).
+   * Defaults to `true`. Set `false` + pass 33-byte `emulatorKey` only for legacy 2-key emulator deployments.
+   */
+  singleOperatorKey?: boolean;
+  /** Required only when `singleOperatorKey === false` (33-byte compressed emulator signer pubkey). */
+  emulatorKey?: Uint8Array;
+  /** Bech32m Arkade address HRP ("ark" on Bitcoin mainnet, "tark" on Mutinynet/regtest). */
+  hrp?: string;
+};
+
+const programCache = new Map<string, arkade.Program>();
+
+/** Load and memoize a normalized `@arkade-os/sdk` `Program` for any bundled contract artifact. */
+export function loadDerivativeProgram(
+  name: DerivativeContractName,
+  singleOperatorKey = true,
+): arkade.Program {
+  const key = `${name}:${singleOperatorKey ? "native" : "emulator"}`;
+  let prog = programCache.get(key);
+  if (!prog) {
+    const artifact = ALL_CONTRACT_ARTIFACTS[name] as unknown as arkade.CompilerArtifact;
+    prog = arkade.programFromArtifact(artifact, { singleOperatorKey });
+    programCache.set(key, prog);
+  }
+  return prog;
+}
+
+/** Compile a bundled derivative contract artifact into an `ArkadeProgramScript`. */
+export function compileDerivativeScript(
+  name: DerivativeContractName,
+  args: Record<string, bigint | Uint8Array>,
+  opts: OperatorBindingOpts,
+): DerivativeProgramScript {
+  const singleOperatorKey = opts.singleOperatorKey ?? true;
+  const operatorKey = xOnly(opts.operatorKey);
+  if (!singleOperatorKey) {
+    if (!opts.emulatorKey || opts.emulatorKey.length !== 33) {
+      throw new Error("singleOperatorKey=false requires a 33-byte compressed emulatorKey");
+    }
+  }
+  const program = loadDerivativeProgram(name, singleOperatorKey);
+  const mergedArgs: Record<string, bigint | Uint8Array> = {
+    ...args,
+    operatorKey,
+  };
+  return new arkade.ArkadeProgramScript(program, mergedArgs, {
+    operatorKey,
+    ...(singleOperatorKey ? {} : { emulatorKey: opts.emulatorKey }),
+  });
+}
+
+export type Coin = { txid: string; vout: number; value: number | bigint; prevTx: Uint8Array };
+
+export type AssetCoin = Coin & {
+  assets?: { assetId: string; amount: bigint }[];
+  /** Optional VTXO batch expiry timestamp (Unix seconds) used by runway guards. */
+  expiresAt?: number;
+};
+
+export type CovenantSpend = {
+  script: DerivativeProgramScript;
+  fn: string;
+  callArgs?: Record<string, bigint | Uint8Array>;
+  coin: Coin;
+};
+
+/** A coin signed by an identity key (e.g. `DefaultVtxo` or custom multisig forfeit leaf). */
+export type SignedSpend = {
+  coin: Coin;
+  tapLeafScript: ArkTxInput["tapLeafScript"];
+  tapTree: Uint8Array;
+  operatorKeyTweaks?: Uint8Array[];
+};
+
+export type Spend = CovenantSpend | SignedSpend;
+
+export type BuiltOffchainTx = {
+  arkTx: Transaction;
+  checkpoints: Transaction[];
+  /** Input indices requiring caller identity signatures. */
+  signIndexes: number[];
+};
+
+function isCovenant(spend: Spend): spend is CovenantSpend {
+  return "script" in spend;
+}
+
+/** Encode a witness stack for `EmulatorPacket`, compact-size framed identically to `ConditionWitness`. */
+export function encodeWitness(items: Uint8Array[]): Uint8Array {
+  return ConditionWitness.encode(items)[1];
+}
+
+function readCompactSize(bytes: Uint8Array, at: number): [number, number] | null {
+  if (at >= bytes.length) return null;
+  const first = bytes[at]!;
+  if (first < 0xfd) return [first, at + 1];
+  if (first === 0xfd) {
+    if (at + 3 > bytes.length) return null;
+    return [bytes[at + 1]! | (bytes[at + 2]! << 8), at + 3];
+  }
+  if (first === 0xfe) {
+    if (at + 5 > bytes.length) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset + at + 1, 4);
+    return [view.getUint32(0, true), at + 5];
+  }
+  return null;
+}
+
+export function decodeWitness(bytes: Uint8Array): Uint8Array[] | null {
+  const head = readCompactSize(bytes, 0);
+  if (!head) return null;
+  const [count, start] = head;
+  const items: Uint8Array[] = [];
+  let at = start;
+  for (let i = 0; i < count; i++) {
+    const next = readCompactSize(bytes, at);
+    if (!next) return null;
+    const [len, dataAt] = next;
+    if (dataAt + len > bytes.length) return null;
+    items.push(bytes.subarray(dataAt, dataAt + len));
+    at = dataAt + len;
+  }
+  return at === bytes.length ? items : null;
+}
+
+function anchorIndex(tx: Transaction): number {
+  for (let i = tx.outputsLength - 1; i >= 0; i--) {
+    const script = tx.getOutput(i)?.script;
+    if (script && bytesToHex(script) === bytesToHex(P2A.script)) return i;
+  }
+  throw new Error("P2A anchor output missing");
+}
+
+function attachExtension(tx: Transaction, packets: ExtensionPacket[]) {
+  const out = Extension.create(packets).txOut();
+  const anchor = anchorIndex(tx);
+  const last = tx.getOutput(anchor);
+  tx.updateOutput(anchor, { script: out.script, amount: out.amount });
+  tx.addOutput({ script: last!.script!, amount: last!.amount ?? 0n });
+}
+
+/**
+ * Build an Arkade v3 offchain transaction + checkpoints for any composition of covenant and key-signed inputs.
+ * Automatically attaches:
+ * - `OperatorKeyTweak` (`arkadetweak`) PSBT input fields required by native `arkd >= 0.9.27`
+ * - `PrevArkTxField` (`prevarktx`) for prevout introspection
+ * - `ConditionWitness` when a tapscript leaf carries a condition
+ * - `Extension` `OP_RETURN` combining caller `packets` (e.g. `AssetPacket`, `UnknownPacket(33)`) + `EmulatorPacket`
+ */
+export function buildCovenantTx(
+  spends: Spend[],
+  outputs: { script: Uint8Array; amount: bigint }[],
+  packets: ExtensionPacket[],
+  checkpoint: CSVMultisigTapscript.Type,
+): BuiltOffchainTx {
+  const inputs: ArkTxInput[] = [];
+  const entries: { vin: number; script: Uint8Array; witness: Uint8Array }[] = [];
+  const conditions = new Map<number, Uint8Array[]>();
+  const signIndexes: number[] = [];
+
+  spends.forEach((spend, vin) => {
+    if (!isCovenant(spend)) {
+      inputs.push({
+        txid: spend.coin.txid,
+        vout: spend.coin.vout,
+        value: Number(spend.coin.value),
+        tapLeafScript: spend.tapLeafScript,
+        tapTree: spend.tapTree,
+        ...(spend.operatorKeyTweaks && spend.operatorKeyTweaks.length > 0
+          ? { operatorKeyTweaks: spend.operatorKeyTweaks }
+          : {}),
+      });
+      signIndexes.push(vin);
+      return;
+    }
+
+    const fn = spend.script.functionByName(spend.fn);
+    if (!fn) throw new Error(`${spend.script.program.name ?? "contract"}.${spend.fn} not found`);
+    if (!fn.arkadeScript) throw new Error(`${spend.fn} is not an Arkade Script covenant path`);
+
+    const callArgs = spend.callArgs ?? {};
+    const stack = (fn.def.arkadeScript?.witness ?? []).map((ref) =>
+      arkade.witnessRefToBytes(ref, callArgs, spend.script.args),
+    );
+    const condition = (fn.def.tapscript.witness ?? []).map((ref) =>
+      arkade.witnessRefToBytes(ref, callArgs, spend.script.args),
+    );
+    const tweaks = spend.script.operatorKeyTweaks(fn);
+
+    inputs.push({
+      txid: spend.coin.txid,
+      vout: spend.coin.vout,
+      value: Number(spend.coin.value),
+      tapLeafScript: fn.tapLeafScript,
+      tapTree: spend.script.encode(),
+      ...(tweaks.length > 0 ? { operatorKeyTweaks: tweaks } : {}),
+    });
+    entries.push({ vin, script: fn.arkadeScript, witness: encodeWitness(stack) });
+    if (condition.length > 0) conditions.set(vin, condition);
+  });
+
+  const { arkTx, checkpoints } = buildOffchainTx(inputs, outputs, checkpoint);
+  spends.forEach((spend, vin) => {
+    setArkPsbtField(arkTx, vin, PrevArkTxField, spend.coin.prevTx);
+    const condition = conditions.get(vin);
+    if (condition) {
+      setArkPsbtField(arkTx, vin, ConditionWitness, condition);
+      setArkPsbtField(checkpoints[vin]!, 0, ConditionWitness, condition);
+    }
+  });
+  attachExtension(arkTx, [...packets, EmulatorPacket.create(entries)]);
+  return { arkTx, checkpoints, signIndexes };
+}
+
+export type NativeOffchainSubmitProvider = {
+  submitTx(signedArkTx: string, checkpointTxs: string[]): Promise<{
+    arkTxid: string;
+    finalArkTx?: string;
+    signedCheckpointTxs: string[];
+  }>;
+  finalizeTx(arkTxid: string, finalCheckpointTxs: string[]): Promise<void>;
+};
+
+/**
+ * Submit a `BuiltOffchainTx` directly to native `arkd >= 0.9.27` (zero external emulator sidecar).
+ * Signs caller inputs (`signIndexes`) on `arkTx`, calls `provider.submitTx(...)`, validates the returned
+ * `arkTxid` and checkpoint txids, counter-signs caller checkpoints, and calls `provider.finalizeTx(...)`.
+ */
+export async function submitNativeOffchain(
+  built: BuiltOffchainTx,
+  provider: NativeOffchainSubmitProvider,
+  identity?: Pick<Identity, "sign">,
+): Promise<{ txid: string; signedArkTx: string }> {
+  let arkTx = built.arkTx;
+  if (built.signIndexes.length > 0) {
+    if (!identity) throw new Error("an identity is required to sign caller inputs");
+    arkTx = await identity.sign(arkTx, built.signIndexes);
+  }
+  const submitted = await provider.submitTx(
+    base64.encode(arkTx.toPSBT()),
+    built.checkpoints.map((cp) => base64.encode(cp.toPSBT())),
+  );
+  assertSubmittedArkTxid(submitted, arkTx, "submitNativeOffchain");
+
+  const matched = matchServerCheckpoints(submitted.signedCheckpointTxs, built.checkpoints, "submitNativeOffchain");
+  const signIdxByTxid = new Map<string, number>();
+  built.checkpoints.forEach((cp, idx) => {
+    if (built.signIndexes.includes(idx)) signIdxByTxid.set(cp.id.toLowerCase(), idx);
+  });
+
+  const finalCheckpoints = await Promise.all(
+    matched.map(async ({ server, local }) => {
+      if (!signIdxByTxid.has(local.id.toLowerCase())) {
+        return base64.encode(server.toPSBT());
+      }
+      const signedLocal = await identity!.sign(local, [0]);
+      combineTapscriptSigs(signedLocal, server);
+      return base64.encode(server.toPSBT());
+    }),
+  );
+
+  await provider.finalizeTx(submitted.arkTxid, finalCheckpoints);
+  return {
+    txid: submitted.arkTxid,
+    signedArkTx: submitted.finalArkTx ?? base64.encode(arkTx.toPSBT()),
+  };
+}
+
+/** Legacy 2-key emulator submission helper when `singleOperatorKey: false`. */
+export async function submitEmulatorOffchain(
+  built: BuiltOffchainTx,
+  emulator: Pick<EmulatorProvider, "submitTx">,
+  identity?: Pick<Identity, "sign">,
+): Promise<{ txid: string; signedArkTx: string }> {
+  let arkTx = built.arkTx;
+  let checkpoints = built.checkpoints;
+  if (built.signIndexes.length > 0) {
+    if (!identity) throw new Error("an identity is required to sign caller inputs");
+    arkTx = await identity.sign(arkTx, built.signIndexes);
+    checkpoints = await Promise.all(
+      checkpoints.map((cp, i) => (built.signIndexes.includes(i) ? identity.sign(cp, [0]) : Promise.resolve(cp))),
+    );
+  }
+  const res = await emulator.submitTx(
+    base64.encode(arkTx.toPSBT()),
+    checkpoints.map((cp) => base64.encode(cp.toPSBT())),
+  );
+  return {
+    txid: Transaction.fromPSBT(base64.decode(res.signedArkTx)).id,
+    signedArkTx: res.signedArkTx,
+  };
+}
+
+export type ReboardLeg = {
+  script: DerivativeProgramScript;
+  coin: {
+    txid: string;
+    vout: number;
+    value: bigint;
+    prevTx?: Uint8Array;
+    /** Optional assets carried on this VTXO (REQUIRED for `SeriesMint` lanes holding `controlAsset`). */
+    assets?: { assetId: string; amount: bigint }[];
+  };
+};
+
+/**
+ * Build a native BIP-322 v2 `register` intent proof renewing one or more `OptionVault`,
+ * `SeriesVault`, and/or `SeriesMint` VTXOs in a single-cosigner Arkade batch.
+ * Automatically attaches `operatorKeyTweaks` (`arkadetweak`), `PrevArkTxField`, `AssetPacket`,
+ * and `EmulatorPacket` for every leg.
+ */
+export function buildReboardProof(input: {
+  legs: readonly ReboardLeg[];
+  cosignerPubkeyHex: string;
+  validAt?: number;
+  expireAt?: number;
+}): {
+  proofTx: Proof;
+  message: Proof.RegisterMessage;
+  emulatorEntries: { vin: number; script: Uint8Array; witness: Uint8Array }[];
+} {
+  if (input.legs.length === 0) throw new Error("buildReboardProof requires at least 1 leg");
+  const message: Proof.RegisterMessage = {
+    type: "register",
+    onchain_output_indexes: [],
+    valid_at: input.validAt ?? 0,
+    expire_at: input.expireAt ?? 0,
+    cosigners_public_keys: [input.cosignerPubkeyHex],
+  };
+
+  const proofInputs = input.legs.map((leg) => {
+    const fn = leg.script.functionByName("reboard");
+    if (!fn?.arkadeScript) throw new Error(`${leg.script.program.name ?? "contract"}.reboard not found`);
+    const tweaks = leg.script.operatorKeyTweaks(fn);
+    return {
+      txid: leg.coin.txid,
+      vout: leg.coin.vout,
+      value: Number(leg.coin.value),
+      forfeitTapLeafScript: fn.tapLeafScript,
+      proofTapLeafScript: fn.tapLeafScript,
+      tapTree: leg.script.encode(),
+      ...(tweaks.length > 0 ? { operatorKeyTweaks: tweaks } : {}),
+      ...(leg.coin.prevTx ? { prevTx: leg.coin.prevTx } : {}),
+    };
+  });
+
+  const emulatorEntries = input.legs.map((leg, k) => {
+    const fn = leg.script.functionByName("reboard")!;
+    return { vin: k + 1, script: fn.arkadeScript!, witness: encodeWitness([]) };
+  });
+
+  const groups = new Map<string, { ins: [number, bigint][]; outs: [number, bigint][] }>();
+  input.legs.forEach((leg, k) => {
+    for (const a of leg.coin.assets ?? []) {
+      const g = groups.get(a.assetId) ?? { ins: [], outs: [] };
+      g.ins.push([k + 1, a.amount]);
+      g.outs.push([k, a.amount]);
+      groups.set(a.assetId, g);
+    }
+  });
+
+  const packets: ExtensionPacket[] = [];
+  if (groups.size > 0) {
+    packets.push(
+      asset.Packet.create(
+        [...groups.entries()].map(([id, g]) =>
+          asset.AssetGroup.create(
+            asset.AssetId.fromString(id),
+            null,
+            g.ins.map(([vin, amt]) => asset.AssetInput.create(vin, amt)),
+            g.outs.map(([vout, amt]) => asset.AssetOutput.create(vout, amt)),
+            [],
+          ),
+        ),
+      ),
+    );
+  }
+  packets.push(EmulatorPacket.create(emulatorEntries));
+
+  const outputs = [
+    ...input.legs.map((leg) => ({ script: leg.script.pkScript, amount: leg.coin.value })),
+    Extension.create(packets).txOut(),
+  ];
+
+  const proofTx = Proof.create(message, proofInputs as never, outputs);
+  return { proofTx, message, emulatorEntries };
+}
+
+/**
+ * Build a compliant single-cosigner register intent message matching the native renewal proof guard:
+ * `tx.proof.field("type") == "register" && !tx.proof.has("cosigners_public_keys.1")`.
+ */
+export function buildSingleCosignerReboardMessage(input: {
+  cosignerPublicKeyHex: string;
+  validAt: number;
+  expireAt: number;
+  inputTapTrees?: string[];
+}): {
+  type: "register";
+  valid_at: number;
+  expire_at: number;
+  cosigners_public_keys: [string];
+  input_tap_trees?: string[];
+} {
+  return {
+    type: "register",
+    valid_at: input.validAt,
+    expire_at: input.expireAt,
+    cosigners_public_keys: [input.cosignerPublicKeyHex],
+    ...(input.inputTapTrees ? { input_tap_trees: input.inputTapTrees } : {}),
+  };
+}

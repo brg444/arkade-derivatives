@@ -1,0 +1,101 @@
+pragma arkade ^0.2.0;
+
+// Generalized tokenized fungible derivative series payoffs with provable multi-holder
+// floor-both-sides solvency:
+//   For every single canonical closing price `st` and every token split q1 + q2 = Q:
+//     longPayoff(q1) + longPayoff(q2) <= longPayoff(Q)
+//     shortPayoff(q1) + shortPayoff(q2) <= shortPayoff(Q)
+//     longPayoff(Q) + shortPayoff(Q) <= Q
+//
+// Series kinds:
+//   0: Call / Non-Callable Loan (NCL) series:
+//        strike1 > 0, strike2 == 0 (uncapped) OR strike2 > strike1 (capped)
+//        - st <= strike1:               Long = 0,                               Short = qty
+//        - strike1 < st <= strike2:     Long = floor(qty*(st-strike1)/st),      Short = floor(qty*strike1/st)
+//        - st > strike2 (when > 0):     Long = floor(qty*(strike2-strike1)/st), Short = floor(qty*(st-(strike2-strike1))/st)
+//   1: Inverse Put / Put Spread series:
+//        strike1 > 0, strike2 == 0 (unlimited inverse put) OR 0 < strike2 < strike1 (bounded put spread)
+//        eff = max(st, strike2)
+//        - eff >= strike1:              Long = 0,                               Short = qty
+//        - diff = strike1 - eff >= st:  Long = qty,                             Short = 0
+//        - 0 < diff < st:               Long = floor(qty*diff/st),              Short = floor(qty*(st-diff)/st)
+library SeriesPayoffs {
+  const int DUST = 330;
+  const int MIN_MINT = 10000;
+  const int Q_MAX = 1000000000;
+  const int PRICE_MAX = 1000000000;
+
+  function validateSeriesParams(int kind, int strike1, int strike2) {
+    require(kind == 0 || kind == 1, "series kind");
+    require(strike1 > 0 && strike1 <= PRICE_MAX, "strike1");
+    if (kind == 0) {
+      require(strike2 == 0 || (strike2 > strike1 && strike2 <= PRICE_MAX), "call strike2");
+    } else {
+      require(strike2 == 0 || (strike2 > 0 && strike2 < strike1), "put strike2");
+    }
+  }
+
+  function longPayoff(int kind, int st, int strike1, int strike2, int qty) int {
+    validateSeriesParams(kind, strike1, strike2);
+    require(st > 0 && st <= PRICE_MAX, "price");
+    require(qty > 0 && qty <= Q_MAX, "qty");
+
+    int pay = 0;
+    if (kind == 0) {
+      if (st > strike1) {
+        int eff = st;
+        if (strike2 > 0 && eff > strike2) {
+          eff = strike2;
+        }
+        pay = qty * (eff - strike1) / st;
+      }
+    } else {
+      int eff = st;
+      if (strike2 > 0 && eff < strike2) {
+        eff = strike2;
+      }
+      if (eff < strike1) {
+        int diff = strike1 - eff;
+        if (diff >= st) {
+          pay = qty;
+        } else {
+          pay = qty * diff / st;
+        }
+      }
+    }
+    require(pay >= 0 && pay <= qty, "long bounds");
+    return pay;
+  }
+
+  function shortPayoff(int kind, int st, int strike1, int strike2, int qty) int {
+    validateSeriesParams(kind, strike1, strike2);
+    require(st > 0 && st <= PRICE_MAX, "price");
+    require(qty > 0 && qty <= Q_MAX, "qty");
+
+    int pay = qty;
+    if (kind == 0) {
+      if (st > strike1) {
+        if (strike2 > 0 && st > strike2) {
+          pay = qty * (st - (strike2 - strike1)) / st;
+        } else {
+          pay = qty * strike1 / st;
+        }
+      }
+    } else {
+      int eff = st;
+      if (strike2 > 0 && eff < strike2) {
+        eff = strike2;
+      }
+      if (eff < strike1) {
+        int diff = strike1 - eff;
+        if (diff >= st) {
+          pay = 0;
+        } else {
+          pay = qty * (st - diff) / st;
+        }
+      }
+    }
+    require(pay >= 0 && pay <= qty, "short bounds");
+    return pay;
+  }
+}

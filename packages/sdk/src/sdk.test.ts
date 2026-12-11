@@ -1,0 +1,884 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  ArkAddress,
+  asset,
+  CSVMultisigTapscript,
+  DefaultVtxo,
+  Extension,
+  getArkPsbtFields,
+  OperatorKeyTweak,
+  Transaction,
+} from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+
+import {
+  bindBilateralOption,
+  bindSeries,
+  bindSeriesExitIntent,
+  bindSeriesGenesisVault,
+  bindSeriesOpenIntent,
+  buildOptionClose,
+  buildOptionIntentCancel,
+  buildSeriesAtomicOpen,
+  buildSeriesExitFill,
+  buildSeriesGenesisOutputs,
+  buildSeriesGenesisVaultBind,
+  buildSeriesOpenCancel,
+  buildSeriesVaultBurn,
+  buildSeriesVaultMerge,
+  buildSeriesVaultRedeem,
+  btcUsdFixDigest,
+  bytesToHex,
+  CARRIER_SATS,
+  formatSeriesSymbol,
+  localDiaFeed,
+  requiredOpenIntentFundingSats,
+  seriesId,
+  signOptionClose,
+  signSeriesGenesisBind,
+  VerificationError,
+  verifySeriesDescriptor,
+  verifySeriesExitQuote,
+  verifySeriesGenesis,
+  verifySeriesOpenQuote,
+  verifySeriesSatoraSwapBinding,
+} from "./index.js";
+
+function privFromByte(b: number): Uint8Array {
+  const raw = new Uint8Array(32);
+  raw[0] = 0x5d;
+  raw[31] = b;
+  return raw;
+}
+
+function xOnlyFromByte(b: number): Uint8Array {
+  return schnorr.getPublicKey(privFromByte(b));
+}
+
+function p2trFromKey(xOnlyKey: Uint8Array): Uint8Array {
+  const out = new Uint8Array(34);
+  out[0] = 0x51;
+  out[1] = 0x20;
+  out.set(xOnlyKey, 2);
+  return out;
+}
+
+const OP_KEY = xOnlyFromByte(0x01);
+const WRITER_KEY = xOnlyFromByte(0x02);
+const HOLDER_KEY = xOnlyFromByte(0x03);
+const ORACLE_A_KEY = xOnlyFromByte(0x04);
+const ORACLE_B_KEY = xOnlyFromByte(0x05);
+const ORACLE_C_KEY = xOnlyFromByte(0x06);
+const BACKUP_A_KEY = xOnlyFromByte(0x07);
+const BACKUP_B_KEY = xOnlyFromByte(0x08);
+const PUBLISHER_KEY = xOnlyFromByte(0x09);
+const PAYOUT_KEY = xOnlyFromByte(0x0a);
+
+const GENESIS_TXID = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+const USD_ASSET_ID = asset.AssetId.create(
+  "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211",
+  0,
+).toString();
+const EXPIRY = 1_806_048_000n;
+const DEADLINE = 1_750_000_600n;
+
+function dummyPrevTx(pkScript: Uint8Array, amount: bigint): Uint8Array {
+  const tx = new Transaction({ version: 3 });
+  tx.addInput({ txid: "00".repeat(32), index: 0 });
+  tx.addOutput({ script: pkScript, amount });
+  return tx.unsignedTx;
+}
+
+function testCheckpoint(): CSVMultisigTapscript.Type {
+  return CSVMultisigTapscript.encode({
+    timelock: { type: "seconds", value: 2_048n },
+    pubkeys: [OP_KEY],
+  });
+}
+
+test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 7 contracts", () => {
+  const goldenPath = new URL("../../contracts/go/golden_native_pkscripts.json", import.meta.url);
+  const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
+
+  const option = bindBilateralOption({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    side: 1,
+    kind: 7,
+    strike: 2_400_000n,
+    limit: 8_000_000n,
+    collateral: 5_000_000n,
+    premium: 3_000_000n,
+    fundingMode: 1,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    payoutAmount: 2_000_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+    writerPk: WRITER_KEY,
+    writerPayoutKey: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    holderPayoutKey: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+
+  const genVault = bindSeriesGenesisVault({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    publisherPk: PUBLISHER_KEY,
+    exitDelay: 2_048n,
+  });
+
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+  });
+
+  const openIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    series,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    collateral: 4_400_000n,
+    payoutAssetId: USD_ASSET_ID,
+    payoutAssetAmount: 1_000_000_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  const exitIntent = bindSeriesExitIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    minBtcOut: 4_400_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  assert.equal(bytesToHex(option.vaultPkScript), golden.OptionVault, "OptionVault pkScript mismatch");
+  assert.equal(bytesToHex(option.intentPkScript), golden.OptionIntent, "OptionIntent pkScript mismatch");
+  assert.equal(bytesToHex(genVault.pkScript), golden.SeriesGenesisVault, "SeriesGenesisVault pkScript mismatch");
+  assert.equal(bytesToHex(series.vaultPkScript), golden.SeriesVault, "SeriesVault pkScript mismatch");
+  assert.equal(bytesToHex(series.mintPkScript), golden.SeriesMint, "SeriesMint pkScript mismatch");
+  assert.equal(bytesToHex(openIntent.intentPkScript), golden.SeriesOpenIntent, "SeriesOpenIntent pkScript mismatch");
+  assert.equal(bytesToHex(exitIntent.intentPkScript), golden.SeriesExitIntent, "SeriesExitIntent pkScript mismatch");
+});
+
+test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence", async () => {
+  const option = bindBilateralOption({
+    operatorKey: OP_KEY,
+    side: 1,
+    kind: 0,
+    strike: 5_000_000n,
+    limit: 0n,
+    collateral: 5_000_000n,
+    premium: 500_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    writerPk: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+  const cp = testCheckpoint();
+
+  // cancelCltv on OptionIntent must set lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
+  const intentCoin = {
+    txid: "aa".repeat(32),
+    vout: 0,
+    value: 500_000n,
+    prevTx: dummyPrevTx(option.intentPkScript, 500_000n),
+  };
+  const cancelAuto = buildOptionIntentCancel({ option, intentCoin, auto: true, checkpoint: cp });
+  assert.equal(cancelAuto.arkTx.lockTime, Number(DEADLINE));
+  assert.equal(cancelAuto.checkpoints[0]!.lockTime, Number(DEADLINE));
+  assert.equal(cancelAuto.arkTx.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelAuto.checkpoints[0]!.getInput(0).sequence, 0xfffffffe);
+
+  // Native OptionIntent spend carries deduplicated OperatorKeyTweak hashes for sibling covenant leaves
+  // (cancel and cancelAuto share identical refundToUser bytecode, so cancelCltv reveals finalize's hash = 1).
+  const tweaks = getArkPsbtFields(cancelAuto.arkTx, 0, OperatorKeyTweak);
+  assert.ok(tweaks.length > 0 && tweaks[0]!.length === 1, "expected arkadetweak hash for sibling finalize covenant path");
+
+  // Cooperative close signing produces valid BIP-340 signatures over checkpoint-bound ArkadeTapSighash
+  const vaultCoin = {
+    txid: "bb".repeat(32),
+    vout: 0,
+    value: 5_000_000n,
+    prevTx: dummyPrevTx(option.vaultPkScript, 5_000_000n),
+  };
+  const closeOuts = [
+    { script: option.holderPkScript, amount: 2_000_000n },
+    { script: option.writerPkScript, amount: 3_000_000n },
+  ];
+  const wSign = await signOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    closeDeadline: DEADLINE,
+    signer: privFromByte(0x02),
+    checkpoint: cp,
+  });
+  const hSign = await signOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    closeDeadline: DEADLINE,
+    signer: privFromByte(0x03),
+    checkpoint: cp,
+  });
+  assert.deepEqual(wSign.sighash, hSign.sighash);
+  assert.equal(schnorr.verify(wSign.signature, wSign.sighash, WRITER_KEY), true);
+  assert.equal(schnorr.verify(hSign.signature, hSign.sighash, HOLDER_KEY), true);
+  const closed = buildOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    writerSig: wSign.signature,
+    holderSig: hSign.signature,
+    closeDeadline: DEADLINE,
+    checkpoint: cp,
+  });
+  assert.equal(getArkPsbtFields(closed.arkTx, 0, OperatorKeyTweak)[0]!.length >= 4, true);
+});
+
+test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, burn, merge, and genesis bind signing", async () => {
+  const cp = testCheckpoint();
+  const genVault = bindSeriesGenesisVault({ operatorKey: OP_KEY, publisherPk: PUBLISHER_KEY });
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+  });
+
+  // signSeriesGenesisBind signs exact checkpoint-bound ArkadeTapSighash
+  const laneCoin = {
+    txid: GENESIS_TXID,
+    vout: 0,
+    value: CARRIER_SATS,
+    prevTx: dummyPrevTx(genVault.pkScript, CARRIER_SATS),
+  };
+  const signedBind = await signSeriesGenesisBind({
+    genesisVault: genVault,
+    laneCoin,
+    controlAssetId: series.assetIds.controlAssetId,
+    mintPkScript: series.mintPkScript,
+    mintProgramKey: series.mintProgramKey,
+    publisherSigner: privFromByte(0x09),
+    checkpoint: cp,
+  });
+  assert.equal(schnorr.verify(signedBind.signature, signedBind.sighash, PUBLISHER_KEY), true);
+
+  // SeriesOpenIntent requires collateral + 330 sats (borrower-funded carrier)
+  const openIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    series,
+    payoutAssetId: USD_ASSET_ID,
+    payoutAssetAmount: 1_000_000_000n,
+    collateral: 4_400_000n,
+    deadline: DEADLINE,
+  });
+  assert.equal(openIntent.requiredFundingSats, requiredOpenIntentFundingSats(4_400_000n));
+
+  const mmDefault = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const mmCoin = {
+    txid: "cc".repeat(32),
+    vout: 0,
+    value: 660n, // 330 payout USD carrier + 330 MM Short carrier (ZERO MM dust subsidy for user Long!)
+    prevTx: dummyPrevTx(mmDefault.pkScript, 660n),
+  };
+  const mintLane = {
+    txid: "dd".repeat(32),
+    vout: 0,
+    value: CARRIER_SATS,
+    prevTx: dummyPrevTx(series.mintPkScript, CARRIER_SATS),
+    expiresAt: 1_760_000_000,
+  };
+
+  // Rejects locked == collateral (missing 330-sat borrower Long carrier)
+  assert.throws(
+    () =>
+      buildSeriesAtomicOpen({
+        series,
+        controlAssetId: series.assetIds.controlAssetId,
+        mintLaneCoin: mintLane,
+        openIntent,
+        intentCoin: {
+          txid: "ee".repeat(32),
+          vout: 0,
+          value: 4_400_000n,
+          prevTx: dummyPrevTx(openIntent.intentPkScript, 4_400_000n),
+          expiresAt: 1_760_000_000,
+        },
+        mmSpends: [{ coin: mmCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode(), expiresAt: 1_760_000_000 }],
+        mmShortPkScript: mmDefault.pkScript,
+        mmPayoutAssetInputs: [{ mmSpendIndex: 0, amount: 1_000_000_000n }],
+        nowSec: 1_750_000_000,
+        checkpoint: cp,
+      }),
+    /underfunded/,
+  );
+
+  // Accepts locked == collateral + 330n with exact balanced Bitcoin outputs (zero MM dust subsidy!)
+  const builtOpen = buildSeriesAtomicOpen({
+    series,
+    controlAssetId: series.assetIds.controlAssetId,
+    mintLaneCoin: mintLane,
+    openIntent,
+    intentCoin: {
+      txid: "ee".repeat(32),
+      vout: 0,
+      value: 4_400_000n + CARRIER_SATS,
+      prevTx: dummyPrevTx(openIntent.intentPkScript, 4_400_000n + CARRIER_SATS),
+      expiresAt: 1_760_000_000,
+    },
+    mmSpends: [{ coin: mmCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode(), expiresAt: 1_760_000_000 }],
+    mmShortPkScript: mmDefault.pkScript,
+    mmPayoutAssetInputs: [{ mmSpendIndex: 0, amount: 1_000_000_000n }],
+    nowSec: 1_750_000_000,
+    checkpoint: cp,
+  });
+  assert.equal(builtOpen.arkTx.getOutput(1).amount, 4_400_000n);
+  assert.equal(builtOpen.arkTx.getOutput(3).amount, CARRIER_SATS);
+
+  // Runway check refuses coin expiring within 24h
+  assert.throws(
+    () =>
+      buildSeriesAtomicOpen({
+        series,
+        controlAssetId: series.assetIds.controlAssetId,
+        mintLaneCoin: { ...mintLane, expiresAt: 1_750_001_000 },
+        openIntent,
+        intentCoin: {
+          txid: "ee".repeat(32),
+          vout: 0,
+          value: 4_400_000n + CARRIER_SATS,
+          prevTx: dummyPrevTx(openIntent.intentPkScript, 4_400_000n + CARRIER_SATS),
+          expiresAt: 1_760_000_000,
+        },
+        mmSpends: [{ coin: mmCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode(), expiresAt: 1_760_000_000 }],
+        mmShortPkScript: mmDefault.pkScript,
+        mmPayoutAssetInputs: [{ mmSpendIndex: 0, amount: 1_000_000_000n }],
+        nowSec: 1_750_000_000,
+        checkpoint: cp,
+      }),
+    /runway too short/,
+  );
+
+  // Kind 1 (Inverse Put Spread) quorum redemption works identically through buildSeriesVaultRedeem
+  const putSeries = bindSeries({
+    operatorKey: OP_KEY,
+    kind: 1,
+    strike1: 5_000_000n,
+    strike2: 3_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+  });
+  assert.equal(formatSeriesSymbol({ kind: 1, strike1: 5_000_000n, strike2: 3_000_000n, expiry: EXPIRY }), "PUT-20270326-K50000-F30000");
+
+  const dia = localDiaFeed(privFromByte(0x20), () => 4_000_000n);
+  const sample = dia.sign(4_000_000n, Number(EXPIRY) + 10);
+  const digest = btcUsdFixDigest({ expiry: EXPIRY, cents: 4_000_000n, time: BigInt(sample.time) });
+  const sigB = schnorr.sign(digest, privFromByte(0x05));
+  const sigC = schnorr.sign(digest, privFromByte(0x06));
+
+  const putVaultCoin = { txid: "f1".repeat(32), vout: 0, value: 4_000_000n, prevTx: dummyPrevTx(putSeries.vaultPkScript, 4_000_000n) };
+  const tokCoin = { txid: "f2".repeat(32), vout: 0, value: CARRIER_SATS, prevTx: dummyPrevTx(mmDefault.pkScript, CARRIER_SATS) };
+  const putRedeem = buildSeriesVaultRedeem({
+    series: putSeries,
+    side: "long",
+    vaultCoin: putVaultCoin,
+    tokenSpends: [{ coin: tokCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode() }],
+    tokenInputs: [{ tokenSpendIndex: 0, amount: 4_000_000n }],
+    burnQty: 4_000_000n,
+    fixing: {
+      price: sample.price,
+      time: BigInt(sample.time),
+      nonce: sample.nonce,
+      intentExpiry: BigInt(sample.intentExpiry),
+      diaKey: 0n,
+      sig: sample.sig,
+    },
+    quorum: [{ idx: 2, sig: sigC }, { idx: 1, sig: sigB }],
+    recipientPkScript: mmDefault.pkScript,
+    checkpoint: cp,
+  });
+  // Long payoff at $40k for K1=$50k, K2=$30k: 4_000_000 * (50k - 40k) / 40k = 1_000_000 sats (+ 330 carrier)
+  assert.equal(putRedeem.arkTx.getOutput(0).amount, 3_000_000n);
+  assert.equal(putRedeem.arkTx.getOutput(1).amount, 1_000_000n + CARRIER_SATS);
+
+  // Burn, merge, open cancel, and exit fill helpers build clean balanced transactions
+  const merged = buildSeriesVaultMerge({
+    series,
+    coinA: { txid: "11".repeat(32), vout: 0, value: 1_000_000n, prevTx: dummyPrevTx(series.vaultPkScript, 1_000_000n) },
+    coinB: { txid: "22".repeat(32), vout: 0, value: 2_000_000n, prevTx: dummyPrevTx(series.vaultPkScript, 2_000_000n) },
+    checkpoint: cp,
+  });
+  assert.equal(merged.arkTx.getOutput(0).amount, 3_000_000n);
+
+  const burned = buildSeriesVaultBurn({
+    series,
+    vaultCoin: { txid: "33".repeat(32), vout: 0, value: 4_400_000n, prevTx: dummyPrevTx(series.vaultPkScript, 4_400_000n) },
+    tokenSpends: [{ coin: tokCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode() }],
+    longInputs: [{ tokenSpendIndex: 0, amount: 4_400_000n }],
+    shortInputs: [{ tokenSpendIndex: 0, amount: 4_400_000n }],
+    burnQty: 4_400_000n,
+    recipientPkScript: mmDefault.pkScript,
+    checkpoint: cp,
+  });
+  assert.equal(burned.arkTx.getOutput(0).amount, 4_400_000n + CARRIER_SATS);
+
+  const exitIntent = bindSeriesExitIntent({ operatorKey: OP_KEY, userPk: HOLDER_KEY, minBtcOut: 4_400_000n, deadline: DEADLINE });
+  const exitFilled = buildSeriesExitFill({
+    exitIntent,
+    intentCoin: {
+      txid: "44".repeat(32),
+      vout: 0,
+      value: CARRIER_SATS,
+      prevTx: dummyPrevTx(exitIntent.intentPkScript, CARRIER_SATS),
+      assets: [{ assetId: series.assetIds.longAssetId, amount: 4_400_000n }],
+    },
+    mmSpends: [{
+      coin: { txid: "55".repeat(32), vout: 0, value: 4_400_000n + CARRIER_SATS, prevTx: dummyPrevTx(mmDefault.pkScript, 4_400_000n + CARRIER_SATS) },
+      tapLeafScript: mmDefault.forfeit(),
+      tapTree: mmDefault.encode(),
+    }],
+    mmTokenPkScript: mmDefault.pkScript,
+    checkpoint: cp,
+  });
+  assert.equal(exitFilled.arkTx.getOutput(0).amount, 4_400_000n + CARRIER_SATS);
+
+  const openCanceled = buildSeriesOpenCancel({
+    openIntent,
+    intentCoin: { txid: "66".repeat(32), vout: 0, value: 4_400_000n + CARRIER_SATS, prevTx: dummyPrevTx(openIntent.intentPkScript, 4_400_000n + CARRIER_SATS) },
+    auto: true,
+    checkpoint: cp,
+  });
+  assert.equal(openCanceled.arkTx.lockTime, Number(DEADLINE));
+});
+
+test("zero-trust genesis audit blocks C1 & Case E attacks and flags structuralOnly offline checks", () => {
+  const cp = testCheckpoint();
+  const genVault = bindSeriesGenesisVault({ operatorKey: OP_KEY, publisherPk: PUBLISHER_KEY });
+  const pubScript = p2trFromKey(PUBLISHER_KEY);
+  const { outputs: genOuts } = buildSeriesGenesisOutputs({
+    genesisVaultPkScript: genVault.pkScript,
+    publisherPkScript: pubScript,
+    laneCount: 2,
+    totalInputSats: 2_000n,
+  });
+  const genesisTx = new Transaction({ version: 3 });
+  genesisTx.addInput({ txid: "77".repeat(32), index: 0 });
+  for (const o of genOuts) genesisTx.addOutput(o);
+  const genId = genesisTx.id.toLowerCase();
+
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: genId,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+  });
+
+  // Build valid placeholder burn tx
+  const burnPkt = asset.Packet.create([
+    asset.AssetGroup.create(asset.AssetId.fromString(series.assetIds.longAssetId), null, [asset.AssetInput.create(0, 1n)], [], []),
+    asset.AssetGroup.create(asset.AssetId.fromString(series.assetIds.shortAssetId), null, [asset.AssetInput.create(0, 1n)], [], []),
+  ]);
+  const placeholderBurnTx = new Transaction({ version: 3 });
+  placeholderBurnTx.addInput({ txid: genId, index: 2 });
+  placeholderBurnTx.addOutput({ script: pubScript, amount: 1_340n });
+  placeholderBurnTx.addOutput(Extension.create([burnPkt]).txOut());
+
+  const makeBind = (vout: number) => {
+    const lane = { txid: genId, vout, value: CARRIER_SATS, prevTx: genesisTx.unsignedTx };
+    const built = buildSeriesGenesisVaultBind({
+      genesisVault: genVault,
+      laneCoin: lane,
+      controlAssetId: series.assetIds.controlAssetId,
+      mintPkScript: series.mintPkScript,
+      mintProgramKey: series.mintProgramKey,
+      publisherSig: new Uint8Array(64).fill(1),
+      checkpoint: cp,
+    });
+    return { tx: built.arkTx, cpTx: built.checkpoints[0]! };
+  };
+  const b0 = makeBind(0);
+  const b1 = makeBind(1);
+  const cpMap = new Map<string, { txid: string; vout: number }>([
+    [`${b0.cpTx.id.toLowerCase()}:0`, { txid: genId, vout: 0 }],
+    [`${b1.cpTx.id.toLowerCase()}:0`, { txid: genId, vout: 1 }],
+    [`${genId}:2`, { txid: genId, vout: 2 }],
+  ]);
+  const resolveSpentOutpoint = (txid: string, vout: number) => cpMap.get(`${txid.toLowerCase()}:${vout}`) ?? null;
+  const mintHex = bytesToHex(series.mintPkScript);
+
+  // Offline without liveControlHolders -> structuralOnly = true
+  const offline = verifySeriesGenesis({
+    genesisTx,
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    placeholderBurnTx,
+    bindTxs: [b0.tx, b1.tx],
+    resolveSpentOutpoint,
+  });
+  assert.equal(offline.ok, true);
+  assert.equal(offline.structuralOnly, true);
+
+  // Full live audit passes when both lanes sit at SeriesMint
+  const liveOk = verifySeriesGenesis({
+    genesisTx,
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    placeholderBurnTx,
+    bindTxs: [b0.tx, b1.tx],
+    resolveSpentOutpoint,
+    liveControlHolders: [
+      { txid: b0.tx.id, vout: 0, pkScriptHex: mintHex, amount: 1n },
+      { txid: b1.tx.id, vout: 0, pkScriptHex: mintHex, amount: 1n },
+    ],
+  });
+  assert.equal(liveOk.ok, true);
+  assert.equal(liveOk.structuralOnly, false);
+
+  // C1 Attack 1: duplicate [b0, b0] rejected
+  const dupBind = verifySeriesGenesis({
+    genesisTx,
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    placeholderBurnTx,
+    bindTxs: [b0.tx, b0.tx],
+    resolveSpentOutpoint,
+  });
+  assert.equal(dupBind.ok, false);
+  assert.ok(dupBind.errors.some((e) => e.includes("duplicate bindTx")));
+
+  // C1 Attack 2: leaked controlAsset held at publisher key rejected
+  const leaked = verifySeriesGenesis({
+    genesisTx,
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    placeholderBurnTx,
+    bindTxs: [b0.tx, b1.tx],
+    resolveSpentOutpoint,
+    liveControlHolders: [
+      { txid: b0.tx.id, vout: 0, pkScriptHex: mintHex, amount: 1n },
+      { txid: b1.tx.id, vout: 0, pkScriptHex: bytesToHex(pubScript), amount: 1n },
+    ],
+  });
+  assert.equal(leaked.ok, false);
+  assert.ok(leaked.errors.some((e) => e.includes("not SeriesMint")));
+
+  // Case E Attack: Long/Short controlled by foreign asset instead of ByGroup(0) rejected
+  const foreignRef = asset.AssetRef.fromId(asset.AssetId.fromString(USD_ASSET_ID));
+  const evilPkt = asset.Packet.create([
+    asset.AssetGroup.create(null, null, [], [asset.AssetOutput.create(0, 1n)], []),
+    asset.AssetGroup.create(null, foreignRef, [], [asset.AssetOutput.create(1, 1n)], []),
+    asset.AssetGroup.create(null, foreignRef, [], [asset.AssetOutput.create(1, 1n)], []),
+  ]);
+  const evilGenesis = new Transaction({ version: 3 });
+  evilGenesis.addInput({ txid: "88".repeat(32), index: 0 });
+  evilGenesis.addOutput({ script: genVault.pkScript, amount: CARRIER_SATS });
+  evilGenesis.addOutput({ script: pubScript, amount: 1_000n });
+  evilGenesis.addOutput(Extension.create([evilPkt]).txOut());
+  const evilRes = verifySeriesGenesis({
+    genesisTx: evilGenesis,
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    placeholderBurnTx,
+    bindTxs: [b0.tx],
+  });
+  assert.equal(evilRes.ok, false);
+  assert.ok(evilRes.errors.some((e) => e.includes("reference group 0")));
+});
+
+test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, and bad Satora bindings", () => {
+  const nowSec = 1_750_000_000;
+  const boundMainnet = bindSeries({
+    operatorKey: OP_KEY,
+    hrp: "ark",
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+  });
+  const sid = seriesId({ network: "bitcoin", kind: 0, strike1: 2_400_000n, strike2: 8_000_000n, expiry: EXPIRY });
+  const wireSeries = {
+    series_id: sid,
+    symbol: formatSeriesSymbol({ kind: 0, strike1: 2_400_000n, strike2: 8_000_000n, expiry: EXPIRY }),
+    network: "bitcoin",
+    kind: 0 as const,
+    strike1: "2400000",
+    strike2: "8000000",
+    expiry: Number(EXPIRY),
+    genesis_txid: GENESIS_TXID,
+    control_asset_id: boundMainnet.assetIds.controlAssetId,
+    long_asset_id: boundMainnet.assetIds.longAssetId,
+    short_asset_id: boundMainnet.assetIds.shortAssetId,
+    vault_address: boundMainnet.vaultAddress,
+    mint_address: boundMainnet.mintAddress,
+    vault_pk_script: bytesToHex(boundMainnet.vaultPkScript),
+    mint_pk_script: bytesToHex(boundMainnet.mintPkScript),
+    oracle_pk: bytesToHex(ORACLE_A_KEY),
+    oracle_b_pk: bytesToHex(ORACLE_B_KEY),
+    oracle_c_pk: bytesToHex(ORACLE_C_KEY),
+    backup_pk_a: bytesToHex(BACKUP_A_KEY),
+    backup_pk_b: bytesToHex(BACKUP_B_KEY),
+    lane_count: 8,
+  };
+
+  // Mainnet refuses unpinned backup/oracle keys
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: wireSeries,
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: { oraclePkHex: bytesToHex(ORACLE_A_KEY) },
+      }),
+    (err) => err instanceof VerificationError && err.code === "mainnet_pin_required",
+  );
+
+  // Mainnet passes when all 5 keys are pinned and match
+  const verifiedSeries = verifySeriesDescriptor({
+    wire: wireSeries,
+    expectedNetwork: "bitcoin",
+    operator: { operatorKey: OP_KEY },
+    pins: {
+      oraclePkHex: bytesToHex(ORACLE_A_KEY),
+      oracleBPkHex: bytesToHex(ORACLE_B_KEY),
+      oracleCPkHex: bytesToHex(ORACLE_C_KEY),
+      backupPkAHex: bytesToHex(BACKUP_A_KEY),
+      backupPkBHex: bytesToHex(BACKUP_B_KEY),
+    },
+  });
+
+  const userPayoutHex = bytesToHex(p2trFromKey(PAYOUT_KEY));
+  const evilPayoutHex = bytesToHex(p2trFromKey(WRITER_KEY));
+  const honestRailA = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    hrp: "ark",
+    userPk: HOLDER_KEY,
+    series: verifiedSeries,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    collateral: 4_400_000n,
+    payoutAmount: 2_000_000n, // $1,000 @ $50,000 spot
+    deadline: BigInt(nowSec + 120),
+  });
+  const baseRailAWire = {
+    quote_id: "ab".repeat(32),
+    mm_id: "mm-1",
+    series_id: sid,
+    preview: false,
+    payout_rail: "btc" as const,
+    loan_amount_cents: "100000",
+    btc_notional_sats: "4400000",
+    payout_amount: "2000000",
+    payout_asset_id: null,
+    payout_pk_script: userPayoutHex,
+    intent_address: honestRailA.intentAddress,
+    intent_pk_script: bytesToHex(honestRailA.intentPkScript),
+    deadline: nowSec + 120,
+    valid_until: nowSec + 120,
+    min_coin_expiry: nowSec + 86_400,
+  };
+
+  // Control: honest Rail A passes
+  const verifiedOpen = verifySeriesOpenQuote({
+    deskUrl: "https://desk.example",
+    wire: baseRailAWire,
+    series: verifiedSeries,
+    expectedLoanAmountCents: 100_000n,
+    expectedPayoutRail: "btc",
+    expectedPayoutPkScriptHex: userPayoutHex,
+    maxCollateralSats: 4_444_000n,
+    walletSpotCents: 5_000_000,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec,
+  });
+  assert.equal(verifiedOpen.requiredFundingSats, 4_400_000n + CARRIER_SATS);
+
+  // Case A: desk redirects payout_pk_script -> rejected
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailAWire, payout_pk_script: evilPayoutHex },
+        series: verifiedSeries,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "btc",
+        expectedPayoutPkScriptHex: userPayoutHex,
+        maxCollateralSats: 4_444_000n,
+        walletSpotCents: 5_000_000,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "payout_script_mismatch",
+  );
+
+  // Case B: $1,000 loan paid as 331 sats -> rejected
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailAWire, payout_amount: "331" },
+        series: verifiedSeries,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "btc",
+        expectedPayoutPkScriptHex: userPayoutHex,
+        maxCollateralSats: 4_444_000n,
+        walletSpotCents: 5_000_000,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "payout_below_loan_value",
+  );
+
+  // Case C: collateral exceeds wallet cap -> rejected
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailAWire, btc_notional_sats: "100000000" },
+        series: verifiedSeries,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "btc",
+        expectedPayoutPkScriptHex: userPayoutHex,
+        maxCollateralSats: 4_444_000n,
+        walletSpotCents: 5_000_000,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "collateral_exceeds_cap",
+  );
+
+  // Case D: Rail B junk asset or wrong units -> rejected
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: {
+          ...baseRailAWire,
+          payout_rail: "usd",
+          payout_asset_id: "00".repeat(34),
+          payout_amount: "1",
+        },
+        series: verifiedSeries,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "usd",
+        expectedPayoutPkScriptHex: userPayoutHex,
+        maxCollateralSats: 4_444_000n,
+        expectedUsdAssetId: USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+      }),
+    (err) => err instanceof VerificationError && err.code === "payout_asset_mismatch",
+  );
+
+  // Satora VHTLC binding enforces funding coins >= collateral + carrier AND expiry > refund + 30m
+  const vhtlcAddr = new ArkAddress(OP_KEY, PAYOUT_KEY, "ark").encode();
+  const satoraOk = verifySeriesSatoraSwapBinding({
+    quote: verifiedOpen,
+    vhtlcAddress: vhtlcAddr,
+    createdFundSats: 2_000_000n,
+    swapMinSats: 10_000n,
+    swapMaxSats: 10_000_000n,
+    vhtlcRefundLocktimeSec: nowSec + 3_600,
+    evmRefundLocktimeSec: nowSec + 1_800,
+    swapCreatedAtSec: nowSec,
+    fundingCoins: [{ valueSats: 4_400_000n + CARRIER_SATS, expiresAtSec: nowSec + 86_400 }],
+    nowSec,
+  });
+  assert.equal(satoraOk.requiredCoinExpirySec, nowSec + 3_600 + 1_800);
+
+  // Exit quote verifier validates usd_repay pinned asset and full Bitcoin return
+  const boundExit = bindSeriesExitIntent({
+    operatorKey: OP_KEY,
+    hrp: "ark",
+    userPk: HOLDER_KEY,
+    minBtcOut: 4_400_000n,
+    deadline: BigInt(nowSec + 120),
+  });
+  const verifiedExit = verifySeriesExitQuote({
+    deskUrl: "https://desk.example",
+    wire: {
+      quote_id: "cd".repeat(32),
+      mm_id: "mm-1",
+      series_id: sid,
+      preview: false,
+      mode: "usd_repay",
+      btc_notional_sats: "4400000",
+      min_btc_out_sats: "4400000",
+      repay_usd_cents: "101500",
+      repay_usd_units: "1015000000",
+      usd_asset_id: USD_ASSET_ID,
+      intent_address: boundExit.intentAddress,
+      intent_pk_script: bytesToHex(boundExit.intentPkScript),
+      deadline: nowSec + 120,
+      valid_until: nowSec + 120,
+    },
+    series: verifiedSeries,
+    expectedMode: "usd_repay",
+    expectedBtcNotionalSats: 4_400_000n,
+    expectedUsdAssetId: USD_ASSET_ID,
+    expectedUsdDecimals: 6,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec,
+  });
+  assert.equal(verifiedExit.repayUsdCents, 101_500n);
+});

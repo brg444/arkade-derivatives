@@ -1,0 +1,32 @@
+pragma arkade ^0.2.0;
+
+// One-shot genesis staging covenant for tokenized fungible derivative series (native arkd).
+//
+// Because SeriesMint embeds (longAsset, shortAsset) whose AssetIds depend on the genesis txid,
+// the genesis tx locks each controlAsset lane into SeriesGenesisVault(publisherPk).
+//
+// `bind(mintScript, sig)` transfers the single controlAsset carrier whole to the publisher-signed
+// destination while forbidding any other asset group in that transaction.
+// Every wallet and market maker MUST run `verifySeriesGenesisLive` against the arkd indexer to confirm:
+//   1. Every genesis controlAsset lane was bound specifically to the series's derived SeriesMint,
+//   2. The 1-unit genesis Long and Short placeholders were burned, and
+//   3. Every unspent controlAsset VTXO sits exclusively at SeriesMint.
+contract SeriesGenesisVault(
+  pubkey publisherPk
+) {
+  @allow(output-value-unchecked, "OP_TUNNEL({ value: true, assets: true }) preserves exact carrier sats and controlAsset")
+  function bind(ScriptPubKey mintScript, signature sig) {
+    require(tx.numInputs == 1, "vault only");
+    require(tx.version == 3, "v3 tx");
+    require(tx.inputs[0].assets.length == 1, "single control asset");
+    require(tx.assetGroups.length == 1, "no other asset groups");
+    require(tx.outputs[0].script == mintScript, "to mint lane");
+    require(this.tunnel(0, { script: false, value: true, assets: true }), "preserve value and control asset");
+    require(checkSig(sig, publisherPk), "publisher");
+  }
+
+  function unilateral(signature sig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkSig(sig, publisherPk));
+  }
+}

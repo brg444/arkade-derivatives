@@ -1,0 +1,22 @@
+{
+  "name": "arkade-derivatives",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@10.33.3",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "compile:contracts": "pnpm --filter @arkade-os/derivatives-contracts compile",
+    "check:contracts": "pnpm --filter @arkade-os/derivatives-contracts check",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:vm": "cd packages/contracts/go && go test -count=1 -v ./..."
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.2"
+  }
+}

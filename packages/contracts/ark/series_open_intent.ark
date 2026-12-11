@@ -1,0 +1,107 @@
+pragma arkade ^0.2.0;
+
+import "./series_payoffs.ark";
+
+// Atomic series opening intent (native arkd).
+//
+// Composes in a single v3 Arkade transaction with SeriesMint.mint() at input 0:
+//   inputs[0]  = SeriesMint carrier VTXO (runs SeriesMint.mint())
+//   inputs[1]  = SeriesOpenIntent funded by User with >= collateral + DUST sats (runs finalize())
+//   inputs[2+] = Winning MM's BTC and/or Arkade USD asset inputs
+//
+//   outputs[0] = SeriesMint carrier VTXO (tunneled by input 0)
+//   outputs[1] = SeriesVault holding exact `collateral` pure BTC (0 assets)
+//   outputs[2] = Upfront payout to `payoutScript` (XOR between Rail A BTC and Rail B Arkade USD)
+//   outputs[3] = User's freshly minted `collateral` Long tokens (only asset) + `locked - collateral` sats
+//                (i.e. User's own >= 330-sat carrier + any overpayment change -> zero MM dust subsidy!)
+//   outputs[4+]= MM's Short tokens and change
+contract SeriesOpenIntent(
+  pubkey userPk,
+  ScriptPubKey userScript,
+  ScriptPubKey mintScript,
+  ScriptPubKey vaultScript,
+  ScriptPubKey payoutScript,
+  AssetId longAsset,
+  AssetId shortAsset,
+  int collateral,
+  int payoutAmount,
+  AssetId payoutAsset,
+  int payoutAssetAmount,
+  int deadline
+) {
+  @allow(unsigned-spend-path, "permissionless atomic series opening constrained to SeriesMint + exact vault, payout, and Long token outputs")
+  function finalize() {
+    require(this.activeInputIndex == 1, "open intent is input 1");
+    require(tx.version == 3, "v3 tx");
+    require(!checkTime(deadline), "expired");
+    require(tx.inputs[0].script == mintScript, "mint input 0");
+    require(longAsset != shortAsset, "distinct series assets");
+    require(collateral >= SeriesPayoffs.MIN_MINT && collateral <= SeriesPayoffs.Q_MAX, "collateral");
+    require(payoutScript != vaultScript, "payout aliases vault");
+    require(payoutScript != mintScript, "payout aliases mint");
+
+    // Borrower funds both collateral and their own >= 330-sat Long token carrier, eliminating MM dust subsidy.
+    int locked = tx.input.current.value;
+    require(locked >= collateral + SeriesPayoffs.DUST, "short collateral and carrier");
+    int userSatsOut = locked - collateral;
+
+    // Output 1: exact `collateral` pure BTC locked into SeriesVault.
+    require(tx.outputs[1].script == vaultScript, "vault script");
+    require(tx.outputs[1].value == collateral, "vault exact");
+    require(tx.outputs[1].assets.length == 0, "vault pure btc");
+
+    // Output 2: exact upfront payout (XOR between Rail A BTC and Rail B Native Arkade USD).
+    require(
+      (payoutAmount > SeriesPayoffs.DUST && payoutAssetAmount == 0) ||
+      (payoutAmount == 0 && payoutAssetAmount > 0),
+      "payout mode"
+    );
+    require(tx.outputs[2].script == payoutScript, "payout script");
+    if (payoutAmount > 0) {
+      require(payoutAmount < collateral, "payout cap");
+      require(tx.outputs[2].value == payoutAmount, "payout exact");
+      require(tx.outputs[2].assets.length == 0, "payout btc only");
+    } else {
+      require(payoutAsset != longAsset, "payoutAsset aliases long");
+      require(payoutAsset != shortAsset, "payoutAsset aliases short");
+      require(tx.outputs[2].value >= SeriesPayoffs.DUST, "payout carrier");
+      require(tx.outputs[2].assets.lookup(payoutAsset) == payoutAssetAmount, "payout asset exact");
+      require(tx.outputs[2].assets.length == 1, "payout asset only");
+    }
+
+    // Output 3: exact `collateral` Long tokens (only asset) + user's carrier & change sats to userScript.
+    require(tx.outputs[3].script == userScript, "user script");
+    require(tx.outputs[3].value >= userSatsOut, "user carrier and change");
+    require(tx.outputs[3].assets.lookup(longAsset) == collateral, "user long exact");
+    require(tx.outputs[3].assets.length == 1, "user long only");
+  }
+
+  @allow(output-value-unchecked, "OP_TUNNEL({ value: true, assets: true }) preserves exact input value and assets")
+  private function refundToUser() {
+    require(tx.numInputs == 1, "one input");
+    require(tx.version == 3, "v3 tx");
+    require(checkTime(deadline), "open");
+    require(tx.outputs[0].script == userScript, "user");
+    require(this.tunnel(0, { script: false, value: true, assets: true }), "refund tunnel");
+  }
+
+  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
+  function cancel() {
+    refundToUser();
+  }
+
+  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
+  function cancelAuto() {
+    refundToUser();
+  }
+
+  function cancelCltv(signature opSig) tapscript {
+    require(after(deadline));
+    require(checkSig(opSig, tweak(operator, cancelAuto)));
+  }
+
+  function unilateral(signature userSig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkSig(userSig, userPk));
+  }
+}

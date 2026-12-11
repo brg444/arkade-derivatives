@@ -1,0 +1,224 @@
+{
+  "formatVersion": 1,
+  "contractName": "SeriesExitIntent",
+  "constructorInputs": [
+    {
+      "name": "userPk",
+      "type": "pubkey"
+    },
+    {
+      "name": "userScript",
+      "type": "ScriptPubKey"
+    },
+    {
+      "name": "minBtcOut",
+      "type": "int"
+    },
+    {
+      "name": "deadline",
+      "type": "int"
+    }
+  ],
+  "functions": [
+    {
+      "name": "finalize",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "<minBtcOut>",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "0",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTVERSION",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "OP_DUP",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_IF",
+          "OP_DUP",
+          "1000000000",
+          "OP_LESSTHANOREQUAL",
+          "OP_ELSE",
+          "OP_0",
+          "OP_ENDIF",
+          "OP_VERIFY",
+          "<deadline>",
+          "OP_CHECKTIME",
+          "OP_NOT",
+          "OP_VERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<userScript.version>",
+          "<userScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_SWAP",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_ADD",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "0",
+          "OP_INSPECTOUTASSETCOUNT",
+          "0",
+          "OP_NUMEQUAL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "finalize",
+          "witness": [
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<OPERATOR_KEY:finalize>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cancel",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTVERSION",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "<deadline>",
+          "OP_CHECKTIME",
+          "OP_VERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<userScript.version>",
+          "<userScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "6",
+          "0",
+          "OP_TUNNEL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "cancel",
+          "witness": [
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<OPERATOR_KEY:cancel>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cancelAuto",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTVERSION",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "<deadline>",
+          "OP_CHECKTIME",
+          "OP_VERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<userScript.version>",
+          "<userScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "6",
+          "0",
+          "OP_TUNNEL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "cancelCltv",
+          "witness": [
+            {
+              "name": "opSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<deadline>",
+            "OP_CHECKLOCKTIMEVERIFY",
+            "OP_DROP",
+            "<OPERATOR_KEY:cancelAuto>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unilateral",
+      "leaves": [
+        {
+          "name": "unilateral",
+          "witness": [
+            {
+              "name": "userSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            }
+          ],
+          "asm": [
+            "<OPERATOR_EXIT_DELAY>",
+            "OP_CHECKSEQUENCEVERIFY",
+            "OP_DROP",
+            "<userPk>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    }
+  ],
+  "codeHash": "sha256:6f7ca51786524d889a6bd723c3902054d3c7adf29a51d6a5ead2d3b55a850bd1",
+  "source": {
+    "entry": "series_exit_intent.ark",
+    "files": {
+      "series_exit_intent.ark": "pragma arkade ^0.2.0;\n\nimport \"./series_payoffs.ark\";\n\n// Atomic early-exit intent for tokenized fungible derivative series (native arkd).\n//\n// Supports both cashless early exit and atomic USD early repayment (`usd_repay`).\n// Requiring outputs[0].value >= minBtcOut + tx.input.current.value guarantees the user always\n// receives their own carrier sats (funded at opening) alongside the quoted Bitcoin payout.\ncontract SeriesExitIntent(\n  pubkey userPk,\n  ScriptPubKey userScript,\n  int minBtcOut,\n  int deadline\n) {\n  @allow(unsigned-spend-path, \"permissionless atomic early exit delivering pure BTC >= minBtcOut + locked sats to userScript before deadline\")\n  function finalize() {\n    require(this.activeInputIndex == 0, \"exit intent is input 0\");\n    require(tx.version == 3, \"v3 tx\");\n    require(minBtcOut > SeriesPayoffs.DUST && minBtcOut <= SeriesPayoffs.Q_MAX, \"minBtcOut\");\n    require(!checkTime(deadline), \"expired\");\n    require(tx.outputs[0].script == userScript, \"user script\");\n    require(tx.outputs[0].value >= minBtcOut + tx.input.current.value, \"btc payout and locked sats\");\n    require(tx.outputs[0].assets.length == 0, \"btc payout pure btc\");\n  }\n\n  @allow(output-value-unchecked, \"OP_TUNNEL({ value: true, assets: true }) preserves exact input value and assets\")\n  private function refundToUser() {\n    require(tx.numInputs == 1, \"one input\");\n    require(tx.version == 3, \"v3 tx\");\n    require(checkTime(deadline), \"open\");\n    require(tx.outputs[0].script == userScript, \"user\");\n    require(this.tunnel(0, { script: false, value: true, assets: true }), \"refund tunnel\");\n  }\n\n  @allow(unsigned-spend-path, \"permissionless wall-clock refund after deadline returns full sats and assets to userScript\")\n  function cancel() {\n    refundToUser();\n  }\n\n  @allow(unsigned-spend-path, \"permissionless CLTV refund after deadline returns full sats and assets to userScript\")\n  function cancelAuto() {\n    refundToUser();\n  }\n\n  function cancelCltv(signature opSig) tapscript {\n    require(after(deadline));\n    require(checkSig(opSig, tweak(operator, cancelAuto)));\n  }\n\n  function unilateral(signature userSig) tapscript {\n    require(older(operatorExitDelay));\n    require(checkSig(userSig, userPk));\n  }\n}\n",
+      "series_payoffs.ark": "pragma arkade ^0.2.0;\n\n// Generalized tokenized fungible derivative series payoffs with provable multi-holder\n// floor-both-sides solvency:\n//   For every single canonical closing price `st` and every token split q1 + q2 = Q:\n//     longPayoff(q1) + longPayoff(q2) <= longPayoff(Q)\n//     shortPayoff(q1) + shortPayoff(q2) <= shortPayoff(Q)\n//     longPayoff(Q) + shortPayoff(Q) <= Q\n//\n// Series kinds:\n//   0: Call / Non-Callable Loan (NCL) series:\n//        strike1 > 0, strike2 == 0 (uncapped) OR strike2 > strike1 (capped)\n//        - st <= strike1:               Long = 0,                               Short = qty\n//        - strike1 < st <= strike2:     Long = floor(qty*(st-strike1)/st),      Short = floor(qty*strike1/st)\n//        - st > strike2 (when > 0):     Long = floor(qty*(strike2-strike1)/st), Short = floor(qty*(st-(strike2-strike1))/st)\n//   1: Inverse Put / Put Spread series:\n//        strike1 > 0, strike2 == 0 (unlimited inverse put) OR 0 < strike2 < strike1 (bounded put spread)\n//        eff = max(st, strike2)\n//        - eff >= strike1:              Long = 0,                               Short = qty\n//        - diff = strike1 - eff >= st:  Long = qty,                             Short = 0\n//        - 0 < diff < st:               Long = floor(qty*diff/st),              Short = floor(qty*(st-diff)/st)\nlibrary SeriesPayoffs {\n  const int DUST = 330;\n  const int MIN_MINT = 10000;\n  const int Q_MAX = 1000000000;\n  const int PRICE_MAX = 1000000000;\n\n  function validateSeriesParams(int kind, int strike1, int strike2) {\n    require(kind == 0 || kind == 1, \"series kind\");\n    require(strike1 > 0 && strike1 <= PRICE_MAX, \"strike1\");\n    if (kind == 0) {\n      require(strike2 == 0 || (strike2 > strike1 && strike2 <= PRICE_MAX), \"call strike2\");\n    } else {\n      require(strike2 == 0 || (strike2 > 0 && strike2 < strike1), \"put strike2\");\n    }\n  }\n\n  function longPayoff(int kind, int st, int strike1, int strike2, int qty) int {\n    validateSeriesParams(kind, strike1, strike2);\n    require(st > 0 && st <= PRICE_MAX, \"price\");\n    require(qty > 0 && qty <= Q_MAX, \"qty\");\n\n    int pay = 0;\n    if (kind == 0) {\n      if (st > strike1) {\n        int eff = st;\n        if (strike2 > 0 && eff > strike2) {\n          eff = strike2;\n        }\n        pay = qty * (eff - strike1) / st;\n      }\n    } else {\n      int eff = st;\n      if (strike2 > 0 && eff < strike2) {\n        eff = strike2;\n      }\n      if (eff < strike1) {\n        int diff = strike1 - eff;\n        if (diff >= st) {\n          pay = qty;\n        } else {\n          pay = qty * diff / st;\n        }\n      }\n    }\n    require(pay >= 0 && pay <= qty, \"long bounds\");\n    return pay;\n  }\n\n  function shortPayoff(int kind, int st, int strike1, int strike2, int qty) int {\n    validateSeriesParams(kind, strike1, strike2);\n    require(st > 0 && st <= PRICE_MAX, \"price\");\n    require(qty > 0 && qty <= Q_MAX, \"qty\");\n\n    int pay = qty;\n    if (kind == 0) {\n      if (st > strike1) {\n        if (strike2 > 0 && st > strike2) {\n          pay = qty * (st - (strike2 - strike1)) / st;\n        } else {\n          pay = qty * strike1 / st;\n        }\n      }\n    } else {\n      int eff = st;\n      if (strike2 > 0 && eff < strike2) {\n        eff = strike2;\n      }\n      if (eff < strike1) {\n        int diff = strike1 - eff;\n        if (diff >= st) {\n          pay = 0;\n        } else {\n          pay = qty * (st - diff) / st;\n        }\n      }\n    }\n    require(pay >= 0 && pay <= qty, \"short bounds\");\n    return pay;\n  }\n}\n"
+    }
+  },
+  "compiler": {
+    "name": "arkadec",
+    "version": "0.2.0",
+    "options": {
+      "optimize": true
+    }
+  },
+  "fingerprint": "sha256:f6b3d338ae5cdec3d79b4b56b20bb6d841da97ceb981275861c7f84f42c27210"
+}

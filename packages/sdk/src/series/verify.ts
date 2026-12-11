@@ -1,0 +1,725 @@
+import {
+  DUST_SATS,
+  MIN_MINT_SATS,
+  nclCapCents,
+  nclRepaymentCents,
+  Q_MAX,
+  SATS_PER_BTC,
+  type SeriesKind,
+} from "@arkade-os/derivatives-pricing";
+import { ArkAddress } from "@arkade-os/sdk";
+
+import {
+  DEFAULT_EXIT_DELAY_S,
+  DEFAULT_SPOT_TOLERANCE_BPS,
+  hrpForNetwork,
+  isMainnetNetwork,
+  MAX_INTENT_DEADLINE_S,
+  MIN_EMERGENCY_DELAY_S,
+  SATORA_MAX_FUNDING_WINDOW_S,
+  SATORA_MAX_VHTLC_REFUND_LOCKTIME_S,
+  SATORA_MIN_COIN_EXPIRY_MARGIN_S,
+  SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S,
+} from "../constants.js";
+import { bytesToHex, hexToBytes, parseXOnlyPubkey } from "../hex.js";
+import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
+import {
+  bindSeries,
+  bindSeriesExitIntent,
+  bindSeriesOpenIntent,
+  type BoundSeries,
+} from "./contracts.js";
+import { formatSeriesSymbol, seriesId } from "./id.js";
+
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const ASSET_ID_RE = /^[0-9a-f]{68}$/;
+const P2TR_RE = /^5120[0-9a-f]{64}$/;
+
+export class VerificationError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "VerificationError";
+    this.code = code;
+  }
+}
+
+export type WireSeriesDescriptor = {
+  series_id: string;
+  symbol?: string;
+  network: string;
+  kind?: SeriesKind;
+  strike1: string;
+  strike2: string;
+  expiry: number | string;
+  genesis_txid: string;
+  control_asset_id: string;
+  long_asset_id: string;
+  short_asset_id: string;
+  vault_address: string;
+  mint_address: string;
+  vault_pk_script: string;
+  mint_pk_script: string;
+  oracle_pk: string;
+  oracle_b_pk: string;
+  oracle_c_pk: string;
+  backup_pk_a: string;
+  backup_pk_b: string;
+  emergency_delay?: number | string;
+  lane_count: number;
+};
+
+export type SeriesKeyPins = {
+  oraclePkHex?: string;
+  oracleBPkHex?: string;
+  oracleCPkHex?: string;
+  backupPkAHex?: string;
+  backupPkBHex?: string;
+};
+
+export type VerifiedSeries = BoundSeries & {
+  network: string;
+  seriesId: string;
+  symbol: string;
+  laneCount: number;
+  oracleKeys: {
+    oraclePkHex: string;
+    oracleBPkHex: string;
+    oracleCPkHex: string;
+  };
+  backupKeys: {
+    backupPkAHex: string;
+    backupPkBHex: string;
+  };
+};
+
+/**
+ * Zero-trust verification of a desk-advertised series descriptor:
+ * re-derives `seriesId`, `symbol`, `assetIds`, `SeriesVault`, and `SeriesMint` locally from scratch.
+ * On Bitcoin mainnet (`bitcoin`/`mainnet`), refuses any series unless ALL 5 guardian/oracle keys
+ * (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`) are explicitly pinned and match.
+ */
+export function verifySeriesDescriptor(input: {
+  wire: WireSeriesDescriptor;
+  expectedNetwork: string;
+  operator: OperatorBindingOpts;
+  pins?: SeriesKeyPins;
+}): VerifiedSeries {
+  const { wire } = input;
+  const network = wire.network.trim().toLowerCase();
+  if (network !== input.expectedNetwork.trim().toLowerCase()) {
+    throw new VerificationError("network_mismatch", `series network ${network} != expected ${input.expectedNetwork}`);
+  }
+  const kind: SeriesKind = wire.kind ?? 0;
+  const strike1 = BigInt(wire.strike1);
+  const strike2 = BigInt(wire.strike2);
+  const expiry = BigInt(wire.expiry);
+
+  const expectedId = seriesId({ network, kind, strike1, strike2, expiry });
+  if (wire.series_id.trim().toLowerCase() !== expectedId) {
+    throw new VerificationError("series_id_mismatch", `series_id ${wire.series_id} != derived ${expectedId}`);
+  }
+  const symbol = formatSeriesSymbol({ kind, strike1, strike2, expiry });
+  if (wire.symbol && wire.symbol !== symbol) {
+    throw new VerificationError("symbol_mismatch", `symbol ${wire.symbol} != derived ${symbol}`);
+  }
+
+  const oraclePk = parseXOnlyPubkey(wire.oracle_pk);
+  const oracleBPk = parseXOnlyPubkey(wire.oracle_b_pk);
+  const oracleCPk = parseXOnlyPubkey(wire.oracle_c_pk);
+  const backupPkA = parseXOnlyPubkey(wire.backup_pk_a);
+  const backupPkB = parseXOnlyPubkey(wire.backup_pk_b);
+  if (!oraclePk || !oracleBPk || !oracleCPk || !backupPkA || !backupPkB) {
+    throw new VerificationError("invalid_series_keys", "series carries malformed oracle or backup pubkey");
+  }
+
+  const wireKeys = {
+    oraclePkHex: bytesToHex(oraclePk),
+    oracleBPkHex: bytesToHex(oracleBPk),
+    oracleCPkHex: bytesToHex(oracleCPk),
+    backupPkAHex: bytesToHex(backupPkA),
+    backupPkBHex: bytesToHex(backupPkB),
+  };
+
+  const pins = input.pins ?? {};
+  const pinChecks: Array<[keyof SeriesKeyPins, string]> = [
+    ["oraclePkHex", wireKeys.oraclePkHex],
+    ["oracleBPkHex", wireKeys.oracleBPkHex],
+    ["oracleCPkHex", wireKeys.oracleCPkHex],
+    ["backupPkAHex", wireKeys.backupPkAHex],
+    ["backupPkBHex", wireKeys.backupPkBHex],
+  ];
+  const mainnet = isMainnetNetwork(network);
+  for (const [field, actual] of pinChecks) {
+    const pinned = pins[field]?.trim().toLowerCase();
+    if (mainnet && !pinned) {
+      throw new VerificationError("mainnet_pin_required", `mainnet series requires pinned ${field}`);
+    }
+    if (pinned) {
+      const parsedPin = parseXOnlyPubkey(pinned);
+      if (!parsedPin || bytesToHex(parsedPin) !== actual) {
+        throw new VerificationError("key_pin_mismatch", `series ${field} does not match pinned key`);
+      }
+    }
+  }
+
+  const emergencyDelay = wire.emergency_delay !== undefined
+    ? BigInt(wire.emergency_delay)
+    : MIN_EMERGENCY_DELAY_S;
+  const bound = bindSeries({
+    ...input.operator,
+    hrp: input.operator.hrp ?? hrpForNetwork(network),
+    kind,
+    strike1,
+    strike2,
+    expiry,
+    genesisTxid: wire.genesis_txid,
+    oraclePk,
+    oracleBPk,
+    oracleCPk,
+    backupPkA,
+    backupPkB,
+    emergencyDelay,
+  });
+
+  if (wire.control_asset_id.toLowerCase() !== bound.assetIds.controlAssetId.toLowerCase()) {
+    throw new VerificationError("control_asset_mismatch", "control_asset_id does not match genesis_txid:0");
+  }
+  if (wire.long_asset_id.toLowerCase() !== bound.assetIds.longAssetId.toLowerCase()) {
+    throw new VerificationError("long_asset_mismatch", "long_asset_id does not match genesis_txid:1");
+  }
+  if (wire.short_asset_id.toLowerCase() !== bound.assetIds.shortAssetId.toLowerCase()) {
+    throw new VerificationError("short_asset_mismatch", "short_asset_id does not match genesis_txid:2");
+  }
+  if (wire.vault_address !== bound.vaultAddress || wire.vault_pk_script.toLowerCase() !== bytesToHex(bound.vaultPkScript)) {
+    throw new VerificationError("vault_script_mismatch", "desk SeriesVault address/script failed local verification");
+  }
+  if (wire.mint_address !== bound.mintAddress || wire.mint_pk_script.toLowerCase() !== bytesToHex(bound.mintPkScript)) {
+    throw new VerificationError("mint_script_mismatch", "desk SeriesMint address/script failed local verification");
+  }
+  if (!Number.isInteger(wire.lane_count) || wire.lane_count < 1 || wire.lane_count > 64) {
+    throw new VerificationError("invalid_lane_count", `lane_count out of range: ${wire.lane_count}`);
+  }
+
+  return {
+    ...bound,
+    network,
+    seriesId: expectedId,
+    symbol,
+    laneCount: wire.lane_count,
+    oracleKeys: {
+      oraclePkHex: wireKeys.oraclePkHex,
+      oracleBPkHex: wireKeys.oracleBPkHex,
+      oracleCPkHex: wireKeys.oracleCPkHex,
+    },
+    backupKeys: {
+      backupPkAHex: wireKeys.backupPkAHex,
+      backupPkBHex: wireKeys.backupPkBHex,
+    },
+  };
+}
+
+export type WireSeriesOpenQuote = {
+  quote_id: string | null;
+  mm_id: string;
+  series_id: string;
+  preview: boolean;
+  payout_rail: "btc" | "usd";
+  loan_amount_cents: string;
+  btc_notional_sats: string;
+  payout_amount: string;
+  payout_asset_id: string | null;
+  payout_pk_script?: string;
+  opening_ltv?: number;
+  simple_apr?: number;
+  intent_address?: string;
+  intent_pk_script?: string;
+  deadline?: number;
+  valid_until: number;
+  exit_delay?: number;
+  min_coin_expiry?: number | null;
+};
+
+export type VerifiedSeriesOpenQuote = {
+  deskUrl: string;
+  quoteId: string;
+  mmId: string;
+  seriesId: string;
+  payoutRail: "btc" | "usd";
+  loanAmountCents: bigint;
+  btcNotionalSats: bigint;
+  /** Exact minimum sats borrower must fund into `intentAddress` (`btcNotionalSats + CARRIER_SATS`). */
+  requiredFundingSats: bigint;
+  payoutAmount: bigint;
+  payoutAssetId: string | null;
+  payoutPkScriptHex: string;
+  repaymentAmountCents: bigint;
+  capAmountCents: bigint | null;
+  openingLtv: number;
+  simpleApr: number;
+  userPkHex: string;
+  userPayoutKeyHex: string;
+  intentAddress: string;
+  intentPkScriptHex: string;
+  deadline: number;
+  validUntil: number;
+  exitDelay: bigint;
+  minCoinExpiry?: number;
+  script: DerivativeProgramScript;
+};
+
+/**
+ * Zero-trust open quote verifier enforcing all adversarial audit controls (Cases A–E):
+ * - Case A: caller MUST supply `expectedPayoutPkScriptHex`; never falls back to desk response.
+ * - Case B: Rail A requires caller `walletSpotCents` and enforces a tight deviation band + optional pinned `expectedPayoutAmount`.
+ * - Case C: enforces caller `maxCollateralSats` cap (e.g. preview + 1%) + optional `minOpeningLtv` floor.
+ * - Case D: Rail B requires wallet-pinned `expectedUsdAssetId` and `expectedUsdDecimals` with exact unit equality.
+ * - Computes `openingLtv`, `repaymentAmountCents`, `capAmountCents`, and `simpleApr` strictly from verified terms.
+ */
+export function verifySeriesOpenQuote(input: {
+  deskUrl: string;
+  wire: WireSeriesOpenQuote;
+  series: VerifiedSeries;
+  expectedLoanAmountCents: bigint;
+  expectedPayoutRail: "btc" | "usd";
+  expectedPayoutPkScriptHex: string;
+  maxCollateralSats: bigint;
+  walletSpotCents?: number;
+  maxSpotDeviationBps?: number;
+  minOpeningLtv?: number;
+  expectedPayoutAmount?: bigint;
+  expectedMinCoinExpiry?: number;
+  expectedUsdAssetId?: string;
+  expectedUsdDecimals?: number;
+  userPkHex: string;
+  userPayoutKeyHex?: string;
+  operator: OperatorBindingOpts;
+  nowSec: number;
+}): VerifiedSeriesOpenQuote {
+  const { wire, series } = input;
+  if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+    throw new VerificationError("invalid_quote_id", "expected firm quote with 64-hex quote_id");
+  }
+  if (wire.series_id.toLowerCase() !== series.seriesId) {
+    throw new VerificationError("series_mismatch", "quote series_id mismatch");
+  }
+  if (wire.payout_rail !== input.expectedPayoutRail) {
+    throw new VerificationError("rail_mismatch", `expected rail ${input.expectedPayoutRail}, got ${wire.payout_rail}`);
+  }
+  const loanAmountCents = BigInt(wire.loan_amount_cents);
+  if (loanAmountCents !== input.expectedLoanAmountCents) {
+    throw new VerificationError("amount_mismatch", "quote loan_amount_cents mismatch");
+  }
+  if (input.maxCollateralSats < MIN_MINT_SATS || input.maxCollateralSats > Q_MAX) {
+    throw new VerificationError("invalid_collateral_cap", "maxCollateralSats out of valid bounds");
+  }
+  const btcNotionalSats = BigInt(wire.btc_notional_sats);
+  if (btcNotionalSats < MIN_MINT_SATS || btcNotionalSats > Q_MAX) {
+    throw new VerificationError("notional_out_of_range", `btcNotionalSats out of range: ${btcNotionalSats}`);
+  }
+  if (btcNotionalSats > input.maxCollateralSats) {
+    throw new VerificationError(
+      "collateral_exceeds_cap",
+      `desk collateral ${btcNotionalSats} exceeds wallet cap ${input.maxCollateralSats}`,
+    );
+  }
+
+  const payoutAmount = BigInt(wire.payout_amount);
+  if (wire.payout_rail === "btc") {
+    if (payoutAmount <= DUST_SATS || payoutAmount >= btcNotionalSats) {
+      throw new VerificationError("invalid_payout", "Rail A payout out of bounds");
+    }
+    if (
+      typeof input.walletSpotCents !== "number"
+      || !Number.isFinite(input.walletSpotCents)
+      || input.walletSpotCents <= 0
+    ) {
+      throw new VerificationError("missing_wallet_spot", "wallet-verified spot price is required for Rail A quotes");
+    }
+    const spotCentsBig = BigInt(Math.round(input.walletSpotCents));
+    const expectedSats = (input.expectedLoanAmountCents * SATS_PER_BTC + spotCentsBig - 1n) / spotCentsBig;
+    const tolBps = BigInt(
+      Math.max(1, Math.min(1_000, Math.floor(input.maxSpotDeviationBps ?? DEFAULT_SPOT_TOLERANCE_BPS))),
+    );
+    const minPayoutSats = (expectedSats * (10_000n - tolBps)) / 10_000n;
+    const maxPayoutSats = (expectedSats * (10_000n + tolBps) + 9_999n) / 10_000n;
+    if (payoutAmount < minPayoutSats || payoutAmount > maxPayoutSats) {
+      throw new VerificationError(
+        "payout_below_loan_value",
+        `Rail A payout ${payoutAmount} sats deviates from expected ~${expectedSats} sats at wallet spot`,
+      );
+    }
+    if (input.expectedPayoutAmount !== undefined && payoutAmount !== input.expectedPayoutAmount) {
+      throw new VerificationError(
+        "payout_amount_mismatch",
+        `Rail A payout ${payoutAmount} sats does not match pinned ${input.expectedPayoutAmount} sats`,
+      );
+    }
+  } else {
+    const pinnedAsset = input.expectedUsdAssetId?.trim().toLowerCase() ?? "";
+    if (!pinnedAsset || !ASSET_ID_RE.test(pinnedAsset)) {
+      throw new VerificationError("missing_pinned_usd_asset", "wallet-pinned USD asset ID is required for Rail B");
+    }
+    const decimals = input.expectedUsdDecimals;
+    if (decimals === undefined || !Number.isInteger(decimals) || decimals < 2 || decimals > 18) {
+      throw new VerificationError("invalid_usd_decimals", "expectedUsdDecimals must be an integer in [2, 18]");
+    }
+    if (!wire.payout_asset_id || wire.payout_asset_id.toLowerCase() !== pinnedAsset) {
+      throw new VerificationError(
+        "payout_asset_mismatch",
+        `Rail B payout asset ${wire.payout_asset_id ?? "none"} does not match wallet pin ${pinnedAsset}`,
+      );
+    }
+    const exactUnits = input.expectedLoanAmountCents * 10n ** BigInt(decimals - 2);
+    if (payoutAmount !== exactUnits) {
+      throw new VerificationError(
+        "payout_amount_mismatch",
+        `Rail B payout ${payoutAmount} does not equal exact ${exactUnits} USD units`,
+      );
+    }
+  }
+
+  const deadline = wire.deadline ?? wire.valid_until;
+  if (
+    !Number.isSafeInteger(deadline)
+    || deadline <= input.nowSec
+    || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
+  ) {
+    throw new VerificationError("invalid_deadline", `intent deadline ${deadline} outside (now, now + 10m]`);
+  }
+
+  const exitDelay = BigInt(wire.exit_delay ?? Number(DEFAULT_EXIT_DELAY_S));
+  const minCoinExpiry =
+    typeof wire.min_coin_expiry === "number" && Number.isSafeInteger(wire.min_coin_expiry) && wire.min_coin_expiry > 0
+      ? wire.min_coin_expiry
+      : undefined;
+  if (input.expectedMinCoinExpiry !== undefined && (minCoinExpiry ?? 0) < input.expectedMinCoinExpiry) {
+    throw new VerificationError(
+      "min_coin_expiry_short",
+      `quote min_coin_expiry (${minCoinExpiry ?? 0}) does not cover required ${input.expectedMinCoinExpiry}`,
+    );
+  }
+
+  const expectedPayoutScript = input.expectedPayoutPkScriptHex.trim().toLowerCase();
+  if (!P2TR_RE.test(expectedPayoutScript)) {
+    throw new VerificationError("invalid_payout_script", "expectedPayoutPkScriptHex must be canonical P2TR");
+  }
+  const deskPayoutScript = (wire.payout_pk_script ?? "").trim().toLowerCase();
+  if (deskPayoutScript !== expectedPayoutScript) {
+    throw new VerificationError("payout_script_mismatch", "desk payout_pk_script does not match caller destination");
+  }
+
+  const bound = bindSeriesOpenIntent({
+    ...input.operator,
+    hrp: input.operator.hrp ?? hrpForNetwork(series.network),
+    userPk: hexToBytes(input.userPkHex),
+    ...(input.userPayoutKeyHex ? { userPayoutKey: hexToBytes(input.userPayoutKeyHex) } : {}),
+    series,
+    payoutPkScript: hexToBytes(expectedPayoutScript),
+    collateral: btcNotionalSats,
+    ...(wire.payout_rail === "btc"
+      ? { payoutAmount }
+      : { payoutAssetId: input.expectedUsdAssetId!.toLowerCase(), payoutAssetAmount: payoutAmount }),
+    deadline: BigInt(deadline),
+    exitDelay,
+  });
+
+  const derivedPkScriptHex = bytesToHex(bound.intentPkScript);
+  if (!wire.intent_address || wire.intent_address !== bound.intentAddress) {
+    throw new VerificationError("intent_address_mismatch", "desk intent_address failed local Taproot verification");
+  }
+  if (!wire.intent_pk_script || wire.intent_pk_script.toLowerCase() !== derivedPkScriptHex) {
+    throw new VerificationError("intent_script_mismatch", "desk intent_pk_script failed local Taproot verification");
+  }
+
+  const walletOpeningLtv = typeof input.walletSpotCents === "number" && input.walletSpotCents > 0
+    ? Number(loanAmountCents) / ((Number(btcNotionalSats) / Number(SATS_PER_BTC)) * input.walletSpotCents)
+    : null;
+  if (
+    walletOpeningLtv !== null
+    && typeof input.minOpeningLtv === "number"
+    && Number.isFinite(input.minOpeningLtv)
+    && input.minOpeningLtv > 0
+    && walletOpeningLtv < input.minOpeningLtv
+  ) {
+    throw new VerificationError(
+      "opening_ltv_too_low",
+      `wallet-computed opening LTV ${(walletOpeningLtv * 100).toFixed(1)}% is below floor ${(input.minOpeningLtv * 100).toFixed(1)}%`,
+    );
+  }
+
+  const repaymentAmountCents = nclRepaymentCents(series.strike1, btcNotionalSats);
+  const capAmountCents = nclCapCents(series.strike2, btcNotionalSats);
+  const remainingDays = Math.max(1 / 24, (Number(series.expiry) - input.nowSec) / 86_400);
+  const verifiedSimpleApr = series.kind === 0 && loanAmountCents > 0n
+    ? Math.max(0, ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) * (365 / remainingDays))
+    : 0;
+
+  return {
+    deskUrl: input.deskUrl,
+    quoteId: wire.quote_id.toLowerCase(),
+    mmId: wire.mm_id,
+    seriesId: series.seriesId,
+    payoutRail: wire.payout_rail,
+    loanAmountCents,
+    btcNotionalSats,
+    requiredFundingSats: bound.requiredFundingSats,
+    payoutAmount,
+    payoutAssetId: wire.payout_asset_id,
+    payoutPkScriptHex: bytesToHex(bound.payoutPkScript),
+    repaymentAmountCents,
+    capAmountCents,
+    openingLtv: walletOpeningLtv ?? wire.opening_ltv ?? 0,
+    simpleApr: verifiedSimpleApr,
+    userPkHex: input.userPkHex.toLowerCase(),
+    userPayoutKeyHex: bytesToHex(bound.userPkScript.subarray(2)),
+    intentAddress: bound.intentAddress,
+    intentPkScriptHex: derivedPkScriptHex,
+    deadline,
+    validUntil: wire.valid_until,
+    exitDelay,
+    ...(minCoinExpiry !== undefined ? { minCoinExpiry } : {}),
+    script: bound.script,
+  };
+}
+
+export type WireSeriesExitQuote = {
+  quote_id: string | null;
+  mm_id: string;
+  series_id: string;
+  preview: boolean;
+  mode: "cashless" | "usd_repay";
+  btc_notional_sats: string;
+  min_btc_out_sats: string;
+  repay_usd_cents?: string | null;
+  repay_usd_units?: string | null;
+  usd_asset_id?: string | null;
+  intent_address?: string;
+  intent_pk_script?: string;
+  deadline?: number;
+  valid_until: number;
+  exit_delay?: number;
+};
+
+export type VerifiedSeriesExitQuote = {
+  deskUrl: string;
+  quoteId: string;
+  mmId: string;
+  seriesId: string;
+  mode: "cashless" | "usd_repay";
+  btcNotionalSats: bigint;
+  minBtcOutSats: bigint;
+  repayUsdCents: bigint | null;
+  repayUsdUnits: bigint | null;
+  usdAssetId: string | null;
+  intentAddress: string;
+  intentPkScriptHex: string;
+  deadline: number;
+  validUntil: number;
+  exitDelay: bigint;
+  script: DerivativeProgramScript;
+};
+
+/** Zero-trust verifier for early-exit quotes (both `cashless` and `usd_repay`). */
+export function verifySeriesExitQuote(input: {
+  deskUrl: string;
+  wire: WireSeriesExitQuote;
+  series: VerifiedSeries;
+  expectedMode: "cashless" | "usd_repay";
+  expectedBtcNotionalSats: bigint;
+  minAcceptableBtcOutSats?: bigint;
+  maxAcceptableRepayUsdCents?: bigint;
+  expectedUsdAssetId?: string;
+  expectedUsdDecimals?: number;
+  userPkHex: string;
+  userPayoutKeyHex?: string;
+  operator: OperatorBindingOpts;
+  nowSec: number;
+}): VerifiedSeriesExitQuote {
+  const { wire, series } = input;
+  if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+    throw new VerificationError("invalid_quote_id", "expected firm exit quote with 64-hex quote_id");
+  }
+  if (wire.series_id.toLowerCase() !== series.seriesId) {
+    throw new VerificationError("series_mismatch", "exit quote series_id mismatch");
+  }
+  if (wire.mode !== input.expectedMode) {
+    throw new VerificationError("mode_mismatch", `expected exit mode ${input.expectedMode}, got ${wire.mode}`);
+  }
+  const btcNotionalSats = BigInt(wire.btc_notional_sats);
+  if (btcNotionalSats !== input.expectedBtcNotionalSats) {
+    throw new VerificationError("notional_mismatch", "exit quote btc_notional_sats mismatch");
+  }
+  const minBtcOutSats = BigInt(wire.min_btc_out_sats);
+  if (minBtcOutSats <= DUST_SATS || minBtcOutSats > btcNotionalSats) {
+    throw new VerificationError("invalid_min_btc_out", `min_btc_out_sats out of bounds: ${minBtcOutSats}`);
+  }
+  if (input.minAcceptableBtcOutSats !== undefined && minBtcOutSats < input.minAcceptableBtcOutSats) {
+    throw new VerificationError("btc_out_below_floor", `min_btc_out_sats ${minBtcOutSats} below floor ${input.minAcceptableBtcOutSats}`);
+  }
+
+  let repayUsdCents: bigint | null = null;
+  let repayUsdUnits: bigint | null = null;
+  let usdAssetId: string | null = null;
+  if (wire.mode === "usd_repay") {
+    if (minBtcOutSats !== btcNotionalSats) {
+      throw new VerificationError("usd_repay_partial_btc", "usd_repay must return 100% of btcNotionalSats");
+    }
+    const pinnedAsset = input.expectedUsdAssetId?.trim().toLowerCase() ?? "";
+    if (!pinnedAsset || !ASSET_ID_RE.test(pinnedAsset)) {
+      throw new VerificationError("missing_pinned_usd_asset", "wallet-pinned USD asset ID is required for usd_repay");
+    }
+    if (!wire.usd_asset_id || wire.usd_asset_id.toLowerCase() !== pinnedAsset) {
+      throw new VerificationError("usd_asset_mismatch", "exit quote usd_asset_id does not match wallet pin");
+    }
+    const decimals = input.expectedUsdDecimals;
+    if (decimals === undefined || !Number.isInteger(decimals) || decimals < 2 || decimals > 18) {
+      throw new VerificationError("invalid_usd_decimals", "expectedUsdDecimals must be an integer in [2, 18]");
+    }
+    if (!wire.repay_usd_cents || !wire.repay_usd_units) {
+      throw new VerificationError("missing_repay_usd", "usd_repay quote missing repay_usd_cents / repay_usd_units");
+    }
+    repayUsdCents = BigInt(wire.repay_usd_cents);
+    repayUsdUnits = BigInt(wire.repay_usd_units);
+    const expectedUnits = repayUsdCents * 10n ** BigInt(decimals - 2);
+    if (repayUsdCents <= 0n || repayUsdUnits !== expectedUnits) {
+      throw new VerificationError("repay_units_mismatch", "repay_usd_units does not match repay_usd_cents * 10^(dec-2)");
+    }
+    if (input.maxAcceptableRepayUsdCents !== undefined && repayUsdCents > input.maxAcceptableRepayUsdCents) {
+      throw new VerificationError("repay_exceeds_cap", `repay_usd_cents ${repayUsdCents} exceeds cap ${input.maxAcceptableRepayUsdCents}`);
+    }
+    usdAssetId = pinnedAsset;
+  }
+
+  const deadline = wire.deadline ?? wire.valid_until;
+  if (
+    !Number.isSafeInteger(deadline)
+    || deadline <= input.nowSec
+    || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
+  ) {
+    throw new VerificationError("invalid_deadline", `exit intent deadline ${deadline} outside (now, now + 10m]`);
+  }
+  const exitDelay = BigInt(wire.exit_delay ?? Number(DEFAULT_EXIT_DELAY_S));
+  const bound = bindSeriesExitIntent({
+    ...input.operator,
+    hrp: input.operator.hrp ?? hrpForNetwork(series.network),
+    userPk: hexToBytes(input.userPkHex),
+    ...(input.userPayoutKeyHex ? { userPayoutKey: hexToBytes(input.userPayoutKeyHex) } : {}),
+    minBtcOut: minBtcOutSats,
+    deadline: BigInt(deadline),
+    exitDelay,
+  });
+
+  const derivedPkScriptHex = bytesToHex(bound.intentPkScript);
+  if (!wire.intent_address || wire.intent_address !== bound.intentAddress) {
+    throw new VerificationError("intent_address_mismatch", "desk exit intent_address failed local Taproot verification");
+  }
+  if (!wire.intent_pk_script || wire.intent_pk_script.toLowerCase() !== derivedPkScriptHex) {
+    throw new VerificationError("intent_script_mismatch", "desk exit intent_pk_script failed local Taproot verification");
+  }
+
+  return {
+    deskUrl: input.deskUrl,
+    quoteId: wire.quote_id.toLowerCase(),
+    mmId: wire.mm_id,
+    seriesId: series.seriesId,
+    mode: wire.mode,
+    btcNotionalSats,
+    minBtcOutSats,
+    repayUsdCents,
+    repayUsdUnits,
+    usdAssetId,
+    intentAddress: bound.intentAddress,
+    intentPkScriptHex: derivedPkScriptHex,
+    deadline,
+    validUntil: wire.valid_until,
+    exitDelay,
+    script: bound.script,
+  };
+}
+
+export type FundingCoinSummary = {
+  valueSats: bigint;
+  expiresAtSec?: number;
+};
+
+/**
+ * Verify Satora VHTLC safety bounds before funding a Rail A open intent chained into an Arkade-to-USDC swap.
+ */
+export function verifySeriesSatoraSwapBinding(input: {
+  quote: VerifiedSeriesOpenQuote;
+  vhtlcAddress: string;
+  createdFundSats: bigint;
+  swapMinSats: bigint;
+  swapMaxSats: bigint;
+  vhtlcRefundLocktimeSec: number;
+  evmRefundLocktimeSec?: number;
+  swapCreatedAtSec: number;
+  fundingCoins: readonly FundingCoinSummary[];
+  nowSec: number;
+}): { requiredCoinExpirySec: number } {
+  const { quote } = input;
+  if (quote.payoutRail !== "btc") {
+    throw new VerificationError("satora_requires_btc_rail", "Satora VHTLC leg requires Rail A (btc) payout");
+  }
+  if (input.swapMaxSats > 0n && quote.payoutAmount > input.swapMaxSats) {
+    throw new VerificationError("satora_above_max", "loan payout exceeds Satora per-swap maximum");
+  }
+  if (input.swapMinSats > 0n && quote.payoutAmount < input.swapMinSats) {
+    throw new VerificationError("satora_below_min", "loan payout is below Satora per-swap minimum");
+  }
+  if (input.createdFundSats !== quote.payoutAmount) {
+    throw new VerificationError("satora_fund_mismatch", "Satora VHTLC fundSats != quote payoutAmount");
+  }
+  let vhtlcPkScriptHex: string;
+  try {
+    vhtlcPkScriptHex = bytesToHex(ArkAddress.decode(input.vhtlcAddress).pkScript).toLowerCase();
+  } catch {
+    throw new VerificationError("satora_invalid_vhtlc", "invalid Satora VHTLC Arkade address");
+  }
+  if (quote.payoutPkScriptHex.toLowerCase() !== vhtlcPkScriptHex) {
+    throw new VerificationError("payout_script_mismatch", "quote payout_pk_script does not match Satora VHTLC");
+  }
+  if (!Number.isSafeInteger(input.swapCreatedAtSec) || input.swapCreatedAtSec <= 0) {
+    throw new VerificationError("satora_invalid_created_at", "invalid Satora swap creation timestamp");
+  }
+  if (quote.deadline > input.swapCreatedAtSec + SATORA_MAX_FUNDING_WINDOW_S) {
+    throw new VerificationError("satora_funding_window", "open intent deadline exceeds Satora funding window");
+  }
+  if (
+    !Number.isSafeInteger(input.vhtlcRefundLocktimeSec)
+    || input.vhtlcRefundLocktimeSec - input.nowSec > SATORA_MAX_VHTLC_REFUND_LOCKTIME_S
+  ) {
+    throw new VerificationError("satora_locktime_too_long", "Satora VHTLC refund locktime exceeds 7-day maximum");
+  }
+  if (quote.deadline + SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S >= input.vhtlcRefundLocktimeSec) {
+    throw new VerificationError("satora_locktime_short", "Satora VHTLC refund locktime does not safely outlast intent deadline");
+  }
+  if (input.evmRefundLocktimeSec !== undefined && input.vhtlcRefundLocktimeSec <= input.evmRefundLocktimeSec) {
+    throw new VerificationError("satora_evm_locktime", "Satora VHTLC refund locktime must exceed EVM HTLC refund locktime");
+  }
+  const requiredCoinExpirySec = input.vhtlcRefundLocktimeSec + SATORA_MIN_COIN_EXPIRY_MARGIN_S;
+  if ((quote.minCoinExpiry ?? 0) < requiredCoinExpirySec) {
+    throw new VerificationError("min_coin_expiry_short", "quote min_coin_expiry does not cover Satora VHTLC refund + margin");
+  }
+  if (!input.fundingCoins || input.fundingCoins.length === 0) {
+    throw new VerificationError("funding_coins_required", "Satora USD payout requires explicit funding coins with known expiry");
+  }
+  let fundingTotal = 0n;
+  for (const coin of input.fundingCoins) {
+    if (coin.expiresAtSec === undefined || !Number.isFinite(coin.expiresAtSec)) {
+      throw new VerificationError("funding_coin_missing_expiry", "wallet funding coin is missing expiresAtSec");
+    }
+    if (coin.expiresAtSec < requiredCoinExpirySec) {
+      throw new VerificationError("funding_coin_expires_early", "wallet funding coin expires before Satora refund + margin");
+    }
+    fundingTotal += coin.valueSats;
+  }
+  if (fundingTotal < quote.requiredFundingSats) {
+    throw new VerificationError(
+      "funding_coins_short",
+      `funding coins total ${fundingTotal} < required ${quote.requiredFundingSats} (collateral + carrier)`,
+    );
+  }
+  return { requiredCoinExpirySec };
+}
