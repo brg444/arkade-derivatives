@@ -1,19 +1,19 @@
-import { DUST_SATS, PRICE_MAX, SATS_PER_BTC } from "./constants.js";
+import { DUST_SATS, SATS_PER_BTC } from "./constants.js";
 
 /**
  * Exact BigInt mirror of `packages/contracts/ark/primitives/margin_math.ark`.
- * Provides overflow-safe 64-bit integer margin, PnL, cumulative funding, and
- * permissionless liquidation math for both inverse (Bitcoin-margined) and
- * linear (USD-asset-margined) leveraged vaults.
+ * Provides BigNum-safe integer margin, PnL, cumulative funding, and permissionless
+ * liquidation math for both inverse (Bitcoin-margined) and linear (USD-asset-margined) vaults.
+ *
+ * Audit H2 fix: both Arkade VM (`big.Int` BigNum) and JavaScript `BigInt` have arbitrary
+ * precision, so unit-blind notional/size upper caps are removed — large institutional positions
+ * (or crashed inverse positions whose satoshi notional grows) can ALWAYS be liquidated.
  */
 
 export const FUNDING_SCALE = 100_000_000n;
 export const FUNDING_BIAS = 1_000_000_000_000n;
 export const FUNDING_INDEX_MAX = 2_000_000_000_000n;
-export const FUNDING_DELTA_MAX = 1_000_000_000n;
 export const MARGIN_BPS_DENOM = 10_000n;
-export const SIZE_USD_CENTS_MAX = 10_000_000_000n; // $100,000,000
-export const SIZE_SATS_MAX = 1_000_000_000n; // 10 Bitcoin
 
 /**
  * Inverse (Bitcoin-margined) unrealized PnL in satoshis:
@@ -27,15 +27,9 @@ export function inversePnlSats(input: {
   markCents: bigint;
 }): bigint {
   const { isLong, sizeUsdCents, entryCents, markCents } = input;
-  if (sizeUsdCents <= 0n || sizeUsdCents > SIZE_USD_CENTS_MAX) {
-    throw new Error(`sizeUsdCents out of range: ${sizeUsdCents}`);
-  }
-  if (entryCents <= 0n || entryCents > PRICE_MAX) {
-    throw new Error(`entryCents out of range: ${entryCents}`);
-  }
-  if (markCents <= 0n || markCents > PRICE_MAX) {
-    throw new Error(`markCents out of range: ${markCents}`);
-  }
+  if (sizeUsdCents <= 0n) throw new Error(`sizeUsdCents must be positive: ${sizeUsdCents}`);
+  if (entryCents <= 0n) throw new Error(`entryCents must be positive: ${entryCents}`);
+  if (markCents <= 0n) throw new Error(`markCents must be positive: ${markCents}`);
   const entrySats = (sizeUsdCents * SATS_PER_BTC) / entryCents;
   const markSats = (sizeUsdCents * SATS_PER_BTC) / markCents;
   return isLong ? entrySats - markSats : markSats - entrySats;
@@ -53,18 +47,10 @@ export function linearPnlUnits(input: {
   usdScale: bigint;
 }): bigint {
   const { isLong, sizeSats, entryCents, markCents, usdScale } = input;
-  if (sizeSats <= 0n || sizeSats > SIZE_SATS_MAX) {
-    throw new Error(`sizeSats out of range: ${sizeSats}`);
-  }
-  if (entryCents <= 0n || entryCents > PRICE_MAX) {
-    throw new Error(`entryCents out of range: ${entryCents}`);
-  }
-  if (markCents <= 0n || markCents > PRICE_MAX) {
-    throw new Error(`markCents out of range: ${markCents}`);
-  }
-  if (usdScale < 1n || usdScale > 1_000_000n) {
-    throw new Error(`usdScale out of range: ${usdScale}`);
-  }
+  if (sizeSats <= 0n) throw new Error(`sizeSats must be positive: ${sizeSats}`);
+  if (entryCents <= 0n) throw new Error(`entryCents must be positive: ${entryCents}`);
+  if (markCents <= 0n) throw new Error(`markCents must be positive: ${markCents}`);
+  if (usdScale < 1n) throw new Error(`usdScale must be >= 1: ${usdScale}`);
   const diff = markCents - entryCents;
   const pnlCents = (sizeSats * diff) / SATS_PER_BTC;
   const pnlUnits = pnlCents * usdScale;
@@ -78,13 +64,8 @@ export function fundingPayment(input: {
   currentFundingIdx: bigint;
 }): bigint {
   const { notionalUnits, entryFundingIdx, currentFundingIdx } = input;
-  if (notionalUnits <= 0n || notionalUnits > SIZE_SATS_MAX) {
-    throw new Error(`notionalUnits out of range: ${notionalUnits}`);
-  }
+  if (notionalUnits <= 0n) throw new Error(`notionalUnits must be positive: ${notionalUnits}`);
   const delta = currentFundingIdx - entryFundingIdx;
-  if (delta < -FUNDING_DELTA_MAX || delta > FUNDING_DELTA_MAX) {
-    throw new Error(`funding delta out of range: ${delta}`);
-  }
   return (notionalUnits * delta) / FUNDING_SCALE;
 }
 
@@ -110,17 +91,13 @@ export function isLiquidatable(input: {
   maintenanceMarginBps: bigint;
 }): boolean {
   const { equity, notionalUnits, maintenanceMarginBps } = input;
-  if (notionalUnits <= 0n || notionalUnits > SIZE_USD_CENTS_MAX) {
-    throw new Error(`notionalUnits out of range: ${notionalUnits}`);
-  }
+  if (notionalUnits <= 0n) throw new Error(`notionalUnits must be positive: ${notionalUnits}`);
   if (maintenanceMarginBps <= 0n || maintenanceMarginBps >= MARGIN_BPS_DENOM) {
     throw new Error(`maintenanceMarginBps out of range: ${maintenanceMarginBps}`);
   }
   const req = (notionalUnits * maintenanceMarginBps + (MARGIN_BPS_DENOM - 1n)) / MARGIN_BPS_DENOM;
   return equity <= req;
 }
-
-export const MARGIN_LOCKED_MAX = 4_000_000_000_000_000n;
 
 /** Deterministic keeper liquidation bounty matching `MarginMath.liquidationBounty`. */
 export function liquidationBounty(input: {
@@ -130,9 +107,7 @@ export function liquidationBounty(input: {
   minDust?: bigint;
 }): bigint {
   const minDust = input.minDust ?? DUST_SATS;
-  if (input.locked <= 0n || input.locked > MARGIN_LOCKED_MAX) {
-    throw new Error(`locked out of range: ${input.locked}`);
-  }
+  if (input.locked <= 0n) throw new Error(`locked must be positive: ${input.locked}`);
   if (input.remainingEquity < 0n || input.remainingEquity > input.locked) {
     throw new Error("remainingEquity out of bounds");
   }

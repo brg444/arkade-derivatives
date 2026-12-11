@@ -2,7 +2,16 @@ pragma arkade ^0.2.0;
 
 // Low-level composable oracle verification primitives for rolling mark prices,
 // multi-symbol DIA Lasernet prints, 2-of-3 BIP-340 quorum attestations, and
-// O(1) cumulative funding-rate indices (perpetuals, futures, margin vaults, events).
+// O(1) DIA-backed monotonic cumulative funding-rate indices (perpetuals, futures, margin vaults).
+//
+// Audit M4 & L5 notes:
+//   - Freshness windows are strictly half-open: `time <= now < time + maxAge` (`[time, time + maxAge)`).
+//     Set `maxAge` to one oracle publication interval and pass `minTime` / `prevEpoch` from vault state
+//     so settlers cannot cherry-pick stale prices or replay earlier funding epochs.
+//   - `verifyFundingIndex` verifies a pinned DIA Lasernet EIP-712 print on-chain (returning `markCents`)
+//     and enforces `epoch > prevEpoch`, so quorum keys alone can never fabricate an off-market mark.
+//   - Pinned DIA Lasernet keys `DIA_PK_0` / `DIA_PK_1` and `CHAIN_ID = 1050` are verified for `BTC/USD`;
+//     confirm live DIA Lasernet prints for any additional symbol before mainnet launch (gate P7).
 library OracleStream {
   const bytes DOMAIN = 0xf57d55f057fd4aba6b1a7f8bccb6a3e826cf71fd34971f22a39d7ffd6e620fb3;
   const bytes TYPEHASH = 0x24e574fa7512cc24e9109b981256e33759d91bc2ee9b74a2bf633e013c0620b5;
@@ -24,7 +33,7 @@ library OracleStream {
     return reverseBytes(int2bytes(n, 32));
   }
 
-  // Verify a pinned DIA Lasernet EIP-712 print for any symbolHash (keccak256(symbol)) and return rounded USD cents.
+  // Verify a pinned DIA Lasernet EIP-712 print for any symbolHash (`keccak256(symbol)`) and return rounded USD cents.
   function verifyDiaPrint(
     bytes32 symbolHash,
     int price,
@@ -97,10 +106,11 @@ library OracleStream {
     return sha256(bytes("ARKADE-MARK") + symbolHash + int2bytes(cents, 8) + int2bytes(time, 8));
   }
 
-  // Verify a fresh DIA + 2-of-3 quorum mark price (`time <= now <= time + maxAge`) for liquidations / margin checks.
+  // Verify a fresh DIA + 2-of-3 quorum mark price in `[time, time + maxAge)` with `time > minTime`.
   function verifyFreshMark(
     bytes32 symbolHash,
     int maxAge,
+    int minTime,
     pubkey oracleA,
     pubkey oracleB,
     pubkey oracleC,
@@ -116,6 +126,7 @@ library OracleStream {
     signature sig2
   ) int {
     require(maxAge > 0, "maxAge");
+    require(time > minTime, "mark not newer");
     require(checkTime(time), "future mark");
     require(!checkTime(time + maxAge), "stale mark");
 
@@ -144,33 +155,42 @@ library OracleStream {
     );
   }
 
-  // Verify a fresh 2-of-3 quorum cumulative funding index attestation for O(1) perpetual funding settlement.
+  // Verify a fresh, strictly monotonic (`epoch > prevEpoch`), DIA-backed 2-of-3 quorum cumulative
+  // funding index attestation in `[time, time + maxAge)` and return the verified DIA `markCents`
+  // (audit M4 fix: settlement mark comes from a pinned DIA print, not quorum signatures alone).
   function verifyFundingIndex(
     bytes32 marketId,
+    bytes32 symbolHash,
     int maxAge,
+    int prevEpoch,
     pubkey oracleA,
     pubkey oracleB,
     pubkey oracleC,
     int epoch,
-    int markCents,
+    int price,
+    int time,
+    int nonce,
+    int intentExpiry,
+    int diaKey,
+    signature diaSig,
     int cumFundingLong,
     int cumFundingShort,
-    int time,
     int idx1,
     signature sig1,
     int idx2,
     signature sig2
-  ) {
+  ) int {
     require(maxAge > 0, "maxAge");
-    require(epoch >= 0, "epoch");
-    require(markCents > 0 && markCents <= PRICE_MAX, "mark bounds");
+    require(epoch > prevEpoch && epoch >= 0, "stale epoch");
     require(cumFundingLong >= 0 && cumFundingLong <= FUNDING_INDEX_MAX, "funding long bounds");
     require(cumFundingShort >= 0 && cumFundingShort <= FUNDING_INDEX_MAX, "funding short bounds");
     require(time > 0, "time");
     require(checkTime(time), "future funding");
     require(!checkTime(time + maxAge), "stale funding");
 
+    int markCents = verifyDiaPrint(symbolHash, price, time, nonce, intentExpiry, diaKey, diaSig);
     bytes32 msgDigest = fundingDigest(marketId, epoch, markCents, cumFundingLong, cumFundingShort, time);
     verifyQuorum2of3(msgDigest, oracleA, oracleB, oracleC, idx1, sig1, idx2, sig2);
+    return markCents;
   }
 }

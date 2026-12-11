@@ -21,6 +21,8 @@ import type { AlertWebhook } from "../alerts.js";
 
 export const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400; // 3 days
 export const DEFAULT_REBOARD_BATCH_SIZE = 4;
+/** Hard batch-size ceiling (audit P6): keeps renewal intents safely under arkd-signer's 64-op OP_INSPECTINTENTMESSAGE budget (< 22 legs). */
+export const MAX_REBOARD_BATCH_SIZE = 16;
 export const DEFAULT_URGENT_EXPIRY_ALERT_S = 6 * 3_600; // 6 hours
 export const DEFAULT_RENEWAL_SUCCESS_COOLDOWN_S = 300;
 export const DEFAULT_RENEWAL_FAILURE_BASE_COOLDOWN_S = 60;
@@ -280,7 +282,10 @@ export class SeriesRenewalKeeper {
     this.auth = opts.auth;
     this.createSignerSession = opts.createSignerSession ?? (() => TreeSignerSession.random());
     this.renewalWindowS = Math.max(60, Math.floor(opts.renewalWindowS ?? DEFAULT_RENEWAL_WINDOW_S));
-    this.batchSize = Math.max(1, Math.floor(opts.batchSize ?? DEFAULT_REBOARD_BATCH_SIZE));
+    this.batchSize = Math.min(
+      MAX_REBOARD_BATCH_SIZE,
+      Math.max(1, Math.floor(opts.batchSize ?? DEFAULT_REBOARD_BATCH_SIZE)),
+    );
     this.urgentWindowS = Math.max(0, Math.floor(opts.urgentWindowS ?? DEFAULT_URGENT_EXPIRY_ALERT_S));
     this.successCooldownS = Math.max(0, Math.floor(opts.successCooldownS ?? DEFAULT_RENEWAL_SUCCESS_COOLDOWN_S));
     this.failureBaseCooldownS = Math.max(1, Math.floor(opts.failureBaseCooldownS ?? DEFAULT_RENEWAL_FAILURE_BASE_COOLDOWN_S));

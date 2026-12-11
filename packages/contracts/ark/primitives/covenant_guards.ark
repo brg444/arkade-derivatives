@@ -5,28 +5,22 @@ pragma arkade ^0.2.0;
 library CovenantGuards {
   const int CLOSE_DEADLINE_PACKET = 33;
 
-  // Enforce authorized zero-custody single-cosigner v2 batch renewal (audit C1 fix).
-  // Requires `checkSig(renewerSig, renewerPk)` so unauthorized strangers cannot register aborted
-  // intents and trigger arkd script bans. Supports both `register` (preserving exact script, value,
-  // and optionally assets via `OP_TUNNEL`) and `delete` (cleanup of a dropped intent).
-  function requireAuthorizedReboard(pubkey renewerPk, signature renewerSig, bool preserveAssets) {
+  // Enforce authorized zero-custody single-cosigner v2 batch renewal (audit C1 + H1 fixes).
+  // Requires `checkSig(renewerSig, renewerPk)` so strangers cannot trigger arkd script bans,
+  // and ALWAYS tunnels `{ script: true, value: true, assets: true }` on `register` so no asset
+  // held by a vault can ever be stripped during renewal. Also supports authenticated `delete`
+  // proofs so a keeper can cancel a dropped registration cleanly.
+  function requireAuthorizedReboard(pubkey renewerPk, signature renewerSig) {
     require(tx.version == 2, "intent only");
     require(this.activeInputIndex >= 1, "intent input");
     require(checkSig(renewerSig, renewerPk), "renewer sig");
     if (tx.proof.field("type") == "register") {
       require(tx.proof.field("onchain_output_indexes") == "[]", "onchain output");
       require(!tx.proof.has("cosigners_public_keys.1"), "single cosigner");
-      if (preserveAssets) {
-        require(
-          this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
-          "reboard tunnel assets"
-        );
-      } else {
-        require(
-          this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: false }),
-          "reboard tunnel btc"
-        );
-      }
+      require(
+        this.tunnel(this.activeInputIndex - 1, { script: true, value: true, assets: true }),
+        "reboard tunnel"
+      );
     } else {
       require(tx.proof.field("type") == "delete", "register or delete proof");
     }
@@ -41,8 +35,8 @@ library CovenantGuards {
     require(deadline > 0 && !checkTime(deadline), "deadline expired");
   }
 
-  // Require bilateral 2-of-2 witness-masked ArkadeTapSighash authorization with mandatory fresh deadline packet.
-  // Reusable for cooperative close, margin top-up/withdrawal, position roll, or bilateral netting.
+  // Require bilateral 2-of-2 witness-masked ArkadeTapSighash authorization on a v3 tx with mandatory
+  // fresh deadline packet. Reusable for cooperative close, margin top-up/withdrawal, or position roll.
   function requireCoopAuth(
     pubkey pkA,
     signature sigA,
@@ -50,6 +44,7 @@ library CovenantGuards {
     signature sigB,
     int deadlinePacketType
   ) {
+    require(tx.version == 3, "v3 tx");
     require(pkA != pkB, "distinct parties");
     requireFreshDeadlinePacket(deadlinePacketType);
     require(checkSig(sigA, pkA), "party A sig");

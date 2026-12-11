@@ -32,6 +32,12 @@ import {
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, Packet } = asset;
 
+/** Unified cap across FoK and partial fills (`10^15`, $1B in 6-decimal USD assets; BigNum VM; audit M6 fix). */
+export const ORDER_MAX_UNITS = 1_000_000_000_000_000n;
+/** Deprecated aliases kept for backwards compatibility; both equal `ORDER_MAX_UNITS`. */
+export const ORDER_MAX_FOK_UNITS = ORDER_MAX_UNITS;
+export const ORDER_MAX_PARTIAL_UNITS = ORDER_MAX_UNITS;
+
 export type OrderRailSpec =
   | { kind: "btc"; amount: bigint }
   | { kind: "asset"; assetId: string; amount: bigint };
@@ -45,7 +51,7 @@ export type OrderIntentParams = OperatorBindingOpts & {
   want: OrderRailSpec;
   /** Allow pro-rata partial fills tunneling the unfilled remainder back to the same OrderIntent script. */
   allowPartial?: boolean;
-  /** Minimum input units per partial fill (anti-dust-spam guard; defaults to `give.amount` when `allowPartial` is false). */
+  /** Minimum input units per partial fill AND minimum unfilled remainder (`remIn >= minFill`; audit M2 fix). */
   minFill?: bigint;
   deadline: bigint;
   exitDelay?: bigint;
@@ -64,23 +70,24 @@ export type BoundOrderIntent = {
   script: DerivativeProgramScript;
 };
 
-export const ORDER_MAX_FOK_UNITS = 1_000_000_000_000_000n;
-export const ORDER_MAX_PARTIAL_UNITS = 3_000_000_000n;
-
 /** Bind the generic 4-rail `OrderIntent` escrow primitive (BTC/BTC, BTC/Asset, Asset/BTC, Asset/Asset). */
 export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   const operatorKey = xOnly(params.operatorKey);
   const userPk = xOnly(params.userPk);
   const exitDelay = params.exitDelay ?? DEFAULT_EXIT_DELAY_S;
   const allowPartial = params.allowPartial ?? false;
-  const unitCap = allowPartial ? ORDER_MAX_PARTIAL_UNITS : ORDER_MAX_FOK_UNITS;
-  const minFill = params.minFill ?? (allowPartial ? (params.give.kind === "btc" ? 1_000n : 1n) : params.give.amount);
+  const defaultPartialMinFill = params.give.kind === "btc"
+    ? 1_000n
+    : params.want.kind === "btc"
+      ? (DUST_SATS * params.give.amount) / params.want.amount + 1n
+      : 1n;
+  const minFill = params.minFill ?? (allowPartial ? defaultPartialMinFill : params.give.amount);
 
-  if (params.give.amount <= 0n || params.give.amount > unitCap) {
-    throw new Error(`give.amount out of range (0, ${unitCap}]: ${params.give.amount}`);
+  if (params.give.amount <= 0n || params.give.amount > ORDER_MAX_UNITS) {
+    throw new Error(`give.amount out of range (0, ${ORDER_MAX_UNITS}]: ${params.give.amount}`);
   }
-  if (params.want.amount <= 0n || params.want.amount > unitCap) {
-    throw new Error(`want.amount out of range (0, ${unitCap}]: ${params.want.amount}`);
+  if (params.want.amount <= 0n || params.want.amount > ORDER_MAX_UNITS) {
+    throw new Error(`want.amount out of range (0, ${ORDER_MAX_UNITS}]: ${params.want.amount}`);
   }
   if (params.give.kind === "btc" && params.give.amount <= DUST_SATS) {
     throw new Error(`Bitcoin give.amount must exceed dust (${DUST_SATS})`);
@@ -97,6 +104,12 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   }
   if (minFill <= 0n || minFill > params.give.amount) {
     throw new Error(`minFill out of range (0, ${params.give.amount}]: ${minFill}`);
+  }
+  if (allowPartial && params.give.kind === "btc" && minFill <= DUST_SATS) {
+    throw new Error(`Bitcoin partial minFill (${minFill}) must exceed dust (${DUST_SATS})`);
+  }
+  if (allowPartial && params.want.kind === "btc" && params.want.amount * minFill <= DUST_SATS * params.give.amount) {
+    throw new Error("minFill pro-rata Bitcoin payout must exceed dust so remainders are always fillable");
   }
   if (params.deadline <= 0n) throw new Error(`deadline must be positive: ${params.deadline}`);
 
@@ -155,12 +168,23 @@ export function buildOrderFill(input: {
   const { order, orderCoin, takerSpends } = input;
   const locked = BigInt(orderCoin.value);
   let availIn: bigint;
+  let extraUserSats: bigint;
   if (order.give.kind === "asset") {
     const giveAssetId = order.give.assetId.toLowerCase();
     const inAssetEntry = orderCoin.assets?.find((a) => a.assetId.toLowerCase() === giveAssetId);
     availIn = inAssetEntry?.amount ?? 0n;
+    extraUserSats = locked;
+  } else if (order.allowPartial) {
+    if (locked > order.give.amount) {
+      availIn = order.give.amount;
+      extraUserSats = locked - order.give.amount;
+    } else {
+      availIn = locked;
+      extraUserSats = 0n;
+    }
   } else {
-    availIn = order.allowPartial ? locked : order.give.amount;
+    availIn = order.give.amount;
+    extraUserSats = locked - order.give.amount;
   }
   if (availIn <= 0n) throw new Error("orderCoin holds zero available input units");
 
@@ -170,9 +194,6 @@ export function buildOrderFill(input: {
   const paidOut = input.paidOutAmount ?? minReqOut;
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below required (${minReqOut})`);
 
-  const extraUserSats = order.give.kind === "asset"
-    ? locked
-    : (order.allowPartial ? 0n : locked - order.give.amount);
   const userOutSats = order.want.kind === "btc"
     ? paidOut + extraUserSats
     : (extraUserSats >= CARRIER_SATS ? extraUserSats : CARRIER_SATS);
@@ -230,7 +251,7 @@ export function buildOrderFill(input: {
   );
 }
 
-/** Build pro-rata `OrderIntent.partialFill(fillIn)` tunneling the unfilled remainder to `order.orderPkScript`. */
+/** Build pro-rata `OrderIntent.partialFill(fillIn)` tunneling the unfilled remainder (`>= minFill`) to `order.orderPkScript`. */
 export function buildOrderPartialFill(input: {
   order: BoundOrderIntent;
   orderCoin: AssetCoin;
@@ -248,28 +269,34 @@ export function buildOrderPartialFill(input: {
   if (!order.allowPartial) throw new Error("OrderIntent has allowPartial=false");
   const locked = BigInt(orderCoin.value);
   let availIn: bigint;
+  let overfundedBtcSats = 0n;
   if (order.give.kind === "asset") {
     const giveAssetId = order.give.assetId.toLowerCase();
     availIn = orderCoin.assets?.find((a) => a.assetId.toLowerCase() === giveAssetId)?.amount ?? 0n;
+  } else if (locked > order.give.amount) {
+    availIn = order.give.amount;
+    overfundedBtcSats = locked - order.give.amount;
   } else {
     availIn = locked;
   }
-  if (fillIn < order.minFill || fillIn >= availIn) {
-    throw new Error(`fillIn (${fillIn}) must sit in [${order.minFill}, ${availIn})`);
-  }
   const remIn = availIn - fillIn;
+  if (fillIn < order.minFill || remIn < order.minFill) {
+    throw new Error(`fillIn (${fillIn}) and remainder (${remIn}) must both be >= minFill (${order.minFill})`);
+  }
   const minReqOut = (order.want.amount * fillIn + order.give.amount - 1n) / order.give.amount;
   const paidOut = input.paidOutAmount ?? minReqOut;
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below pro-rata minimum (${minReqOut})`);
 
   const remOutSats = order.give.kind === "btc" ? remIn : locked;
-  const userOutSats = order.want.kind === "btc" ? paidOut : CARRIER_SATS;
+  const userOutSats = order.want.kind === "btc"
+    ? paidOut + overfundedBtcSats
+    : (overfundedBtcSats >= CARRIER_SATS ? overfundedBtcSats : CARRIER_SATS);
   const takerReceiveSats = order.give.kind === "btc"
     ? fillIn
     : (input.takerReceiveCarrierSats ?? CARRIER_SATS);
 
   const outputs: { script: Uint8Array; amount: bigint }[] = [
-    { script: order.userPkScript, amount: userOutSats }, // vout 0: maker pro-rata payout
+    { script: order.userPkScript, amount: userOutSats }, // vout 0: maker pro-rata payout (+ any overfunded BTC excess)
     { script: order.orderPkScript, amount: remOutSats }, // vout 1: unfilled remainder tunneled to self
     { script: input.takerReceivePkScript, amount: takerReceiveSats }, // vout 2: taker receives fillIn
     ...(input.takerChangeOutputs ?? []),

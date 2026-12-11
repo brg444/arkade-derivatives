@@ -352,6 +352,7 @@ export type ReboardSigner = Uint8Array | ((sighash: Uint8Array, legIndex: number
 export type ReboardAuthSpec =
   | { kind: "keeper"; keeperIdx: 0 | 1; signer: ReboardSigner }
   | { kind: "party"; partyIdx: 0 | 1 | 2; signer: ReboardSigner }
+  | { kind: "user"; signer: ReboardSigner }
   | { kind: "single"; signer: ReboardSigner };
 
 async function runReboardSigner(signer: ReboardSigner, sighash: Uint8Array, legIndex: number): Promise<Uint8Array> {
@@ -506,7 +507,9 @@ export async function signReboardProof(input: {
           ? { keeperIdx: BigInt(input.auth.keeperIdx), keeperSig: sig }
           : input.auth.kind === "party"
             ? { partyIdx: BigInt(input.auth.partyIdx), partySig: sig }
-            : { renewerSig: sig };
+            : input.auth.kind === "user"
+              ? { userSig: sig }
+              : { renewerSig: sig };
       signedLegs.push({ ...leg, callArgs });
     }
     return buildReboardProofWithMessage({ legs: signedLegs, message });

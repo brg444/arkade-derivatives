@@ -988,7 +988,9 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
     true,
   );
 
-  // 2. StatePacket: canonical 64-byte codec, bilateral signing, and extension packet(34)
+  // 2. StatePacket: canonical 64-byte codec, vault-bound bilateral signing (M5), canonical rejection (L4), and packet(34)
+  const vaultPkA = p2trFromKey(WRITER_KEY);
+  const vaultPkB = p2trFromKey(HOLDER_KEY);
   const state = {
     mode: POSITION_MODE_LINEAR_LONG,
     seq: 7n,
@@ -1003,15 +1005,32 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
   const decoded = decodePositionState(blob);
   assert.deepEqual(decoded, { version: 1n, ...state });
 
-  const sigW = signPositionState(mkt, blob, privFromByte(0x02));
-  const sigH = signPositionState(mkt, blob, privFromByte(0x03));
+  // L4: negative-zero (`0x80` sign byte) and flipped sign-bit collateral are rejected by decodePositionState
+  const negZeroBlob = encodePositionState({ ...state, collateral: 0n });
+  negZeroBlob[55] = 0x80;
+  assert.throws(() => decodePositionState(negZeroBlob), /non-canonical/);
+  const negCollatBlob = Uint8Array.from(blob);
+  negCollatBlob[55] |= 0x80;
+  assert.throws(() => decodePositionState(negCollatBlob), /non-negative|non-canonical/);
+
+  const sigW = signPositionState(mkt, vaultPkA, blob, privFromByte(0x02));
+  const sigH = signPositionState(mkt, vaultPkA, blob, privFromByte(0x03));
   assert.equal(
-    verifyPositionStateSigs({ marketId: mkt, blob, pkA: WRITER_KEY, sigA: sigW, pkB: HOLDER_KEY, sigB: sigH }),
+    verifyPositionStateSigs({ marketId: mkt, vaultPkScript: vaultPkA, blob, minSeq: 7n, pkA: WRITER_KEY, sigA: sigW, pkB: HOLDER_KEY, sigB: sigH }),
     true,
+  );
+  // M5: cross-vault replay (different vaultPkScript) & stale minSeq (minSeq = 8) are rejected
+  assert.equal(
+    verifyPositionStateSigs({ marketId: mkt, vaultPkScript: vaultPkB, blob, minSeq: 7n, pkA: WRITER_KEY, sigA: sigW, pkB: HOLDER_KEY, sigB: sigH }),
+    false,
+  );
+  assert.equal(
+    verifyPositionStateSigs({ marketId: mkt, vaultPkScript: vaultPkA, blob, minSeq: 8n, pkA: WRITER_KEY, sigA: sigW, pkB: HOLDER_KEY, sigB: sigH }),
+    false,
   );
   // Same pubkey on both sides must be rejected
   assert.equal(
-    verifyPositionStateSigs({ marketId: mkt, blob, pkA: WRITER_KEY, sigA: sigW, pkB: WRITER_KEY, sigB: sigW }),
+    verifyPositionStateSigs({ marketId: mkt, vaultPkScript: vaultPkA, blob, pkA: WRITER_KEY, sigA: sigW, pkB: WRITER_KEY, sigB: sigW }),
     false,
   );
 
@@ -1107,6 +1126,60 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
   });
   assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
   assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
+
+  // 5. Audit M1, M2, M3, M6, L1 on OrderIntent SDK builders:
+  //    - BTC -> BTC partial fill on overfunded order (`100_330n`)
+  //    - M2 rejects remainder < minFill
+  //    - M6 allows $100,000 partial Asset -> Asset order
+  const btc2btc = bindOrderIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "btc", amount: 100_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline: DEADLINE,
+  });
+  const btc2btcPartial = buildOrderPartialFill({
+    order: btc2btc,
+    orderCoin: { txid: "94".repeat(32), vout: 0, value: 100_330n, prevTx: dummyPrevTx(btc2btc.orderPkScript, 100_330n) },
+    fillIn: 40_000n,
+    takerSpends: [{
+      coin: { txid: "95".repeat(32), vout: 0, value: 40_000n, prevTx: dummyPrevTx(takerDefault.pkScript, 40_000n) },
+      tapLeafScript: takerDefault.forfeit(),
+      tapTree: takerDefault.encode(),
+    }],
+    takerReceivePkScript: takerDefault.pkScript,
+    checkpoint: cp,
+  });
+  assert.equal(btc2btcPartial.arkTx.getOutput(0).amount, 40_330n);
+  assert.equal(btc2btcPartial.arkTx.getOutput(1).amount, 60_000n);
+  assert.throws(
+    () =>
+      buildOrderPartialFill({
+        order: btc2btc,
+        orderCoin: { txid: "94".repeat(32), vout: 0, value: 100_000n, prevTx: dummyPrevTx(btc2btc.orderPkScript, 100_000n) },
+        fillIn: 95_000n, // leaves 5,000 < minFill 10,000 (M2)
+        takerSpends: [{
+          coin: { txid: "95".repeat(32), vout: 0, value: 95_000n, prevTx: dummyPrevTx(takerDefault.pkScript, 95_000n) },
+          tapLeafScript: takerDefault.forfeit(),
+          tapTree: takerDefault.encode(),
+        }],
+        takerReceivePkScript: takerDefault.pkScript,
+        checkpoint: cp,
+      }),
+    /minFill/,
+  );
+  const instPartial = bindOrderIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 100_000_000_000n },
+    allowPartial: true,
+    minFill: 20_000_000n,
+    deadline: DEADLINE,
+  });
+  assert.equal(instPartial.allowPartial, true);
 });
 
 test("audit regressions: C1 signReboardProof, M2-M6, L2 token burn, L5 legacy 2-key emulator, and product-neutral verifyOrderQuote", async () => {

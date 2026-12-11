@@ -6,11 +6,21 @@ pragma arkade ^0.2.0;
 //   [0..8)   version      (currently 1)
 //   [8..16)  mode         (0=inverse_short, 1=inverse_long, 2=linear_short, 3=linear_long)
 //   [16..24) seq          (monotonic state sequence >= 0)
-//   [24..32) size         (USD cents for inverse; sats for linear)
-//   [32..40) entryPrice   (USD cents per unit)
+//   [24..32) size         (USD cents for inverse; sats for linear; > 0)
+//   [32..40) entryPrice   (USD cents per unit; > 0)
 //   [40..48) entryFunding (biased cumulative funding index >= 0)
-//   [48..56) collateral   (sats for inverse; margin asset units for linear)
+//   [48..56) collateral   (sats for inverse; margin asset units for linear; >= 0)
 //   [56..64) maintBps     (maintenance margin threshold in bps, 1..9999)
+//
+// Audit M5 + L4 fixes:
+//   - `validateCanonical` decodes all 8 slots, range-checks every field, and verifies exact
+//     byte-for-byte re-encoding (blocking negative sign-bit tampering and negative-zero slots).
+//   - `stateDigest` binds BOTH `marketId` AND `sha256(vaultScript)`, preventing cross-vault replay.
+//   - `verifySignedState` enforces `validateCanonical(blob)` and `seq >= minSeq` (`requireNewerState`
+//     enforces strict `seq > prevSeq`).
+//
+// Audit L6 note: `ark-lib` `NewExtensionFromTx` reads the first extension `OP_RETURN` output;
+// indexers observing `packet(34)` MUST read the first extension output only (matching `arkd`).
 library StatePacket {
   const int PACKET_TYPE = 34;
   const int VERSION = 1;
@@ -80,30 +90,59 @@ library StatePacket {
     return readSlot(blob, 56);
   }
 
-  function stateDigest(bytes32 marketId, bytes blob) bytes32 {
+  // Strictly validate all 8 slots and enforce byte-for-byte canonical encoding (audit L4 fix).
+  function validateCanonical(bytes blob) {
     require(size(blob) == BLOB_SIZE, "state size");
     require(readVersion(blob) == VERSION, "state version");
-    return sha256(bytes("ARKADE-STATE") + marketId + blob);
+    bytes rebuilt = encode(
+      readMode(blob),
+      readSeq(blob),
+      readSize(blob),
+      readEntryPrice(blob),
+      readEntryFunding(blob),
+      readCollateral(blob),
+      readMaintBps(blob)
+    );
+    require(rebuilt == blob, "non-canonical state blob");
   }
 
-  // Require the current transaction's extension packet 34 to publish `expectedBlob` verbatim for indexers/keepers.
+  // Enforce strict sequence advancement `readSeq(blob) > prevSeq` (audit M5 fix).
+  function requireNewerState(bytes blob, int prevSeq) {
+    validateCanonical(blob);
+    require(readSeq(blob) > prevSeq, "stale state seq");
+  }
+
+  // Vault-bound canonical SHA-256 digest (audit M5 fix: binds `vaultScript` version + 32-byte program
+  // to block cross-vault replay).
+  function stateDigest(bytes32 marketId, ScriptPubKey vaultScript, bytes blob) bytes32 {
+    validateCanonical(blob);
+    return sha256(
+      bytes("ARKADE-STATE") + marketId + int2bytes(vaultScript.version, 1) + vaultScript.program + blob
+    );
+  }
+
+  // Require the current transaction's first extension `packet(34)` to publish canonical `expectedBlob`.
   function requirePublished(bytes expectedBlob) {
-    require(size(expectedBlob) == BLOB_SIZE, "state size");
+    validateCanonical(expectedBlob);
     require(tx.packet.has(PACKET_TYPE), "missing state packet");
     require(tx.packet(PACKET_TYPE) == expectedBlob, "state packet mismatch");
   }
 
-  // Verify a bilateral off-chain state snapshot co-signed by both parties (e.g. trader + LP).
+  // Verify a canonical, vault-bound, sequence-checked bilateral off-chain state snapshot (audit M5 + L4 fixes).
   function verifySignedState(
     bytes32 marketId,
+    ScriptPubKey vaultScript,
     bytes blob,
+    int minSeq,
     pubkey pkA,
     signature sigA,
     pubkey pkB,
     signature sigB
   ) {
     require(pkA != pkB, "distinct parties");
-    bytes32 h = stateDigest(marketId, blob);
+    require(minSeq >= 0, "minSeq");
+    bytes32 h = stateDigest(marketId, vaultScript, blob);
+    require(readSeq(blob) >= minSeq, "stale state seq");
     require(checkSigFromStack(sigA, pkA, h), "state sig A");
     require(checkSigFromStack(sigB, pkB, h), "state sig B");
   }

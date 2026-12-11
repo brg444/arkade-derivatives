@@ -7,6 +7,13 @@ import "./primitives/linear_vault.ark";
 import "./primitives/covenant_guards.ark";
 
 // Test-only Go VM harness exercising all 5 low-level primitive libraries inside arkd-signer.
+// Updated per primitives audit (H1, H2, M4, M5, L2, L3, L4):
+//   - Drops `reboardBtc` with `assets: false` (H1); every reboard preserves assets.
+//   - Exercises large institutional inverse liquidation without artificial notional caps (H2).
+//   - Enforces DIA-backed `verifyFundingIndex` with strict `prevEpoch` (M4) and vault-bound
+//     canonical `verifySignedState` with `minSeq` (M5 + L4).
+//   - Correctly distinguishes long (`mode == 1 || mode == 3`) vs short (`mode == 0 || mode == 2`)
+//     and selects `cumFundingLong` vs `cumFundingShort` accordingly (L2).
 contract PrimitivesHarness(
   bytes32 symbolHash,
   bytes32 marketId,
@@ -24,6 +31,7 @@ contract PrimitivesHarness(
 
   @allow(unsigned-spend-path, "harness: exercises OracleStream.verifyFreshMark + MarginMath inverse PnL/liquidation")
   function checkInverseLiquidation(
+    int minTime,
     int price,
     int time,
     int nonce,
@@ -44,6 +52,7 @@ contract PrimitivesHarness(
     int markCents = OracleStream.verifyFreshMark(
       symbolHash,
       maxAge,
+      minTime,
       oracleA,
       oracleB,
       oracleC,
@@ -67,13 +76,19 @@ contract PrimitivesHarness(
     require(tx.outputs[0].value >= bounty, "bounty");
   }
 
-  @allow(unsigned-spend-path, "harness: exercises OracleStream.verifyFundingIndex + StatePacket + MarginMath linear PnL + LinearVault split")
+  @allow(unsigned-spend-path, "harness: exercises DIA-backed OracleStream.verifyFundingIndex + vault-bound StatePacket + MarginMath linear PnL + LinearVault split")
   function settleLinearFromSignedState(
+    int prevEpoch,
+    int minSeq,
     int epoch,
-    int markCents,
+    int price,
+    int time,
+    int nonce,
+    int intentExpiry,
+    int diaKey,
+    signature diaSig,
     int cumFundingLong,
     int cumFundingShort,
-    int time,
     int idx1,
     signature sig1,
     int idx2,
@@ -84,23 +99,38 @@ contract PrimitivesHarness(
     int usdScale
   ) {
     require(this.activeInputIndex == 0, "harness input 0");
-    OracleStream.verifyFundingIndex(
+    int markCents = OracleStream.verifyFundingIndex(
       marketId,
+      symbolHash,
       maxAge,
+      prevEpoch,
       oracleA,
       oracleB,
       oracleC,
       epoch,
-      markCents,
+      price,
+      time,
+      nonce,
+      intentExpiry,
+      diaKey,
+      diaSig,
       cumFundingLong,
       cumFundingShort,
-      time,
       idx1,
       sig1,
       idx2,
       sig2
     );
-    StatePacket.verifySignedState(marketId, stateBlob, pkA, stateSigA, pkB, stateSigB);
+    StatePacket.verifySignedState(
+      marketId,
+      tx.input.current.script,
+      stateBlob,
+      minSeq,
+      pkA,
+      stateSigA,
+      pkB,
+      stateSigB
+    );
     StatePacket.requirePublished(stateBlob);
 
     int mode = StatePacket.readMode(stateBlob);
@@ -109,21 +139,14 @@ contract PrimitivesHarness(
     int entryFunding = StatePacket.readEntryFunding(stateBlob);
     int collateral = StatePacket.readCollateral(stateBlob);
 
-    // Re-encode check verifies StatePacket.encode matches decoded fields verbatim.
-    bytes rebuilt = StatePacket.encode(
-      mode,
-      StatePacket.readSeq(stateBlob),
-      posSize,
-      entryPrice,
-      entryFunding,
-      collateral,
-      StatePacket.readMaintBps(stateBlob)
-    );
-    require(rebuilt == stateBlob, "roundtrip state");
+    bool isLong = mode == 1 || mode == 3;
+    int currentFundingIdx = cumFundingShort;
+    if (isLong) {
+      currentFundingIdx = cumFundingLong;
+    }
 
-    bool isLong = mode == 3;
     int pnl = MarginMath.linearPnlUnits(isLong, posSize, entryPrice, markCents, usdScale);
-    int funding = MarginMath.fundingPayment(posSize, entryFunding, cumFundingLong) * usdScale;
+    int funding = MarginMath.fundingPayment(posSize, entryFunding, currentFundingIdx) * usdScale;
     int locked = LinearVault.requireAssetLocked(marginAsset, collateral);
     int payoutA = MarginMath.clampEquity(collateral, pnl, funding, locked);
     LinearVault.requireAssetSplit(marginAsset, locked, payoutA, scriptA, scriptB, DUST);
@@ -134,9 +157,9 @@ contract PrimitivesHarness(
     LinearVault.requireAssetReboard(marginAsset, pkA, renewerSig);
   }
 
-  @allow(output-value-unchecked, "CovenantGuards.requireAuthorizedReboard uses OP_TUNNEL")
-  function reboardBtc(signature renewerSig) {
-    CovenantGuards.requireAuthorizedReboard(pkA, renewerSig, false);
+  @allow(output-value-unchecked, "CovenantGuards.requireAuthorizedReboard always uses OP_TUNNEL({ script: true, value: true, assets: true })")
+  function reboardGuarded(signature renewerSig) {
+    CovenantGuards.requireAuthorizedReboard(pkA, renewerSig);
   }
 
   function coopUpdate(signature sigA, signature sigB) {

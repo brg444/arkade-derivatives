@@ -7,8 +7,17 @@ import { xOnly } from "../hex.js";
 
 /**
  * Exact TypeScript mirror of `packages/contracts/ark/primitives/state_packet.ark`.
- * Encodes, decodes, hashes, and bilaterally signs canonical 64-byte position state packets
- * (`packetType = 34`) for stateful Arkade margin/perp/rolling vaults.
+ * Encodes, strictly decodes, vault-binds, and bilaterally signs canonical 64-byte position
+ * state packets (`packetType = 34`) for stateful Arkade margin/perp/rolling vaults.
+ *
+ * Audit M5, L4 & L6 fixes:
+ *  - `decodePositionState` rejects negative slots, negative-zero (`0x80`), and any non-canonical
+ *    8-byte script-num encoding via byte-for-byte re-encode equality.
+ *  - `positionStateDigest` binds BOTH `marketId` AND the P2TR `vaultPkScript` (`version || program`),
+ *    preventing cross-vault replay.
+ *  - `verifyPositionStateSigs` enforces `minSeq` and canonical decoding.
+ *  - Indexers reading `packet(34)` MUST inspect only the FIRST extension `OP_RETURN` output
+ *    (matching `ark-lib` `NewExtensionFromTx`).
  */
 
 export const STATE_PACKET_TYPE = 34;
@@ -45,6 +54,28 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** Extract `int2bytes(version, 1) || program` matching Arkade Script `int2bytes(vaultScript.version, 1) + vaultScript.program`. */
+function encodeVaultScriptBinding(vaultPkScript: Uint8Array): Uint8Array {
+  if (vaultPkScript.length === 34 && vaultPkScript[0] === 0x51 && vaultPkScript[1] === 0x20) {
+    return concatBytes(new Uint8Array([0x01]), vaultPkScript.subarray(2));
+  }
+  if (vaultPkScript.length === 22 && vaultPkScript[0] === 0x00 && vaultPkScript[1] === 0x14) {
+    return concatBytes(new Uint8Array([0x00]), vaultPkScript.subarray(2));
+  }
+  if (vaultPkScript.length === 34 && vaultPkScript[0] === 0x00 && vaultPkScript[1] === 0x20) {
+    return concatBytes(new Uint8Array([0x00]), vaultPkScript.subarray(2));
+  }
+  throw new Error("vaultPkScript must be a canonical SegWit v0 or Taproot v1 ScriptPubKey");
+}
+
 export function encodePositionState(state: PositionState): Uint8Array {
   const version = state.version ?? STATE_PACKET_VERSION;
   if (version !== STATE_PACKET_VERSION) throw new Error(`unsupported state version: ${version}`);
@@ -69,17 +100,22 @@ export function encodePositionState(state: PositionState): Uint8Array {
   );
 }
 
+/**
+ * Strictly decode a 64-byte position-state blob, rejecting negative slots, negative zero (`0x80`),
+ * out-of-range fields, and any non-canonical encoding (audit L4 fix).
+ */
 export function decodePositionState(blob: Uint8Array): PositionState {
   if (blob.length !== STATE_PACKET_BYTES) {
     throw new Error(`state packet must be ${STATE_PACKET_BYTES} bytes, got ${blob.length}`);
   }
   const version = bin2num(blob.subarray(0, 8));
   if (version !== STATE_PACKET_VERSION) throw new Error(`unsupported state version: ${version}`);
-  const modeNum = Number(bin2num(blob.subarray(8, 16)));
-  if (modeNum !== 0 && modeNum !== 1 && modeNum !== 2 && modeNum !== 3) {
-    throw new Error(`invalid position mode: ${modeNum}`);
+  const modeBig = bin2num(blob.subarray(8, 16));
+  const modeNum = Number(modeBig);
+  if (modeBig < 0n || modeBig > 3n) {
+    throw new Error(`invalid position mode: ${modeBig}`);
   }
-  return {
+  const decoded: PositionState = {
     version,
     mode: modeNum as PositionMode,
     seq: bin2num(blob.subarray(16, 24)),
@@ -89,32 +125,61 @@ export function decodePositionState(blob: Uint8Array): PositionState {
     collateral: bin2num(blob.subarray(48, 56)),
     maintBps: bin2num(blob.subarray(56, 64)),
   };
+  // Re-encode check enforces every range invariant AND rejects non-canonical / negative-zero bytes.
+  const canonical = encodePositionState(decoded);
+  if (!bytesEqual(canonical, blob)) {
+    throw new Error("non-canonical position state encoding");
+  }
+  return decoded;
 }
 
-/** Canonical SHA-256 digest matching `StatePacket.stateDigest(marketId, blob)`. */
-export function positionStateDigest(marketId: Uint8Array, blob: Uint8Array): Uint8Array {
+/** Canonical vault-bound SHA-256 digest matching `StatePacket.stateDigest(marketId, vaultScript, blob)`. */
+export function positionStateDigest(
+  marketId: Uint8Array,
+  vaultPkScript: Uint8Array,
+  blob: Uint8Array,
+): Uint8Array {
   if (marketId.length !== 32) throw new Error("marketId must be 32 bytes");
-  if (blob.length !== STATE_PACKET_BYTES) throw new Error(`state blob must be ${STATE_PACKET_BYTES} bytes`);
-  return sha256(concatBytes(STATE_DOMAIN, marketId, blob));
+  decodePositionState(blob);
+  return sha256(concatBytes(STATE_DOMAIN, marketId, encodeVaultScriptBinding(vaultPkScript), blob));
 }
 
-export function signPositionState(marketId: Uint8Array, blob: Uint8Array, secretKey: Uint8Array): Uint8Array {
-  return schnorr.sign(positionStateDigest(marketId, blob), secretKey);
+export function signPositionState(
+  marketId: Uint8Array,
+  vaultPkScript: Uint8Array,
+  blob: Uint8Array,
+  secretKey: Uint8Array,
+): Uint8Array {
+  return schnorr.sign(positionStateDigest(marketId, vaultPkScript, blob), secretKey);
 }
 
 export function verifyPositionStateSigs(input: {
   marketId: Uint8Array;
+  vaultPkScript: Uint8Array;
   blob: Uint8Array;
+  minSeq?: bigint;
   pkA: Uint8Array;
   sigA: Uint8Array;
   pkB: Uint8Array;
   sigB: Uint8Array;
 }): boolean {
   if (input.sigA.length !== 64 || input.sigB.length !== 64) return false;
+  let state: PositionState;
+  try {
+    state = decodePositionState(input.blob);
+  } catch {
+    return false;
+  }
+  if (input.minSeq !== undefined && state.seq < input.minSeq) return false;
   const a = xOnly(input.pkA);
   const b = xOnly(input.pkB);
-  if (a.every((v, i) => v === b[i])) return false;
-  const h = positionStateDigest(input.marketId, input.blob);
+  if (bytesEqual(a, b)) return false;
+  let h: Uint8Array;
+  try {
+    h = positionStateDigest(input.marketId, input.vaultPkScript, input.blob);
+  } catch {
+    return false;
+  }
   try {
     return schnorr.verify(input.sigA, h, a) && schnorr.verify(input.sigB, h, b);
   } catch {
@@ -122,9 +187,10 @@ export function verifyPositionStateSigs(input: {
   }
 }
 
-/** Build an Arkade Extension `UnknownPacket(34, blob)` for attaching position state to any transaction. */
+/** Build an Arkade Extension `UnknownPacket(34, blob)` for attaching canonical position state to any transaction. */
 export function positionStateExtensionPacket(stateOrBlob: PositionState | Uint8Array): UnknownPacket {
-  const blob = stateOrBlob instanceof Uint8Array ? stateOrBlob : encodePositionState(stateOrBlob);
-  if (blob.length !== STATE_PACKET_BYTES) throw new Error(`state blob must be ${STATE_PACKET_BYTES} bytes`);
+  const blob = stateOrBlob instanceof Uint8Array
+    ? (decodePositionState(stateOrBlob), stateOrBlob)
+    : encodePositionState(stateOrBlob);
   return new UnknownPacket(STATE_PACKET_TYPE, blob);
 }

@@ -429,9 +429,32 @@ test("MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, 
   assert.equal(clampEquity({ collateral: 1_000n, pnl: -5_000n, fundingOwed: 0n, maxPayout: 2_000n }), 0n);
   assert.equal(clampEquity({ collateral: 1_000n, pnl: 5_000n, fundingOwed: 0n, maxPayout: 2_000n }), 2_000n);
 
-  // Out-of-range guards reject unsafe inputs
+  // Audit H2: institutional $60M inverse & $10M 6-decimal linear positions liquidate & accrue funding cleanly (no artificial cap)
+  const bigInvPnl = inversePnlSats({
+    isLong: true,
+    sizeUsdCents: 6_000_000_000n, // $60M
+    entryCents: 6_000_000n,
+    markCents: 5_295_025n,
+  });
+  const bigEq = clampEquity({ collateral: 18_000_000_000n, pnl: bigInvPnl, fundingOwed: 0n, maxPayout: 18_000_000_000n });
+  const bigMarkNotional = (6_000_000_000n * 100_000_000n) / 5_295_025n; // > 1.13e11 sats
+  assert.equal(isLiquidatable({ equity: bigEq, notionalUnits: bigMarkNotional, maintenanceMarginBps: 500n }), true);
+  assert.equal(
+    fundingPayment({
+      notionalUnits: 10_000_000_000_000n, // $10M in 6-decimal USD
+      entryFundingIdx: FUNDING_BIAS,
+      currentFundingIdx: FUNDING_BIAS + 100_000n,
+    }),
+    10_000_000_000n,
+  );
+  assert.equal(
+    isLiquidatable({ equity: 400_000_000_000n, notionalUnits: 10_000_000_000_000n, maintenanceMarginBps: 500n }),
+    true,
+  );
+
+  // Out-of-range guards reject non-positive inputs and invalid bps
   assert.throws(() => inversePnlSats({ isLong: true, sizeUsdCents: 0n, entryCents: 5_000_000n, markCents: 5_000_000n }));
-  assert.throws(() => fundingPayment({ notionalUnits: 100_000_000n, entryFundingIdx: 0n, currentFundingIdx: 2_000_000_000n }));
+  assert.throws(() => fundingPayment({ notionalUnits: 0n, entryFundingIdx: 0n, currentFundingIdx: 100n }));
   assert.throws(() => isLiquidatable({ equity: 100n, notionalUnits: 1_000n, maintenanceMarginBps: 10_000n }));
 });
 
