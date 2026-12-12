@@ -390,6 +390,8 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 	liqTx := wire.NewMsgTx(3)
 	liqTx.AddTxIn(wire.NewTxIn(&opIn, nil, nil))
 	liqTx.AddTxOut(wire.NewTxOut(bigBounty, scriptA))
+	// Phase-2 P3: balance full 180 Bitcoin collateral (1.8 BTC bounty + 178.2 BTC remaining equity/counterparty).
+	liqTx.AddTxOut(wire.NewTxOut(bigCollatSats-bigBounty, scriptB))
 	prevs := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{opIn: wire.NewTxOut(bigCollatSats, harness.pkScript)}}
 
 	mkLiqWit := func(minTime int64) wire.TxWitness {
@@ -616,6 +618,64 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 	}
 	if err := execArkadeLeaf(t, harness, "coopUpdate", "coopUpdate", opPriv.PubKey(), coopTx, 0, prevsCoop, wire.TxWitness{cSigB.Serialize(), cSigA.Serialize()}, withClock(coopDl+1)); err == nil {
 		t.Fatal("expected expired coopUpdate to fail")
+	}
+
+	// 5. Phase-2 P3: LinearVault.requireAssetRemainder enforces exact `== rem` (rejects padding or shortage)
+	//    and linear 2-way split works cleanly from a single 330-sat vault carrier + 330-sat keeper carrier input.
+	runRemCase := func(withdrawn, outRem uint64) error {
+		remPkt := mustAssetPacket(t, []asset.AssetGroup{{
+			AssetId: usdAsset,
+			Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 0, Amount: uint64(lockedUsd)}},
+			Outputs: []asset.AssetOutput{
+				{Type: asset.AssetOutputTypeLocal, Vout: 0, Amount: outRem},
+				{Type: asset.AssetOutputTypeLocal, Vout: 1, Amount: uint64(lockedUsd) - outRem},
+			},
+		}})
+		remTx := wire.NewMsgTx(3)
+		remTx.AddTxIn(wire.NewTxIn(&opIn, nil, nil))
+		opCarry := dummyOutPoint(0x95, 0)
+		remTx.AddTxIn(wire.NewTxIn(&opCarry, nil, nil))
+		remTx.AddTxOut(wire.NewTxOut(330, harness.pkScript))
+		remTx.AddTxOut(wire.NewTxOut(330, scriptA))
+		remTx.AddTxOut(extTxOut(t, remPkt))
+		prevRem := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+			opIn:    wire.NewTxOut(330, harness.pkScript),
+			opCarry: wire.NewTxOut(330, scriptB),
+		}}
+		return execArkadeLeaf(t, harness, "checkLinearRemainder", "checkLinearRemainder", opPriv.PubKey(), remTx, 0, prevRem, wire.TxWitness{int64Bytes(int64(withdrawn))})
+	}
+	if err := runRemCase(5_000_000_000, 15_000_000_000); err != nil {
+		t.Fatalf("checkLinearRemainder exact rem failed (P3): %v", err)
+	}
+	if err := runRemCase(5_000_000_000, 15_000_000_001); err == nil {
+		t.Fatal("expected checkLinearRemainder to reject padded rem+1 (P3)")
+	}
+	if err := runRemCase(5_000_000_000, 14_999_999_999); err == nil {
+		t.Fatal("expected checkLinearRemainder to reject short rem-1 (P3)")
+	}
+
+	// 6. Phase-2 P4: two already-funded OrderIntent coins CANNOT both fill inside one transaction (vin 1 rejected)
+	orderArt := loadArtifact(t, "order_intent.artifact.json")
+	dummyAsset, _ := asset.NewAssetId("0000000000000000000000000000000000000000000000000000000000000001", 0)
+	orderA := compileArtifact(t, orderArt, map[string][]byte{
+		"userPk": xOnlyPub(pkAPriv), "userScript.program": scriptA[2:], "userScript.version": int64Bytes(1),
+		"inAsset.txid": dummyAsset.Txid[:], "inAsset.gidx": int64Bytes(0), "inIsAsset": int64Bytes(0), "totalIn": int64Bytes(10_000),
+		"outAsset.txid": dummyAsset.Txid[:], "outAsset.gidx": int64Bytes(0), "outIsAsset": int64Bytes(0), "minTotalOut": int64Bytes(10_000),
+		"allowPartial": int64Bytes(0), "minFill": int64Bytes(10_000), "deadline": int64Bytes(coopDl),
+	}, cfg)
+	opOrd0 := dummyOutPoint(0x96, 0)
+	opOrd1 := dummyOutPoint(0x97, 0)
+	crossTx := wire.NewMsgTx(3)
+	crossTx.AddTxIn(wire.NewTxIn(&opOrd0, nil, nil))
+	crossTx.AddTxIn(wire.NewTxIn(&opOrd1, nil, nil))
+	crossTx.AddTxOut(wire.NewTxOut(10_000, scriptA))
+	crossTx.AddTxOut(wire.NewTxOut(10_000, scriptB))
+	prevCross := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		opOrd0: wire.NewTxOut(10_000, orderA.pkScript),
+		opOrd1: wire.NewTxOut(10_000, orderA.pkScript),
+	}}
+	if err := execArkadeLeaf(t, orderA, "fill", "fill", opPriv.PubKey(), crossTx, 1, prevCross, nil, withClock(coopDl-10)); err == nil {
+		t.Fatal("expected second funded OrderIntent at vin 1 to be rejected (P4 activeInputIndex == 0)")
 	}
 	_ = btcec.S256()
 }

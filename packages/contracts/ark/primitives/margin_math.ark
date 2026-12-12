@@ -34,9 +34,10 @@ library MarginMath {
 
   // Linear (USD-asset-margined) unrealized PnL in USD asset atomic units:
   //   `usdScale = 10^(decimals - 2)` (e.g. `1` for cents, `10000` for 6-decimal USDT/USDC).
-  //   Long:  trunc(sizeSats * (markCents - entryCents) / 1e8) * usdScale
+  //   Long:  trunc(sizeSats * (markCents - entryCents) * usdScale / 1e8)
   //   Short: -longPnl
-  // Strictly zero-sum (`longPnl + shortPnl == 0`).
+  // Scales before dividing under BigNum arithmetic (P9 fix) to preserve full sub-cent atomic precision
+  // while remaining strictly zero-sum (`longPnl + shortPnl == 0`).
   function linearPnlUnits(bool isLong, int sizeSats, int entryCents, int markCents, int usdScale) int {
     require(sizeSats > 0, "sizeSats positive");
     require(entryCents > 0, "entry positive");
@@ -44,8 +45,7 @@ library MarginMath {
     require(usdScale >= 1, "usdScale positive");
 
     int diff = markCents - entryCents;
-    int pnlCents = sizeSats * diff / SATS_PER_BTC;
-    int pnlUnits = pnlCents * usdScale;
+    int pnlUnits = sizeSats * diff * usdScale / SATS_PER_BTC;
     if (isLong) {
       return pnlUnits;
     }

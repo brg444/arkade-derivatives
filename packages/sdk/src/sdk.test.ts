@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  computeNclLoanTerms,
+  quoteSeriesOpen,
+  quoteSeriesTrade,
+} from "@arkade-os/derivatives-pricing";
+import {
   ArkAddress,
   asset,
   CSVMultisigTapscript,
@@ -39,6 +44,7 @@ import {
   btcUsdFixDigest,
   bytesToHex,
   calcArkadeProofSighash,
+  canonicalizeQuorum2of3,
   CARRIER_SATS,
   decodePositionState,
   encodePositionState,
@@ -46,6 +52,7 @@ import {
   freshMarkDigest,
   fundingIndexDigest,
   localDiaFeed,
+  mapSeriesTradeToOrderQuote,
   marketId,
   POSITION_MODE_LINEAR_LONG,
   positionStateExtensionPacket,
@@ -953,14 +960,22 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
   const markSigA = schnorr.sign(markDigest, privFromByte(0x04));
   const markSigC = schnorr.sign(markDigest, privFromByte(0x06));
   const oracles = [ORACLE_A_KEY, ORACLE_B_KEY, ORACLE_C_KEY] as const;
+  // Reversed order [2, 0] is rejected by strict VM-parity verifyQuorum2of3 and normalized by canonicalizeQuorum2of3 (P5)
   assert.equal(
     verifyQuorum2of3({
       digest: markDigest,
       oracles,
       quorum: [{ idx: 2, sig: markSigC }, { idx: 0, sig: markSigA }],
     }),
-    true,
+    false,
   );
+  const canonicalAC = canonicalizeQuorum2of3({
+    digest: markDigest,
+    oracles,
+    quorum: [{ idx: 2, sig: markSigC }, { idx: 0, sig: markSigA }],
+  });
+  assert.ok(canonicalAC !== null && canonicalAC[0].idx === 0 && canonicalAC[1].idx === 2);
+  assert.equal(verifyQuorum2of3({ digest: markDigest, oracles, quorum: canonicalAC }), true);
   // Duplicate oracle index must fail quorum check
   assert.equal(
     verifyQuorum2of3({
@@ -1875,4 +1890,279 @@ test("review regressions A01, A08, A09, A14 & A15: bilateral expiry grid, stale 
     checkpoint: cp,
   });
   assert.equal(cleanExitFill.arkTx.getOutput(0).amount, 2_000_000n + CARRIER_SATS);
+});
+
+test("phase-2 regressions P5, P6, P8 & Series RFQ mapper: strict quorum ordering, exact sub-hour APR parity, minFill verification, and 32 mapped trades", () => {
+  const cp = testCheckpoint();
+
+  // P5: verifyQuorum2of3 enforces strict ascending VM order across all 6 permutations;
+  //     canonicalizeQuorum2of3 normalizes any unordered valid pair into ascending VM order
+  const oracles: [Uint8Array, Uint8Array, Uint8Array] = [ORACLE_A_KEY, ORACLE_B_KEY, ORACLE_C_KEY];
+  const digest = freshMarkDigest({ symbolHash: symbolHash("BTC/USD"), cents: 5_295_025n, time: 1_796_310_958n });
+  const sigs = [0x04, 0x05, 0x06].map((b) => schnorr.sign(digest, privFromByte(b)));
+  for (const [a, b] of [[0, 1], [0, 2], [1, 2], [1, 0], [2, 0], [2, 1]] as const) {
+    const quorum = [{ idx: a, sig: sigs[a]! }, { idx: b, sig: sigs[b]! }] as const;
+    assert.equal(verifyQuorum2of3({ digest, oracles, quorum }), a < b, `ordering parity failed for [${a},${b}]`);
+    const canonical = canonicalizeQuorum2of3({ digest, oracles, quorum });
+    assert.ok(canonical !== null && canonical[0].idx < canonical[1].idx);
+    assert.equal(verifyQuorum2of3({ digest, oracles, quorum: canonical }), true);
+  }
+
+  // P6: verifySeriesOpenQuote.simpleApr matches quoteSeriesOpen & computeNclLoanTerms below 1 hour (86400s, 3600s, 1800s, 600s)
+  const nclTerms = { kind: 0 as const, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY };
+  const nclSeries = bindSeries({
+    operatorKey: OP_KEY,
+    ...nclTerms,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const nclId = seriesId({ ...nclTerms, network: "mutinynet" });
+  const verifiedNcl = verifySeriesDescriptor({
+    wire: {
+      series_id: nclId,
+      network: "mutinynet",
+      kind: 0,
+      strike1: "5000000",
+      strike2: "0",
+      expiry: Number(EXPIRY),
+      genesis_txid: GENESIS_TXID,
+      control_asset_id: nclSeries.assetIds.controlAssetId,
+      long_asset_id: nclSeries.assetIds.longAssetId,
+      short_asset_id: nclSeries.assetIds.shortAssetId,
+      vault_address: nclSeries.vaultAddress,
+      mint_address: nclSeries.mintAddress,
+      vault_pk_script: bytesToHex(nclSeries.vaultPkScript),
+      mint_pk_script: bytesToHex(nclSeries.mintPkScript),
+      oracle_pk: bytesToHex(ORACLE_A_KEY),
+      oracle_b_pk: bytesToHex(ORACLE_B_KEY),
+      oracle_c_pk: bytesToHex(ORACLE_C_KEY),
+      backup_pk_a: bytesToHex(BACKUP_A_KEY),
+      backup_pk_b: bytesToHex(BACKUP_B_KEY),
+      keeper_pk_a: bytesToHex(KEEPER_A_KEY),
+      keeper_pk_b: bytesToHex(KEEPER_B_KEY),
+      lane_count: 1,
+    },
+    expectedNetwork: "mutinynet",
+    operator: { operatorKey: OP_KEY },
+  });
+  for (const left of [86_400, 3_600, 1_800, 600]) {
+    const nowSec = Number(EXPIRY) - left;
+    const deadline = nowSec + 120;
+    const env = { nowSec, spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05 };
+    const priced = quoteSeriesOpen({ series: nclTerms, loanAmountCents: 100_000n, payoutRail: "btc", env });
+    assert.equal(priced.ok, true);
+    if (!priced.ok) continue;
+    const intent = bindSeriesOpenIntent({
+      operatorKey: OP_KEY,
+      userPk: HOLDER_KEY,
+      series: nclSeries,
+      collateral: priced.quote.btcNotionalSats,
+      payoutAmount: priced.quote.payoutAmount,
+      deadline: BigInt(deadline),
+    });
+    const verified = verifySeriesOpenQuote({
+      deskUrl: "https://desk.example.com",
+      wire: {
+        quote_id: "42".repeat(32),
+        mm_id: "desk",
+        series_id: nclId,
+        preview: false,
+        payout_rail: "btc",
+        loan_amount_cents: "100000",
+        btc_notional_sats: priced.quote.btcNotionalSats.toString(),
+        payout_amount: priced.quote.payoutAmount.toString(),
+        payout_asset_id: null,
+        payout_pk_script: bytesToHex(intent.payoutPkScript),
+        intent_address: intent.intentAddress,
+        intent_pk_script: bytesToHex(intent.intentPkScript),
+        valid_until: nowSec + 60,
+        deadline,
+      },
+      series: verifiedNcl,
+      expectedPayoutRail: "btc",
+      expectedLoanAmountCents: 100_000n,
+      expectedPayoutPkScriptHex: bytesToHex(intent.payoutPkScript),
+      maxCollateralSats: 1_000_000_000n,
+      walletSpotCents: 5_000_000,
+      userPkHex: bytesToHex(HOLDER_KEY),
+      operator: { operatorKey: OP_KEY },
+      nowSec,
+    });
+    const summary = computeNclLoanTerms({
+      ...nclTerms,
+      btcNotionalSats: priced.quote.btcNotionalSats,
+      spotCents: 5_000_000n,
+      loanAmountCents: 100_000n,
+      tenorSeconds: left,
+    });
+    assert.ok(Math.abs(verified.simpleApr - priced.quote.simpleApr) < 1e-10, `APR mismatch at left=${left}s`);
+    assert.ok(Math.abs(verified.simpleApr - summary.simpleApr) < 1e-10, `summary APR mismatch at left=${left}s`);
+  }
+
+  // P8 + REVIEW.md:104: exported mapSeriesTradeToOrderQuote bridges all 32 series trades through verifyOrderQuote + buildOrderFill,
+  //                     and verifyOrderQuote enforces expectedMinFill & maxMinFill
+  const mmDefault = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2048n },
+  });
+  const baseNow = Number(EXPIRY) - 30 * 86_400;
+  const tradeEnv = { nowSec: baseNow, spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05 };
+  let tradeCount = 0;
+  for (const [kind, strike1, strike2] of [
+    [0, 5_000_000n, 0n],
+    [0, 4_000_000n, 6_000_000n],
+    [1, 4_500_000n, 0n],
+    [1, 4_500_000n, 3_500_000n],
+  ] as const) {
+    const spec = { kind, strike1, strike2, expiry: EXPIRY };
+    const bound = bindSeries({
+      operatorKey: OP_KEY,
+      ...spec,
+      genesisTxid: GENESIS_TXID,
+      oraclePk: ORACLE_A_KEY,
+      oracleBPk: ORACLE_B_KEY,
+      oracleCPk: ORACLE_C_KEY,
+      backupPkA: BACKUP_A_KEY,
+      backupPkB: BACKUP_B_KEY,
+      keeperPkA: KEEPER_A_KEY,
+      keeperPkB: KEEPER_B_KEY,
+    });
+    const instId = seriesId({ ...spec, network: "mutinynet" });
+    for (const side of ["buy", "sell"] as const) {
+      for (const tokenSide of ["long", "short"] as const) {
+        for (const settlementRail of ["btc", "usd"] as const) {
+          const priced = quoteSeriesTrade({
+            series: spec,
+            side,
+            tokenSide,
+            qtySats: 10_000_000n,
+            settlementRail,
+            usdDecimals: 6,
+            env: tradeEnv,
+          });
+          assert.equal(priced.ok, true);
+          if (!priced.ok) continue;
+          const mapped = mapSeriesTradeToOrderQuote({
+            network: "mutinynet",
+            instrumentId: instId,
+            makerId: "desk-1",
+            quoteId: "55".repeat(32),
+            series: bound,
+            trade: priced.quote,
+            usdAssetId: USD_ASSET_ID,
+            userPk: HOLDER_KEY,
+            operator: { operatorKey: OP_KEY },
+            deadline: baseNow + 120,
+            validUntil: baseNow + 60,
+          });
+          const verified = verifyOrderQuote({
+            venueUrl: "https://desk.example.com",
+            network: "mutinynet",
+            wire: mapped.wire,
+            expectedInstrumentId: instId,
+            expectedGive: mapped.give,
+            expectedWant: mapped.want.kind === "btc" ? { kind: "btc" } : { kind: "asset", assetId: mapped.want.assetId },
+            minAcceptableWantAmount: mapped.want.amount,
+            expectedAllowPartial: false,
+            expectedMinFill: mapped.give.amount,
+            userPkHex: bytesToHex(HOLDER_KEY),
+            operator: { operatorKey: OP_KEY },
+            nowSec: baseNow,
+          });
+          assert.equal(verified.minFill, mapped.give.amount);
+          const orderCoin = {
+            txid: "71".repeat(32),
+            vout: 0,
+            value: mapped.give.kind === "btc" ? mapped.give.amount : CARRIER_SATS,
+            prevTx: dummyPrevTx(mapped.order.orderPkScript, mapped.give.kind === "btc" ? mapped.give.amount : CARRIER_SATS),
+            assets: mapped.give.kind === "asset" ? [{ assetId: mapped.give.assetId, amount: mapped.give.amount }] : [],
+          };
+          const contribution = mapped.want.kind === "btc" ? mapped.want.amount + CARRIER_SATS : CARRIER_SATS;
+          const built = buildOrderFill({
+            order: mapped.order,
+            orderCoin,
+            takerSpends: [{
+              coin: { txid: "72".repeat(32), vout: 0, value: contribution, prevTx: dummyPrevTx(mmDefault.pkScript, contribution) },
+              tapLeafScript: mmDefault.forfeit(),
+              tapTree: mmDefault.encode(),
+            }],
+            takerReceivePkScript: mmDefault.pkScript,
+            takerWantAssetInputs: mapped.want.kind === "asset" ? [{ takerSpendIndex: 0, amount: mapped.want.amount }] : undefined,
+            checkpoint: cp,
+          });
+          assert.ok(built.arkTx.outputsLength >= 2);
+          tradeCount++;
+        }
+      }
+    }
+  }
+  assert.equal(tradeCount, 32);
+
+  // P8: verifyOrderQuote rejects min_fill_mismatch and min_fill_too_high
+  const partialOrder = bindOrderIntent({
+    operatorKey: OP_KEY,
+    userPk: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 50_000_000n },
+    allowPartial: true,
+    minFill: 25_000n,
+    deadline: BigInt(baseNow + 120),
+  });
+  const partialWire = {
+    quote_id: "56".repeat(32),
+    maker_id: "desk-1",
+    instrument_id: "BTC-USD",
+    preview: false,
+    give: { kind: "btc" as const, amount: "100000" },
+    want: { kind: "asset" as const, asset_id: USD_ASSET_ID, amount: "50000000" },
+    allow_partial: true,
+    min_fill: "25000",
+    order_address: partialOrder.orderAddress,
+    order_pk_script: bytesToHex(partialOrder.orderPkScript),
+    deadline: baseNow + 120,
+    valid_until: baseNow + 60,
+  };
+  assert.throws(
+    () =>
+      verifyOrderQuote({
+        venueUrl: "https://desk.example.com",
+        network: "mutinynet",
+        wire: partialWire,
+        expectedInstrumentId: "BTC-USD",
+        expectedGive: { kind: "btc", amount: 100_000n },
+        expectedWant: { kind: "asset", assetId: USD_ASSET_ID },
+        minAcceptableWantAmount: 50_000_000n,
+        expectedAllowPartial: true,
+        expectedMinFill: 10_000n,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec: baseNow,
+      }),
+    (err: unknown) => err instanceof VerificationError && err.code === "min_fill_mismatch",
+  );
+  assert.throws(
+    () =>
+      verifyOrderQuote({
+        venueUrl: "https://desk.example.com",
+        network: "mutinynet",
+        wire: partialWire,
+        expectedInstrumentId: "BTC-USD",
+        expectedGive: { kind: "btc", amount: 100_000n },
+        expectedWant: { kind: "asset", assetId: USD_ASSET_ID },
+        minAcceptableWantAmount: 50_000_000n,
+        expectedAllowPartial: true,
+        maxMinFill: 20_000n,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec: baseNow,
+      }),
+    (err: unknown) => err instanceof VerificationError && err.code === "min_fill_too_high",
+  );
 });

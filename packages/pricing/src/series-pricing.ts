@@ -10,6 +10,7 @@ import {
   DEFAULT_SPREAD_BPS,
   DUST_SATS,
   MIN_MINT_SATS,
+  ORDER_MAX_UNITS,
   Q_MAX,
   SATS_PER_BTC,
   SECONDS_PER_YEAR,
@@ -58,19 +59,19 @@ export type SeriesPricingEnv = {
 
 export type SeriesIndicativePricing = {
   kind: SeriesKind;
-  /** Opening LTV = Loan Amount / (Bitcoin Notional * Spot) for kind 0; `1 - totalPremiumFraction` generally. */
-  openingLtv: number;
-  /** Simple annualized percentage rate for kind 0 NCL loans (0 for kind 1 put series). */
-  simpleApr: number;
+  /** Opening LTV = Loan Amount / (Bitcoin Notional * Spot) for kind 0 NCL loans (`null` for kind 1 put series). */
+  openingLtv: number | null;
+  /** Simple annualized percentage rate for kind 0 NCL loans (`null` for kind 1 put series). */
+  simpleApr: number | null;
   /** Fair Bitcoin fraction of 1 Long token (0..1). */
   fairLongFraction: number;
   /** Desk all-in ask Bitcoin fraction for 1 Long token (`fair + spread`, floored at intrinsic for kind 0). */
   totalPremiumFraction: number;
-  /** USD cents advanced per 1 Bitcoin (`10^8` sats) of collateral locked. */
-  advanceCentsPerBtc: bigint;
-  /** USD cents of Strike 1 per 1 Bitcoin of collateral locked. */
-  repaymentCentsPerBtc: bigint;
-  /** USD cents of Strike 2 per 1 Bitcoin of collateral locked, or `null` when `strike2 == 0`. */
+  /** USD cents advanced per 1 Bitcoin (`10^8` sats) of collateral locked (`null` for kind 1 put series). */
+  advanceCentsPerBtc: bigint | null;
+  /** USD cents of Strike 1 per 1 Bitcoin of collateral locked (`null` for kind 1 put series). */
+  repaymentCentsPerBtc: bigint | null;
+  /** USD cents of Strike 2 per 1 Bitcoin of collateral locked for capped kind 0 loans (`null` when uncapped or kind 1). */
   capCentsPerBtc: bigint | null;
   /** Remaining calendar days until series maturity. */
   daysToMaturity: number;
@@ -234,10 +235,24 @@ export function priceSeriesIndicative(
   if (!Number.isFinite(totalPremiumFraction) || totalPremiumFraction >= 1 - MIN_ADVANCE_FRACTION) {
     return null;
   }
+  if (core.kind !== 0) {
+    return {
+      kind: core.kind,
+      openingLtv: null,
+      simpleApr: null,
+      fairLongFraction: core.fairLongFraction,
+      totalPremiumFraction,
+      advanceCentsPerBtc: null,
+      repaymentCentsPerBtc: null,
+      capCentsPerBtc: null,
+      daysToMaturity: core.days,
+    };
+  }
+
   const rawOpeningLtv = 1 - totalPremiumFraction;
   const rawAdvanceCentsPerBtc = BigInt(Math.floor(rawOpeningLtv * env.spotCents));
   // For kind 0 NCL loans, never advance more per Bitcoin than Strike 1 (guarantees non-negative APR).
-  const advanceCentsPerBtc = core.kind === 0 && rawAdvanceCentsPerBtc > series.strike1
+  const advanceCentsPerBtc = rawAdvanceCentsPerBtc > series.strike1
     ? series.strike1
     : rawAdvanceCentsPerBtc;
   if (advanceCentsPerBtc <= 0n) return null;
@@ -245,7 +260,7 @@ export function priceSeriesIndicative(
   const openingLtv = Number(advanceCentsPerBtc) / env.spotCents;
   const repaymentCentsPerBtc = series.strike1;
   const capCentsPerBtc = series.strike2 > 0n ? series.strike2 : null;
-  const simpleApr = core.kind === 0 && core.years > 0
+  const simpleApr = core.years > 0
     ? ((Number(repaymentCentsPerBtc) - Number(advanceCentsPerBtc)) / Number(advanceCentsPerBtc)) / core.years
     : 0;
 
@@ -316,12 +331,21 @@ export function quoteSeriesTrade(input: {
   if (settlementRail === "btc" && priceSats <= DUST_SATS) {
     return { ok: false, reason: "price below dust" };
   }
+  if (settlementRail === "btc" && priceSats > ORDER_MAX_UNITS) {
+    return { ok: false, reason: "price exceeds OrderIntent max units" };
+  }
   const rawUsdCents = (Number(qtySats) / Number(SATS_PER_BTC)) * env.spotCents * quotedFraction;
   const priceUsdCents = side === "buy"
     ? BigInt(Math.ceil(rawUsdCents))
     : BigInt(Math.floor(rawUsdCents));
   if (priceUsdCents <= 0n) return { ok: false, reason: "price below minimum" };
   const scale = usdScaleFactor(input.usdDecimals ?? 2);
+  const priceUsdUnits = priceUsdCents * scale;
+  // Phase-2 P8 fix: fail closed when scaled USD asset units exceed OrderIntent's 10^15 ceiling
+  // (e.g. 18-decimal assets where even $0.01 = 10^16 units cannot be bound into OrderIntent).
+  if (settlementRail === "usd" && priceUsdUnits > ORDER_MAX_UNITS) {
+    return { ok: false, reason: "price exceeds OrderIntent max units" };
+  }
 
   return {
     ok: true,
@@ -335,7 +359,7 @@ export function quoteSeriesTrade(input: {
       quotedFraction,
       priceSats,
       priceUsdCents,
-      priceUsdUnits: priceUsdCents * scale,
+      priceUsdUnits,
       daysToMaturity: core.days,
     },
   };
@@ -372,7 +396,7 @@ export function quoteSeriesOpen(input: {
   }
 
   const indicative = priceSeriesIndicative(series, env);
-  if (!indicative) return { ok: false, reason: "series unavailable" };
+  if (!indicative || indicative.openingLtv === null) return { ok: false, reason: "series unavailable" };
 
   const spotCentsBig = BigInt(Math.round(env.spotCents));
   if (spotCentsBig <= 0n) return { ok: false, reason: "spot unavailable" };

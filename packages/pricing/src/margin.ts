@@ -38,6 +38,8 @@ export function inversePnlSats(input: {
 /**
  * Linear (USD-asset-margined) unrealized PnL in USD asset atomic units:
  *   `usdScale = 10^(decimals - 2)` (e.g. `1n` for cents, `10_000n` for 6-decimal USDT/USDC).
+ * Scales before dividing (`trunc(sizeSats * (markCents - entryCents) * usdScale / 1e8)`, P9 fix)
+ * to preserve full sub-cent atomic precision while remaining strictly zero-sum.
  */
 export function linearPnlUnits(input: {
   isLong: boolean;
@@ -52,8 +54,7 @@ export function linearPnlUnits(input: {
   if (markCents <= 0n) throw new Error(`markCents must be positive: ${markCents}`);
   if (usdScale < 1n) throw new Error(`usdScale must be >= 1: ${usdScale}`);
   const diff = markCents - entryCents;
-  const pnlCents = (sizeSats * diff) / SATS_PER_BTC;
-  const pnlUnits = pnlCents * usdScale;
+  const pnlUnits = (sizeSats * diff * usdScale) / SATS_PER_BTC;
   return isLong ? pnlUnits : -pnlUnits;
 }
 

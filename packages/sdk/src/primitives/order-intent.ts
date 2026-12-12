@@ -1,4 +1,4 @@
-import { DUST_SATS } from "@arkade-os/derivatives-pricing";
+import { DUST_SATS, ORDER_MAX_UNITS } from "@arkade-os/derivatives-pricing";
 import {
   asset,
   networks,
@@ -32,8 +32,8 @@ import {
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, Packet } = asset;
 
-/** Unified cap across FoK and partial fills (`10^15`, $1B in 6-decimal USD assets; BigNum VM; audit M6 fix). */
-export const ORDER_MAX_UNITS = 1_000_000_000_000_000n;
+/** Unified cap across FoK and partial fills (`10^15`, $1B in 6-decimal USD assets; BigNum VM; audit M6 + P8). */
+export { ORDER_MAX_UNITS };
 /** Deprecated aliases kept for backwards compatibility; both equal `ORDER_MAX_UNITS`. */
 export const ORDER_MAX_FOK_UNITS = ORDER_MAX_UNITS;
 export const ORDER_MAX_PARTIAL_UNITS = ORDER_MAX_UNITS;

@@ -1,4 +1,4 @@
-import type { BilateralKind, SeriesKind } from "@arkade-os/derivatives-pricing";
+import type { BilateralKind, SeriesKind, SeriesTradeQuoteCalc } from "@arkade-os/derivatives-pricing";
 
 import {
   DEFAULT_EXIT_DELAY_S,
@@ -9,8 +9,10 @@ import { bytesToHex, hexToBytes } from "../hex.js";
 import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
 import {
   bindOrderIntent,
+  type BoundOrderIntent,
   type OrderRailSpec,
 } from "../primitives/order-intent.js";
+import type { BoundSeries } from "../series/contracts.js";
 import { VerificationError } from "../series/verify.js";
 
 /**
@@ -164,6 +166,10 @@ export function verifyOrderQuote(input: {
   expectedWant: { kind: "btc" } | { kind: "asset"; assetId: string };
   minAcceptableWantAmount: bigint;
   expectedAllowPartial?: boolean;
+  /** Optional exact `min_fill` required from the venue (P8 fix). */
+  expectedMinFill?: bigint;
+  /** Optional upper bound on venue `min_fill` when partial fills are requested (P8 fix). */
+  maxMinFill?: bigint;
   maxDeadlineS?: number;
   /** Expected server unilateral exit delay from `arkd /v1/info` (defaults to `DEFAULT_EXIT_DELAY_S`). */
   expectedExitDelay?: bigint;
@@ -206,6 +212,18 @@ export function verifyOrderQuote(input: {
   const minFill = BigInt(wire.min_fill);
   if (minFill <= 0n || minFill > give.amount) {
     throw new VerificationError("invalid_min_fill", `min_fill out of bounds: ${minFill}`);
+  }
+  if (input.expectedMinFill !== undefined && minFill !== input.expectedMinFill) {
+    throw new VerificationError(
+      "min_fill_mismatch",
+      `quote min_fill (${minFill}) does not match requested expectedMinFill (${input.expectedMinFill})`,
+    );
+  }
+  if (input.maxMinFill !== undefined && minFill > input.maxMinFill) {
+    throw new VerificationError(
+      "min_fill_too_high",
+      `quote min_fill (${minFill}) exceeds caller maxMinFill (${input.maxMinFill})`,
+    );
   }
 
   if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
@@ -265,4 +283,91 @@ export function verifyOrderQuote(input: {
     exitDelay: expectedExitDelay,
     script: bound.script,
   };
+}
+
+function toWireOrderRail(rail: OrderRailSpec): WireOrderRail {
+  return rail.kind === "btc"
+    ? { kind: "btc", amount: rail.amount.toString() }
+    : { kind: "asset", asset_id: rail.assetId.toLowerCase(), amount: rail.amount.toString() };
+}
+
+/**
+ * Canonical Series RFQ mapper bridging `quoteSeriesTrade` (`@arkade-os/derivatives-pricing`) directly
+ * to a bound `OrderIntent` and product-neutral `WireOrderQuote` (Phase-2 REVIEW.md:104).
+ *
+ * Works across both series kinds (`0` Call/NCL, `1` Inverse Put), both sides (`buy` / `sell`),
+ * both token sides (`long` / `short`), and both settlement rails (`btc` / `usd` Arkade asset).
+ */
+export function mapSeriesTradeToOrderQuote(input: {
+  network: string;
+  instrumentId: string;
+  makerId: string;
+  quoteId: string | null;
+  preview?: boolean;
+  series: Pick<BoundSeries, "assetIds">;
+  trade: SeriesTradeQuoteCalc;
+  /** Required when `trade.settlementRail === "usd"`. */
+  usdAssetId?: string;
+  userPk: Uint8Array;
+  userPayoutKey?: Uint8Array;
+  operator: OperatorBindingOpts;
+  allowPartial?: boolean;
+  minFill?: bigint;
+  deadline: number;
+  validUntil: number;
+  exitDelay?: bigint;
+}): {
+  give: OrderRailSpec;
+  want: OrderRailSpec;
+  order: BoundOrderIntent;
+  wire: WireOrderQuote;
+} {
+  const { trade, series } = input;
+  let money: OrderRailSpec;
+  if (trade.settlementRail === "btc") {
+    money = { kind: "btc", amount: trade.priceSats };
+  } else {
+    const cleanUsd = input.usdAssetId?.trim().toLowerCase() ?? "";
+    if (!ASSET_ID_RE.test(cleanUsd)) {
+      throw new Error("mapSeriesTradeToOrderQuote requires valid 68-hex usdAssetId for USD settlement rail");
+    }
+    money = { kind: "asset", assetId: cleanUsd, amount: trade.priceUsdUnits };
+  }
+  const tokenAssetId = trade.tokenSide === "long"
+    ? series.assetIds.longAssetId.toLowerCase()
+    : series.assetIds.shortAssetId.toLowerCase();
+  const token: OrderRailSpec = { kind: "asset", assetId: tokenAssetId, amount: trade.qtySats };
+  const [give, want] = trade.side === "buy" ? [money, token] : [token, money];
+
+  const exitDelay = input.exitDelay ?? DEFAULT_EXIT_DELAY_S;
+  const order = bindOrderIntent({
+    ...input.operator,
+    hrp: input.operator.hrp ?? hrpForNetwork(input.network),
+    userPk: input.userPk,
+    ...(input.userPayoutKey ? { userPayoutKey: input.userPayoutKey } : {}),
+    give,
+    want,
+    allowPartial: input.allowPartial ?? false,
+    ...(input.minFill !== undefined ? { minFill: input.minFill } : {}),
+    deadline: BigInt(input.deadline),
+    exitDelay,
+  });
+
+  const wire: WireOrderQuote = {
+    quote_id: input.quoteId,
+    maker_id: input.makerId,
+    instrument_id: input.instrumentId,
+    preview: input.preview ?? false,
+    give: toWireOrderRail(give),
+    want: toWireOrderRail(want),
+    allow_partial: order.allowPartial,
+    min_fill: order.minFill.toString(),
+    order_address: order.orderAddress,
+    order_pk_script: bytesToHex(order.orderPkScript),
+    deadline: input.deadline,
+    valid_until: input.validUntil,
+    exit_delay: Number(exitDelay),
+  };
+
+  return { give, want, order, wire };
 }

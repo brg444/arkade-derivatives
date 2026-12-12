@@ -515,9 +515,15 @@ export function verifySeriesOpenQuote(input: {
 
   const repaymentAmountCents = nclRepaymentCents(series.strike1, btcNotionalSats);
   const capAmountCents = nclCapCents(series.strike2, btcNotionalSats);
-  const remainingDays = Math.max(1 / 24, (Number(series.expiry) - input.nowSec) / 86_400);
-  const verifiedSimpleApr = loanAmountCents > 0n
-    ? Math.max(0, ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) * (365 / remainingDays))
+  // Phase-2 P6 fix: use exact remaining seconds (guaranteed > 0 by `series_expired` above) so verified APR
+  // matches `quoteSeriesOpen` and `computeNclLoanTerms` identically across all tenors including < 1 hour.
+  const remainingSeconds = Number(series.expiry) - input.nowSec;
+  const verifiedSimpleApr = loanAmountCents > 0n && remainingSeconds > 0
+    ? Math.max(
+        0,
+        ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents))
+          * (31_536_000 / remainingSeconds),
+      )
     : 0;
 
   return {

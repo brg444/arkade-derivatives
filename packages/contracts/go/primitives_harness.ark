@@ -164,6 +164,13 @@ contract PrimitivesHarness(
     CovenantGuards.requireAuthorizedReboard(pkA, renewerSig);
   }
 
+  @allow(unsigned-spend-path, "harness: exercises LinearVault.requireAssetRemainder exact remainder enforcement (P3)")
+  @allow(output-script-unchecked, "LinearVault.requireAssetRemainder pins outputs[0].script == tx.input.current.script")
+  function checkLinearRemainder(int withdrawn) {
+    int locked = LinearVault.requireAssetLocked(marginAsset, withdrawn);
+    LinearVault.requireAssetRemainder(marginAsset, tx.input.current.script, locked, withdrawn, 0, DUST);
+  }
+
   function coopUpdate(signature sigA, signature sigB) {
     CovenantGuards.requireCoopAuth(pkA, sigA, pkB, sigB, CovenantGuards.CLOSE_DEADLINE_PACKET);
   }

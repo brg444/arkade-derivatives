@@ -25,6 +25,7 @@ import {
   quoteSeriesExit,
   quoteSeriesOpen,
   quoteSeriesTrade,
+  rankOrderQuotes,
   rankSeriesCashlessExitQuotes,
   rankSeriesOpenQuotes,
   rankSeriesUsdRepayQuotes,
@@ -265,7 +266,7 @@ test("series open/exit pricing enforces non-negative APR floor and fail-closed f
   assert.equal(priceSeriesIndicative(series, { ...env, fundingRate: 0 }), null);
 
   const ind = priceSeriesIndicative(series, env);
-  assert.ok(ind !== null);
+  assert.ok(ind !== null && ind.advanceCentsPerBtc !== null && ind.simpleApr !== null);
   assert.ok(ind.advanceCentsPerBtc <= series.strike1);
   assert.ok(ind.simpleApr >= 0);
 
@@ -589,4 +590,93 @@ test("review regressions A11 & A12: dust-folding distinction on discountCertific
       null,
     );
   }
+});
+
+test("phase-2 regressions P1, P7, P8, P9 & kind-1 indicative: multi-epoch linear funding, comparability rankers, 18-dec cap, sub-cent linear PnL, and put indicative cleanup", () => {
+  // P1: Two-epoch mark-based per-Bitcoin USD-cent funding ledger with 50% size reduction, negative rate, and missed/zero epoch
+  // Epoch 1 ($40k, +0.1% -> +4,000 cents/BTC): 1.0 BTC pays $40.00 (4,000 cents)
+  // Position reduces to 0.5 BTC between Epoch 1 and Epoch 2
+  // Epoch 2 ($60k, +0.1% -> +6,000 cents/BTC): 0.5 BTC pays $30.00 (3,000 cents) -> total $70.00
+  // Epoch 3 (missed/0% -> +0): pays $0.00
+  // Epoch 4 ($50k, -0.05% -> -2,500 cents/BTC): 0.5 BTC receives $12.50 (-1,250 cents) -> net $57.50
+  const idx0 = FUNDING_BIAS;
+  const idx1 = idx0 + 4_000n;
+  const idx2 = idx1 + 6_000n;
+  const idx3 = idx2; // missed/zero interval
+  const idx4 = idx3 - 2_500n;
+  const f1 = fundingPayment({ notionalUnits: 100_000_000n, entryFundingIdx: idx0, currentFundingIdx: idx1 });
+  const f2 = fundingPayment({ notionalUnits: 50_000_000n, entryFundingIdx: idx1, currentFundingIdx: idx2 });
+  const f3 = fundingPayment({ notionalUnits: 50_000_000n, entryFundingIdx: idx2, currentFundingIdx: idx3 });
+  const f4 = fundingPayment({ notionalUnits: 50_000_000n, entryFundingIdx: idx3, currentFundingIdx: idx4 });
+  assert.equal(f1, 4_000n);
+  assert.equal(f2, 3_000n);
+  assert.equal(f3, 0n);
+  assert.equal(f4, -1_250n);
+  assert.equal(f1 + f2 + f3 + f4, 5_750n); // exact $57.50
+
+  // P7: rankSeriesOpenQuotes isolates independent issuers by genesisTxid/longAssetId and comparable Rail A BTC payouts
+  const nowSec = 1_750_000_000;
+  const expiry = 1_806_048_000n;
+  const multiIssuer = [
+    { quoteId: "qA", mmId: "mmA", seriesId: "s-same", genesisTxid: "aa".repeat(32), longAssetId: "aa".repeat(32) + "0100", payoutAmount: 2_000_000n, loanAmountCents: 100_000n, btcNotionalSats: 2_144_129n, validUntil: nowSec + 60 },
+    { quoteId: "qB", mmId: "mmB", seriesId: "s-same", genesisTxid: "bb".repeat(32), longAssetId: "bb".repeat(32) + "0100", payoutAmount: 2_000_000n, loanAmountCents: 100_000n, btcNotionalSats: 2_100_000n, validUntil: nowSec + 60 },
+    { quoteId: "qA-small-payout", mmId: "mmC", seriesId: "s-same", genesisTxid: "aa".repeat(32), longAssetId: "aa".repeat(32) + "0100", payoutAmount: 1_980_000n, loanAmountCents: 100_000n, btcNotionalSats: 2_122_688n, validUntil: nowSec + 60 },
+  ];
+  const filtered = rankSeriesOpenQuotes(multiIssuer, {
+    seriesId: "s-same",
+    loanAmountCents: 100_000n,
+    nowSec,
+    genesisTxid: "aa".repeat(32),
+    longAssetId: "aa".repeat(32) + "0100",
+    expectedPayoutAmount: 2_000_000n,
+  });
+  assert.deepEqual(filtered.map((q) => q.quoteId), ["qA"]);
+
+  // Generic product-neutral rankOrderQuotes filters strictly by instrument, give/want, partial policy, and minFill
+  const usdAsset = "ff".repeat(32) + "0000";
+  const orderRanked = rankOrderQuotes(
+    [
+      { quoteId: "best", makerId: "mm1", instrumentId: "inst-1", give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId: usdAsset, amount: 55_000_000n }, allowPartial: true, minFill: 10_000n, validUntil: nowSec + 60 },
+      { quoteId: "worse", makerId: "mm2", instrumentId: "inst-1", give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId: usdAsset, amount: 52_000_000n }, allowPartial: true, minFill: 10_000n, validUntil: nowSec + 60 },
+      { quoteId: "minfill-too-big", makerId: "mm3", instrumentId: "inst-1", give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId: usdAsset, amount: 99_000_000n }, allowPartial: true, minFill: 50_000n, validUntil: nowSec + 60 },
+      { quoteId: "wrong-asset", makerId: "mm4", instrumentId: "inst-1", give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId: "ee".repeat(32) + "0000", amount: 99_000_000n }, allowPartial: true, minFill: 10_000n, validUntil: nowSec + 60 },
+    ],
+    {
+      instrumentId: "inst-1",
+      give: { kind: "btc", amount: 100_000n },
+      want: { kind: "asset", assetId: usdAsset },
+      nowSec,
+      expectedAllowPartial: true,
+      maxMinFill: 20_000n,
+    },
+  );
+  assert.deepEqual(orderRanked.map((q) => q.quoteId), ["best", "worse"]);
+
+  // P8: quoteSeriesTrade fails closed at 18 decimals (exceeds ORDER_MAX_UNITS = 10^15) while 6 & 12 succeed
+  const env = { nowSec: Number(expiry) - 30 * 86_400, spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05 };
+  const terms = { kind: 0 as const, strike1: 5_000_000n, strike2: 0n, expiry };
+  assert.equal(quoteSeriesTrade({ series: terms, side: "buy", tokenSide: "long", qtySats: 10_000_000n, settlementRail: "usd", usdDecimals: 6, env }).ok, true);
+  assert.equal(quoteSeriesTrade({ series: terms, side: "buy", tokenSide: "long", qtySats: 10_000_000n, settlementRail: "usd", usdDecimals: 12, env }).ok, true);
+  const dec18 = quoteSeriesTrade({ series: terms, side: "buy", tokenSide: "long", qtySats: 10_000_000n, settlementRail: "usd", usdDecimals: 18, env });
+  assert.equal(dec18.ok, false);
+  if (!dec18.ok) assert.match(dec18.reason, /OrderIntent max units/);
+
+  // REVIEW.md:104: priceSeriesIndicative returns null for NCL loan fields on kind 1 puts
+  const putInd = priceSeriesIndicative({ kind: 1, strike1: 4_500_000n, strike2: 0n, expiry }, env);
+  assert.ok(putInd !== null);
+  assert.equal(putInd.kind, 1);
+  assert.equal(putInd.openingLtv, null);
+  assert.equal(putInd.simpleApr, null);
+  assert.equal(putInd.advanceCentsPerBtc, null);
+  assert.equal(putInd.repaymentCentsPerBtc, null);
+  assert.equal(putInd.capCentsPerBtc, null);
+  assert.ok(putInd.fairLongFraction > 0 && putInd.totalPremiumFraction > putInd.fairLongFraction);
+
+  // P9: linearPnlUnits scales before dividing so 0.01 BTC on 1-cent move preserves exact sub-cent atomic units ($0.0001 = 100 units)
+  const step1 = linearPnlUnits({ isLong: true, sizeSats: 1_000_000n, entryCents: 5_000_000n, markCents: 5_000_001n, usdScale: 10_000n });
+  const step1Short = linearPnlUnits({ isLong: false, sizeSats: 1_000_000n, entryCents: 5_000_000n, markCents: 5_000_001n, usdScale: 10_000n });
+  const full100 = linearPnlUnits({ isLong: true, sizeSats: 1_000_000n, entryCents: 5_000_000n, markCents: 5_000_100n, usdScale: 10_000n });
+  assert.equal(step1, 100n);
+  assert.equal(step1 + step1Short, 0n);
+  assert.equal(100n * step1, full100);
 });
