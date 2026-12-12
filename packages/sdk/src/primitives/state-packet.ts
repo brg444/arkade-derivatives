@@ -102,7 +102,7 @@ export function encodePositionState(state: PositionState): Uint8Array {
 
 /**
  * Strictly decode a 64-byte position-state blob, rejecting negative slots, negative zero (`0x80`),
- * out-of-range fields, and any non-canonical encoding (audit L4 fix).
+ * out-of-range fields, and any non-canonical encoding.
  */
 export function decodePositionState(blob: Uint8Array): PositionState {
   if (blob.length !== STATE_PACKET_BYTES) {

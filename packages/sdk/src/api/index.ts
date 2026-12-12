@@ -328,7 +328,7 @@ function toWireOrderRail(rail: OrderRailSpec): WireOrderRail {
 
 /**
  * Canonical Series RFQ mapper bridging `quoteSeriesTrade` (`@arkade-os/derivatives-pricing`) directly
- * to a bound `OrderIntent` and product-neutral `WireOrderQuote` (Phase-2 REVIEW.md:104).
+ * to a bound `OrderIntent` and product-neutral `WireOrderQuote`.
  *
  * Works across both series kinds (`0` Call/NCL, `1` Inverse Put), both sides (`buy` / `sell`),
  * both token sides (`long` / `short`), and both settlement rails (`btc` / `usd` Arkade asset).

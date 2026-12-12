@@ -367,7 +367,7 @@ export function quoteSeriesTrade(input: {
 
 /**
  * NCL loan adapter: quote exact `btcNotionalSats` required to advance `loanAmountCents` on a
- * `kind 0` Call / Non-Callable Loan series. Rejects `kind !== 0` (audit M5 fix); use
+ * `kind 0` Call / Non-Callable Loan series. Rejects `kind !== 0`; use
  * `quoteSeriesTrade` for `kind 1` inverse puts or product-neutral option trading.
  * Rounds `btcNotionalSats` UP so the desk never under-collects collateral against its quoted spread.
  */

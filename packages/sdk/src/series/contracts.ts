@@ -83,7 +83,7 @@ export type SeriesBindParams = OperatorBindingOpts & {
   oracleCPk: Uint8Array;
   backupPkA: Uint8Array;
   backupPkB: Uint8Array;
-  /** Zero-custody hot renewer keys (`1-of-2` authorized to trigger `reboard` renewals; audit C1 fix). */
+  /** Zero-custody hot renewer keys (`1-of-2` authorized to trigger `reboard` renewals). */
   keeperPkA: Uint8Array;
   keeperPkB: Uint8Array;
   /** BIP68-aligned L1 emergency recovery CSV delay (`>= MIN_EMERGENCY_DELAY_S`, ~30 days). */

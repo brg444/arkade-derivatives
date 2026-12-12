@@ -5,9 +5,8 @@ import { DUST_SATS, SATS_PER_BTC } from "./constants.js";
  * Provides BigNum-safe integer margin, PnL, cumulative funding, and permissionless
  * liquidation math for both inverse (Bitcoin-margined) and linear (USD-asset-margined) vaults.
  *
- * Audit H2 fix: both Arkade VM (`big.Int` BigNum) and JavaScript `BigInt` have arbitrary
- * precision, so unit-blind notional/size upper caps are removed — large institutional positions
- * (or crashed inverse positions whose satoshi notional grows) can ALWAYS be liquidated.
+ * Both implementations use arbitrary precision. Apply limits in the units
+ * of each instrument so price changes cannot invalidate a position by size.
  */
 
 export const FUNDING_SCALE = 100_000_000n;

@@ -14,7 +14,6 @@ import {
   Proof,
   TreeSignerSession,
   VtxoScript,
-  collectBatchRegistrations,
   type BatchRegistrationRepository,
   type ArkProvider,
   type EmulatorProvider,
@@ -27,12 +26,13 @@ import {
 } from "@arkade-os/sdk";
 import { base64 } from "@scure/base";
 
-import { indexedRenewal, reserveRenewal, UnresolvedRenewal } from "./registration.js";
+import { reconcileRenewal } from "./reconciliation.js";
+import { reserveRenewal, UnresolvedRenewal } from "./registration.js";
 import type { AlertWebhook } from "../alerts.js";
 
 export const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400; // 3 days
 export const DEFAULT_REBOARD_BATCH_SIZE = 4;
-/** Hard batch-size ceiling (audit P6): keeps renewal intents safely under arkd-signer's 64-op OP_INSPECTINTENTMESSAGE budget (< 22 legs). */
+/** Hard batch-size ceiling: keeps renewal intents safely under arkd-signer's 64-op OP_INSPECTINTENTMESSAGE budget (< 22 legs). */
 export const MAX_REBOARD_BATCH_SIZE = 16;
 export const DEFAULT_URGENT_EXPIRY_ALERT_S = 6 * 3_600; // 6 hours
 export const DEFAULT_RENEWAL_SUCCESS_COOLDOWN_S = 300;
@@ -52,14 +52,14 @@ export type RenewalCandidate = {
   leg: ReboardLeg;
 };
 
-/** Optional provider returning a keeper-owned pure-Bitcoin VTXO to fund non-zero Operator renewal fees (`P3-2`). */
+/** Optional provider returning a keeper-owned pure-Bitcoin VTXO to fund non-zero Operator renewal fees. */
 export type RenewalFeeProvider = (input: {
   candidates: readonly RenewalCandidate[];
 }) => Promise<ReboardFeeFunding | undefined> | ReboardFeeFunding | undefined;
 
 /**
  * Evaluate the Operator's CEL intent-fee schedule (`arkProvider.getInfo().fees.intentFee`)
- * over a batch of covenant renewal legs plus any optional trailing keeper fee coin (`P3-2`).
+ * over a batch of covenant renewal legs plus any optional trailing keeper fee coin.
  */
 export function estimateReboardIntentFee(input: {
   intentFee?: IntentFeeConfig | null;
@@ -114,7 +114,7 @@ export type RenewalLegStatus = {
 };
 
 /**
- * Finalization proof returned by a `RenewalSubmitter` (audit H1 fix).
+ * Finalization proof returned by a `RenewalSubmitter`.
  * `SeriesRenewalKeeper` ONLY records renewal success when `finalized === true` and a non-empty
  * `commitmentTxid` is returned — never on intent registration alone.
  */
@@ -126,7 +126,7 @@ export type RenewalRoundReceipt = {
   /**
    * True when `Batch.join` finalized with a confirmed `commitmentTxid` but optional post-finalization
    * indexer verification has not yet observed all replacement VTXOs (e.g. indexer lag). Callers MUST
-   * NOT re-register already-spent inputs in this state (A07 fix).
+   * NOT re-register already-spent inputs in this state.
    */
   verificationPending?: boolean;
   verificationWarning?: string;
@@ -144,7 +144,7 @@ export type RenewalSubmitter = (input: {
   cosignerPubkeyHex: string;
   candidates: readonly RenewalCandidate[];
   emulatorEntries: readonly { vin: number; script: Uint8Array; witness: Uint8Array }[];
-  /** Optional trailing keeper fee-funding VTXO attached to this batch proof (`P3-2`). */
+  /** Optional trailing keeper fee-funding VTXO attached to this batch proof. */
   feeFunding?: ReboardFeeFunding;
 }) => Promise<RenewalRoundReceipt>;
 
@@ -163,179 +163,10 @@ function isConvictionOrBanError(msg: string): boolean {
   return /\b(ban|banned|convict|conviction|script_banned|forfeit|musig|nonce)\b/i.test(msg);
 }
 
-type IndexerVtxoLike = {
-  txid: string;
-  vout: number;
-  script?: string;
-  isPreconfirmed?: boolean;
-  value: number | bigint;
-  assets?: readonly { assetId: string; amount: number | bigint | string }[];
-  commitmentTxIds?: readonly string[];
-  commitmentTxids?: readonly string[];
-  expiresAt?: Date | number;
-  virtualStatus?: {
-    batchExpiry?: number;
-    commitmentTxIds?: readonly string[];
-    commitmentTxids?: readonly string[];
-  };
-};
-
-function extractCommitmentIds(v: IndexerVtxoLike): string[] {
-  const raw = v.commitmentTxIds
-    ?? v.commitmentTxids
-    ?? v.virtualStatus?.commitmentTxIds
-    ?? v.virtualStatus?.commitmentTxids
-    ?? [];
-  return raw.map((id) => id.toLowerCase());
-}
-
-function extractBatchExpirySec(v: IndexerVtxoLike): number | undefined {
-  if (v.expiresAt instanceof Date) {
-    const ms = v.expiresAt.getTime();
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
-  }
-  const raw = typeof v.expiresAt === "number" ? v.expiresAt : v.virtualStatus?.batchExpiry;
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
-  return raw > 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
-}
-
-function assetsExactlyMatch(
-  actual: readonly { assetId: string; amount: number | bigint | string }[] | undefined,
-  expected: readonly { assetId: string; amount: bigint }[] | undefined,
-): boolean {
-  const actMap = new Map<string, bigint>();
-  for (const a of actual ?? []) {
-    const id = a.assetId.toLowerCase();
-    actMap.set(id, (actMap.get(id) ?? 0n) + BigInt(a.amount));
-  }
-  const expMap = new Map<string, bigint>();
-  for (const e of expected ?? []) {
-    const id = e.assetId.toLowerCase();
-    expMap.set(id, (expMap.get(id) ?? 0n) + e.amount);
-  }
-  if (actMap.size !== expMap.size) return false;
-  for (const [id, wantAmt] of expMap) {
-    if (actMap.get(id) !== wantAmt) return false;
-  }
-  return true;
-}
-
-// A finalized batch cannot be registered again. Report indexer lag to the
-// caller without routing a spent input back into the submission retry loop.
-type Replacement = {
-  outpointKey: string;
-  expiresAt: number;
-  leg: { script: { pkScript: Uint8Array }; coin: { value: bigint; assets?: readonly { assetId: string; amount: bigint }[] } };
-};
-
-async function reconcileRenewal(
-  indexer: IndexerProvider,
-  candidates: readonly Replacement[],
-  commitmentTxid: string,
-) {
-  let verifiedNewOutpoints: string[] | undefined;
-  let verificationPending = false;
-  let verificationWarning: string | undefined;
-  try {
-    const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
-    const page = await indexer.getVtxos({ scripts, spendableOnly: true });
-    const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
-    const wantCommit = commitmentTxid.toLowerCase();
-    const usedOutpoints = new Set<string>();
-    const matched: string[] = [];
-    const missing: string[] = [];
-    // Equal-valued legs may be interchangeable. Reject a surplus of
-    // plausible successors instead of silently taking the first subset.
-    const plausible = new Set<string>();
-    for (const c of candidates) {
-      const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
-      const matches = spendable.filter((v) => {
-        const opKey = `${v.txid}:${v.vout}`;
-        if (v.isPreconfirmed || opKey === c.outpointKey) return false;
-        if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
-        if (BigInt(v.value) !== c.leg.coin.value) return false;
-        if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
-        const commits = extractCommitmentIds(v);
-        if (commits.length === 0 || !commits.includes(wantCommit)) return false;
-        const expirySec = extractBatchExpirySec(v);
-        if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
-        plausible.add(opKey);
-        return true;
-      });
-      const match = matches.find(v => !usedOutpoints.has(v.txid + ":" + v.vout));
-      if (!match) {
-        missing.push(c.outpointKey);
-        continue;
-      }
-      const opKey = `${match.txid}:${match.vout}`;
-      usedOutpoints.add(opKey);
-      matched.push(opKey);
-    }
-    if (plausible.size > candidates.length) {
-      verificationPending = true;
-      verificationWarning = "ambiguous replacement outputs for " + commitmentTxid;
-    } else if (missing.length > 0) {
-      verificationPending = true;
-      verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
-      if (matched.length > 0) verifiedNewOutpoints = matched;
-    } else {
-      verifiedNewOutpoints = matched;
-    }
-  } catch (idxErr) {
-    verificationPending = true;
-    verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
-      idxErr instanceof Error ? idxErr.message : String(idxErr)
-    }`;
-  }
-
-  return {
-    ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
-    ...(verificationPending ? { verificationPending: true, verificationWarning } : {}),
-  };
-}
-
-/** Resume observation of an SDK registration without signing or submitting another proof. */
-export async function recoverSeriesRenewal(input: {
-  registrations: BatchRegistrationRepository;
-  proofTxId: string;
-  indexer: IndexerProvider;
-}): Promise<RenewalRoundReceipt | undefined> {
-  const [record] = await collectBatchRegistrations(input.registrations, { proofTxIds: [input.proofTxId] });
-  if (!record || record.state === "cancelled" || record.state === "batch_failed") {
-    throw new Error("no recoverable renewal registration");
-  }
-  const indexed = await indexedRenewal(record, input.indexer);
-  if (!indexed) return record.commitmentTransactionId && record.state === "batch_succeeded"
-    ? { finalized: true, commitmentTxid: record.commitmentTransactionId, verificationPending: true }
-    : undefined;
-  const { commitmentTxid, expected } = indexed;
-  const verification = await reconcileRenewal(input.indexer, expected, commitmentTxid);
-  if (record.state !== "batch_succeeded") {
-    // Without a finalization receipt, require both spent inputs and all successors.
-    if (verification.verificationPending) return undefined;
-    await input.registrations.saveBatchRegistration({
-      ...record, state: "batch_succeeded", commitmentTransactionId: commitmentTxid,
-    });
-  }
-  return { finalized: true, commitmentTxid, intentId: record.registrationId, ...verification };
-}
-
 /**
- * Create a full native `arkd >= 0.9.27` batch-round renewal submitter (audit H1 + C1 + A06 + A07 fixes).
- *
- * Drives the complete Arkade round using the per-batch ephemeral `SignerSession` (which retains
- * its cosigner secret key through tree signing):
- *   1. Primes `arkProvider.getEventStream`
- *   2. Registers the keeper-signed `proofTx` via `arkProvider.registerIntent`
- *   3. Runs `Batch.join` with `arkade.createArkadeBatchHandler` (confirmRegistration ->
- *      submitTreeNonces -> submitTreeSignatures -> submitSignedForfeitTxs -> BatchFinalized;
- *      upstream `validateBatchRecipients` verifies 1-to-1 script, value, and asset outputs prior to signing)
- *   4. On abort/failure prior to `BatchFinalization`, cleans up the registered intent using the
- *      authenticated `deleteProofBase64` (`arkProvider.deleteIntent`) to avoid conviction bans
- *   5. Optionally queries `indexer` to reconcile distinct replacement VTXOs matching exact script,
- *      value, assets, `commitmentTxid`, and newer `batchExpiry`; if the indexer lags after
- *      `BatchFinalized`, returns `{ finalized: true, commitmentTxid, verificationPending: true }`
- *      instead of throwing into re-registration retries against already-spent outpoints.
+ * Ask the SDK batch handler to validate recipients and join with one ephemeral
+ * signer session. Save the registration before submission if storage is supplied.
+ * After finalization, reconcile the replacements independently of registration.
  */
 export function createArkadeRenewalSubmitter(opts: {
   arkProvider: ArkProvider;
@@ -361,7 +192,7 @@ export function createArkadeRenewalSubmitter(opts: {
     emulatorEntries,
     feeFunding,
   }): Promise<RenewalRoundReceipt> => {
-    // P3-2: fail closed before calling `registerIntent` if the Operator charges a renewal intent fee
+    // Fail closed before calling `registerIntent` if the Operator charges a renewal intent fee
     // exceeding what the proof funds (avoids doomed 0-fee registrations and potential script bans).
     if (typeof opts.arkProvider.getInfo === "function") {
       const info = await opts.arkProvider.getInfo();
@@ -559,19 +390,9 @@ export function createArkadeRenewalSubmitter(opts: {
 }
 
 /**
- * Hardened authorized batch-renewal keeper for `SeriesVault`, `SeriesMint`, and `OptionVault`
- * (audit C1 + H1 fixes).
- *
- * Security & liveness invariants:
- *  - Signs every `reboard` register & delete proof with an authorized zero-custody renewer key
- *    (`auth`), blocking zero-capital strangers from triggering `arkd` script bans (C1).
- *  - Creates a fresh per-batch `TreeSignerSession` (retaining its private cosigner key for the
- *    entire round) and passes it directly into the round runner so MuSig2 tree nonces & signatures
- *    always complete (H1).
- *  - Records renewal success ONLY when the round runner returns `{ finalized: true, commitmentTxid }`.
- *  - Separates `vault` legs from `mint_lane` legs in small batches (`batchSize`, default 4) with
- *    per-leg fallback, bounded exponential backoff, urgent expiry alerts (`<= 6h`), and immediate
- *    critical alerts on any `arkd` conviction or script-ban error.
+ * Renew vaults and mint lanes in separate batches. Each batch uses a fresh
+ * signer session and an authorized reboard proof. A finalized receipt prevents
+ * another submission for the same inputs while replacement verification lags.
  */
 export class SeriesRenewalKeeper {
   private readonly auth: ReboardAuthSpec;
@@ -589,11 +410,11 @@ export class SeriesRenewalKeeper {
   private readonly statusByOutpoint = new Map<string, RenewalLegStatus>();
 
   constructor(opts: {
-    /** Authorized zero-custody renewer key/signer for `reboard` (audit C1 fix). */
+    /** Authorized zero-custody renewer key/signer for `reboard`. */
     auth: ReboardAuthSpec;
     /** Optional factory for per-batch ephemeral MuSig2 cosigner sessions (defaults to `TreeSignerSession.random`). */
     createSignerSession?: () => SignerSession;
-    /** Optional keeper fee-coin provider for Operators enforcing positive renewal intent fees (`P3-2`). */
+    /** Optional keeper fee-coin provider for Operators enforcing positive renewal intent fees. */
     feeProvider?: RenewalFeeProvider;
     renewalWindowS?: number;
     batchSize?: number;

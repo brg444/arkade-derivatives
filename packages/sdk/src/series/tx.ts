@@ -711,7 +711,7 @@ export function buildSeriesExitCancel(input: {
 
 /**
  * Retire zero-payout or unwanted series Long/Short tokens off-vault in a plain Arkade asset burn
- * transaction without touching `SeriesVault` (audit L2 companion helper). Reclaims 100% of the
+ * transaction without touching `SeriesVault`. Reclaims 100% of the
  * token carrier satoshis back to `recipientPkScript`.
  */
 export function buildSeriesTokenBurn(input: {

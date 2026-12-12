@@ -106,7 +106,7 @@ export type VerifiedSeries = BoundSeries & {
  * re-derives `seriesId`, `symbol`, `assetIds`, `SeriesVault`, and `SeriesMint` locally from scratch.
  * On Bitcoin mainnet (`bitcoin`/`mainnet`), refuses any series unless ALL 7 oracle, guardian, and
  * keeper keys (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`, `keeperPkA`, `keeperPkB`)
- * are explicitly pinned and match (P3-1).
+ * are explicitly pinned and match.
  */
 export function verifySeriesDescriptor(input: {
   wire: WireSeriesDescriptor;
@@ -155,7 +155,7 @@ export function verifySeriesDescriptor(input: {
   };
 
   const pins = input.pins ?? {};
-  // P3-1: Bitcoin mainnet requires all 7 independent pins (3 oracles, 2 guardians, 2 hot keepers)
+  // Bitcoin mainnet requires all 7 independent pins (3 oracles, 2 guardians, 2 hot keepers)
   // so wallets never admit a series whose renewal authority lacks independent confirmation.
   const requiredMainnetPins: Array<[keyof SeriesKeyPins, string]> = [
     ["oraclePkHex", wireKeys.oraclePkHex],
@@ -293,14 +293,10 @@ export type VerifiedSeriesOpenQuote = {
 };
 
 /**
- * Zero-trust NCL loan open quote verifier (`kind === 0` only; audit M5 fix) enforcing all
- * adversarial audit controls (Cases A–E, M2, M3):
- * - Case A: caller MUST supply `expectedPayoutPkScriptHex`; never falls back to desk response.
- * - Case B: Rail A requires caller `walletSpotCents` and enforces a tight deviation band + optional pinned `expectedPayoutAmount`.
- * - Case C & M2: enforces caller `maxCollateralSats` cap + `minOpeningLtv` (requires `walletSpotCents` on BOTH rails; never returns desk-supplied LTV).
- * - Case D: Rail B requires wallet-pinned `expectedUsdAssetId` and `expectedUsdDecimals` with exact unit equality.
- * - M3: pins `expectedExitDelay` (from `arkd /v1/info`'s `unilateralExitDelay`) and rejects any desk mismatch.
- * - Computes `openingLtv`, `repaymentAmountCents`, `capAmountCents`, and `simpleApr` strictly from verified terms.
+ * Verify a kind 0 loan against the wallet's payout script, exit delay,
+ * requested amount, spot price and collateral limits. A USD payout also
+ * requires an independently pinned asset and decimals. Derive LTV and APR
+ * locally from verified terms.
  */
 export function verifySeriesOpenQuote(input: {
   deskUrl: string;
@@ -810,7 +806,7 @@ export function verifySeriesSatoraSwapBinding(input: {
 }
 
 /**
- * Post-fill Satora payout VTXO verification (audit M4 fix).
+ * Post-fill Satora payout VTXO verification.
  *
  * Pre-fill `min_coin_expiry` is an advisory desk promise because the filled VHTLC VTXO inherits the
  * earliest batch expiry across ALL inputs of the atomic open tx (including MM coins and the mint

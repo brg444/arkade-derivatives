@@ -359,7 +359,7 @@ export type ReboardAuthSpec =
 
 /**
  * Optional keeper-owned pure-Bitcoin VTXO appended at `vin = legs.length + 1` of a v2 renewal
- * proof to fund non-zero Operator intent fees (`P3-2`) without modifying any tunneled covenant
+ * proof to fund non-zero Operator intent fees without modifying any tunneled covenant
  * output (`vout 0..legs.length - 1`) or requiring any contract change.
  */
 export type ReboardFeeFunding = {
@@ -529,7 +529,7 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
  * Build a native BIP-322 v2 `register` intent proof renewing one or more `OptionVault`,
  * `SeriesVault`, and/or `SeriesMint` VTXOs in a single-cosigner Arkade batch.
  * Automatically attaches `operatorKeyTweaks` (`arkadetweak`), `PrevArkTxField`, `AssetPacket`,
- * and `EmulatorPacket` for every leg, plus an optional trailing pure-Bitcoin fee coin (`P3-2`).
+ * and `EmulatorPacket` for every leg, plus an optional trailing pure-Bitcoin fee coin.
  */
 export function buildReboardProof(input: {
   legs: readonly ReboardLeg[];
@@ -558,7 +558,7 @@ export function buildReboardProof(input: {
 
 /**
  * Build AND sign both the BIP-322 v2 `register` intent proof and its companion `delete` cleanup
- * proof for authorized `reboard` covenants (audit C1 + P3-2 fixes). Computes exact witness-masked
+ * proof for authorized `reboard` covenants. Computes exact witness-masked
  * `ArkadeTapSighash` over every leg, embeds signed witnesses into `EmulatorPacket`, and signs
  * any trailing `feeFunding` VTXO input (`vin = legs.length + 1`) when `feeFunding.signer` is given.
  */

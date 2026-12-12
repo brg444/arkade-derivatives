@@ -23,7 +23,7 @@ export type MainnetDeskConfigInput = {
   backupAPubkey: string;
   /** Independent second guardian key for SeriesVault/SeriesMint 2-of-2 L1 emergency recovery. */
   backupBPubkey?: string;
-  /** Optional zero-custody hot keeper keys authorized for `reboard` renewals (audit C1 fix). */
+  /** Optional zero-custody hot keeper keys authorized for `reboard` renewals. */
   keeperAPubkey?: string;
   keeperBPubkey?: string;
   /** True when tokenized 2-of-3 series are enabled (forbids testnet NUMS placeholder oracle keys on any network). */

@@ -8,3 +8,4 @@ export * from "./oracle/quorum.js";
 export * from "./oracle/service.js";
 export * from "./keeper/renewal.js";
 export { cancelPendingSeriesRenewal } from "./keeper/registration.js";
+export { recoverSeriesRenewal } from "./keeper/reconciliation.js";

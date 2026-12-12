@@ -344,7 +344,7 @@ export class OracleStore {
     return Number(row?.count ?? 0);
   }
 
-  /** Prune raw price samples older than `SAMPLE_HISTORY_S`; signed `fixings` are NEVER pruned (audit M1 fix). */
+  /** Prune raw price samples older than `SAMPLE_HISTORY_S`; signed `fixings` are NEVER pruned. */
   prune(now: number): void {
     this.stmtPruneSamples.run(now - SAMPLE_HISTORY_S);
   }

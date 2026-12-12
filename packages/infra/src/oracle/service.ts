@@ -68,9 +68,9 @@ export type OracleServiceDeps = {
   finalizeEveryMs?: number;
   /**
    * Pinned peer oracles consulted for raw DIA sample gossip and equivocation monitoring.
-   * Audit H2 fix: followers NEVER blindly co-sign a single peer's fixing choice. Instead, peers
+   * Each oracle selects a fixing independently. Peers
    * gossip cryptographically verified DIA Lasernet prints via `/api/samples?expiry=...` and each
-   * oracle independently signs the deterministic canonical earliest print (`ORDER BY time ASC, nonce ASC`).
+   * oracle signs the deterministic canonical earliest print (`ORDER BY time ASC, nonce ASC`).
    */
   peerOracles?: readonly PeerOracleSpec[];
   /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing a fixing (default 0; enforces staggered gossip/equivocation checks, A05 fix). */
@@ -392,7 +392,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
         if (store.getFixing(expiryN) || equivocationAlerts.has(expiryN)) continue;
 
         // 1. Gossip verified raw DIA-signed prints from ALL peers in parallel so missing local
-        //    prints heal without ever trusting a peer's choice of fixing (audit H2 fix).
+        //    prints heal without ever trusting a peer's choice of fixing.
         const peerSamplePages = await Promise.all(
           peers.map((peer) => fetchPeerJson(`${peer.origin}/api/samples?expiry=${expiryN}`)),
         );

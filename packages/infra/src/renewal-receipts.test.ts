@@ -23,8 +23,6 @@ import { privFromByte } from "./test-fixtures.js";
 function renewalFixture() {
   const exp = 1_806_048_000;
 
-  // A06 & A07: createArkadeRenewalSubmitter enforces 1-to-1 commitment/asset/expiry verification and
-  //            NEVER throws into re-registration retries once Batch.join has finalized
   const nowSec = 1_750_000_000;
   const series = bindSeries({
     operatorKey: schnorr.getPublicKey(privFromByte(0x01)),
@@ -107,7 +105,7 @@ test("finalized renewals reconcile commitments and holdings without registering 
   try {
     (Batch as unknown as { join: unknown }).join = async () => commitTxid;
 
-    // A06: single unrelated VTXO (wrong commitment, shorter expiry) MUST NOT satisfy 2 equal-value legs
+    // A single unrelated VTXO (wrong commitment, shorter expiry) MUST NOT satisfy 2 equal-value legs
     mockVtxos = [
       {
         txid: "dd".repeat(32),
@@ -119,47 +117,47 @@ test("finalized renewals reconcile commitments and holdings without registering 
         virtualStatus: { batchExpiry: nowSec + 30 },
       },
     ];
-    let receiptA06: RenewalRoundReceipt | undefined;
+    let unrelatedReceipt: RenewalRoundReceipt | undefined;
     regAttempts = 0;
-    const resA06 = await new SeriesRenewalKeeper({
+    const unrelatedResult = await new SeriesRenewalKeeper({
       auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
       batchSize: 2,
     }).runCycle({
       candidates: vaultCandidates,
       nowSec,
       submit: async (req) => {
-        receiptA06 = await submitter(req);
-        return receiptA06;
+        unrelatedReceipt = await submitter(req);
+        return unrelatedReceipt;
       },
     });
     assert.equal(regAttempts, 1, "must never retry after confirmed BatchFinalized");
-    assert.equal(resA06.renewed, 2);
-    assert.equal(resA06.failed, 0);
-    assert.equal(receiptA06?.verificationPending, true);
-    assert.equal(receiptA06?.verifiedNewOutpoints, undefined);
+    assert.equal(unrelatedResult.renewed, 2);
+    assert.equal(unrelatedResult.failed, 0);
+    assert.equal(unrelatedReceipt?.verificationPending, true);
+    assert.equal(unrelatedReceipt?.verifiedNewOutpoints, undefined);
 
-    // A07: lagged empty indexer page returns finalized=true + verificationPending=true with only 1 registration
+    // A lagged empty indexer page returns finalized=true + verificationPending=true with only 1 registration
     mockVtxos = [];
     regAttempts = 0;
-    let receiptA07: RenewalRoundReceipt | undefined;
-    const keeperA07 = new SeriesRenewalKeeper({
+    let laggedReceipt: RenewalRoundReceipt | undefined;
+    const laggedKeeper = new SeriesRenewalKeeper({
       auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
       batchSize: 2,
     });
-    const resA07 = await keeperA07.runCycle({
+    const laggedResult = await laggedKeeper.runCycle({
       candidates: vaultCandidates,
       nowSec,
       submit: async (req) => {
-        receiptA07 = await submitter(req);
-        return receiptA07;
+        laggedReceipt = await submitter(req);
+        return laggedReceipt;
       },
     });
     assert.equal(regAttempts, 1, "lagged indexer must not trigger per-leg re-registrations");
-    assert.equal(resA07.renewed, 2);
-    assert.equal(resA07.failed, 0);
-    assert.equal(resA07.verificationPending, 2);
-    assert.equal(receiptA07?.verificationPending, true);
-    assert.equal(keeperA07.getStatus(vaultCandidates[0]!.outpointKey)?.lastCommitmentTxid, commitTxid);
+    assert.equal(laggedResult.renewed, 2);
+    assert.equal(laggedResult.failed, 0);
+    assert.equal(laggedResult.verificationPending, 2);
+    assert.equal(laggedReceipt?.verificationPending, true);
+    assert.equal(laggedKeeper.getStatus(vaultCandidates[0]!.outpointKey)?.lastCommitmentTxid, commitTxid);
 
     // Happy path: two distinct VTXOs matching commitmentTxIds, script, value, empty assets, and newer expiry verify cleanly
     mockVtxos = [
@@ -197,8 +195,8 @@ test("finalized renewals reconcile commitments and holdings without registering 
     assert.equal(receiptOk?.verificationPending, undefined);
     assert.deepEqual(receiptOk?.verifiedNewOutpoints, [`${"d1".repeat(32)}:0`, `${"d2".repeat(32)}:1`]);
 
-    // Phase-3 P3-2: fail closed before registerIntent when Operator enforces positive renewal fees,
-    //               and succeed when keeper supplies a trailing pure-Bitcoin fee VTXO via feeProvider
+    // Reject registration before registerIntent when Operator enforces positive renewal fees,
+    // then supply the missing fee through the keeper fee provider.
     const feePolicyProvider = {
       getInfo: async () => ({
         fees: {
