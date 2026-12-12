@@ -31,6 +31,8 @@ import {
   buildOptionClose,
   buildOptionFill,
   buildOptionIntentCancel,
+  buildOptionSettle,
+  buildOptionSettleDiaBackup,
   buildOrderCancel,
   buildOrderFill,
   buildOrderPartialFill,
@@ -285,6 +287,16 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
     { script: option.holderPkScript, amount: 2_000_000n },
     { script: option.writerPkScript, amount: 3_000_000n },
   ];
+  const settlement = {
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    fixing: { price: 1n, time: EXPIRY, intentExpiry: EXPIRY + 60n, nonce: 1n,
+      sig: new Uint8Array(64), oracleSig: new Uint8Array(64), diaKey: 0n },
+    payouts: closeOuts,
+    checkpoint: cp,
+  };
+  assert.throws(() => buildOptionSettle(settlement), /DIA signature/);
+  assert.throws(() => buildOptionSettleDiaBackup({ ...settlement, backupIdx: 0 }), /DIA signature/);
+
   const wSign = await signOptionClose({
     vault: { script: option.vaultScript, coin: vaultCoin },
     outputs: closeOuts,
@@ -478,7 +490,7 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
 
   const putVaultCoin = { txid: "f1".repeat(32), vout: 0, value: 4_000_000n, prevTx: dummyPrevTx(putSeries.vaultPkScript, 4_000_000n) };
   const tokCoin = { txid: "f2".repeat(32), vout: 0, value: CARRIER_SATS, prevTx: dummyPrevTx(mmDefault.pkScript, CARRIER_SATS) };
-  const putRedeem = buildSeriesVaultRedeem({
+  const redemption: Parameters<typeof buildSeriesVaultRedeem>[0] = {
     series: putSeries,
     side: "long",
     vaultCoin: putVaultCoin,
@@ -496,7 +508,11 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
     quorum: [{ idx: 2, sig: sigC }, { idx: 1, sig: sigB }],
     recipientPkScript: mmDefault.pkScript,
     checkpoint: cp,
-  });
+  };
+  assert.throws(() => buildSeriesVaultRedeem({
+    ...redemption, fixing: { ...redemption.fixing, diaKey: 1n },
+  }), /diaKey/);
+  const putRedeem = buildSeriesVaultRedeem(redemption);
   // The put pays floor(qty * (strike - spot) / spot) plus the returned carrier.
   const putPayout = 4_000_000n * (6_000_000n - 5_295_025n) / 5_295_025n;
   assert.equal(putRedeem.arkTx.getOutput(0).amount, 4_000_000n - putPayout);
