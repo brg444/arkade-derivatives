@@ -14,6 +14,8 @@ import {
   Proof,
   TreeSignerSession,
   VtxoScript,
+  collectBatchRegistrations,
+  type BatchRegistrationRepository,
   type ArkProvider,
   type EmulatorProvider,
   type FeeOutput,
@@ -25,6 +27,7 @@ import {
 } from "@arkade-os/sdk";
 import { base64 } from "@scure/base";
 
+import { indexedRenewal, reserveRenewal, UnresolvedRenewal } from "./registration.js";
 import type { AlertWebhook } from "../alerts.js";
 
 export const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400; // 3 days
@@ -106,6 +109,8 @@ export type RenewalLegStatus = {
   failureCount: number;
   lastError: string | null;
   nextRetryAt: number;
+  /** A finalized batch can still lack indexed replacements. */
+  verificationPending?: boolean;
 };
 
 /**
@@ -144,7 +149,9 @@ export type RenewalSubmitter = (input: {
 }) => Promise<RenewalRoundReceipt>;
 
 export type RenewalBatchResult = {
+  /** Finalized legs, including those awaiting indexer evidence. */
   renewed: number;
+  verificationPending?: number;
   failed: number;
   urgentAlerts: number;
   convictionAlerts: number;
@@ -160,6 +167,7 @@ type IndexerVtxoLike = {
   txid: string;
   vout: number;
   script?: string;
+  isPreconfirmed?: boolean;
   value: number | bigint;
   assets?: readonly { assetId: string; amount: number | bigint | string }[];
   commitmentTxIds?: readonly string[];
@@ -214,64 +222,102 @@ function assetsExactlyMatch(
 
 // A finalized batch cannot be registered again. Report indexer lag to the
 // caller without routing a spent input back into the submission retry loop.
+type Replacement = {
+  outpointKey: string;
+  expiresAt: number;
+  leg: { script: { pkScript: Uint8Array }; coin: { value: bigint; assets?: readonly { assetId: string; amount: bigint }[] } };
+};
+
 async function reconcileRenewal(
-  indexer: IndexerProvider | undefined,
-  candidates: readonly RenewalCandidate[],
+  indexer: IndexerProvider,
+  candidates: readonly Replacement[],
   commitmentTxid: string,
 ) {
   let verifiedNewOutpoints: string[] | undefined;
   let verificationPending = false;
   let verificationWarning: string | undefined;
-  if (indexer) {
-    try {
-      const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
-      const page = await indexer.getVtxos({ scripts, spendableOnly: true });
-      const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
-      const wantCommit = commitmentTxid.toLowerCase();
-      const usedOutpoints = new Set<string>();
-      const matched: string[] = [];
-      const missing: string[] = [];
-      for (const c of candidates) {
-        const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
-        const match = spendable.find((v) => {
-          const opKey = `${v.txid}:${v.vout}`;
-          if (opKey === c.outpointKey || usedOutpoints.has(opKey)) return false;
-          if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
-          if (BigInt(v.value) !== c.leg.coin.value) return false;
-          if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
-          const commits = extractCommitmentIds(v);
-          if (commits.length === 0 || !commits.includes(wantCommit)) return false;
-          const expirySec = extractBatchExpirySec(v);
-          if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
-          return true;
-        });
-        if (!match) {
-          missing.push(c.outpointKey);
-          continue;
-        }
-        const opKey = `${match.txid}:${match.vout}`;
-        usedOutpoints.add(opKey);
-        matched.push(opKey);
+  try {
+    const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
+    const page = await indexer.getVtxos({ scripts, spendableOnly: true });
+    const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
+    const wantCommit = commitmentTxid.toLowerCase();
+    const usedOutpoints = new Set<string>();
+    const matched: string[] = [];
+    const missing: string[] = [];
+    // Equal-valued legs may be interchangeable. Reject a surplus of
+    // plausible successors instead of silently taking the first subset.
+    const plausible = new Set<string>();
+    for (const c of candidates) {
+      const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
+      const matches = spendable.filter((v) => {
+        const opKey = `${v.txid}:${v.vout}`;
+        if (v.isPreconfirmed || opKey === c.outpointKey) return false;
+        if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
+        if (BigInt(v.value) !== c.leg.coin.value) return false;
+        if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
+        const commits = extractCommitmentIds(v);
+        if (commits.length === 0 || !commits.includes(wantCommit)) return false;
+        const expirySec = extractBatchExpirySec(v);
+        if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
+        plausible.add(opKey);
+        return true;
+      });
+      const match = matches.find(v => !usedOutpoints.has(v.txid + ":" + v.vout));
+      if (!match) {
+        missing.push(c.outpointKey);
+        continue;
       }
-      if (missing.length > 0) {
-        verificationPending = true;
-        verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
-        if (matched.length > 0) verifiedNewOutpoints = matched;
-      } else {
-        verifiedNewOutpoints = matched;
-      }
-    } catch (idxErr) {
-      verificationPending = true;
-      verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
-        idxErr instanceof Error ? idxErr.message : String(idxErr)
-      }`;
+      const opKey = `${match.txid}:${match.vout}`;
+      usedOutpoints.add(opKey);
+      matched.push(opKey);
     }
+    if (plausible.size > candidates.length) {
+      verificationPending = true;
+      verificationWarning = "ambiguous replacement outputs for " + commitmentTxid;
+    } else if (missing.length > 0) {
+      verificationPending = true;
+      verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
+      if (matched.length > 0) verifiedNewOutpoints = matched;
+    } else {
+      verifiedNewOutpoints = matched;
+    }
+  } catch (idxErr) {
+    verificationPending = true;
+    verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
+      idxErr instanceof Error ? idxErr.message : String(idxErr)
+    }`;
   }
 
   return {
     ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
     ...(verificationPending ? { verificationPending: true, verificationWarning } : {}),
   };
+}
+
+/** Resume observation of an SDK registration without signing or submitting another proof. */
+export async function recoverSeriesRenewal(input: {
+  registrations: BatchRegistrationRepository;
+  proofTxId: string;
+  indexer: IndexerProvider;
+}): Promise<RenewalRoundReceipt | undefined> {
+  const [record] = await collectBatchRegistrations(input.registrations, { proofTxIds: [input.proofTxId] });
+  if (!record || record.state === "cancelled" || record.state === "batch_failed") {
+    throw new Error("no recoverable renewal registration");
+  }
+  const indexed = await indexedRenewal(record, input.indexer);
+  if (!indexed) return record.commitmentTransactionId && record.state === "batch_succeeded"
+    ? { finalized: true, commitmentTxid: record.commitmentTransactionId, verificationPending: true }
+    : undefined;
+  const { commitmentTxid, expected } = indexed;
+  const verification = await reconcileRenewal(input.indexer, expected, commitmentTxid);
+  if (record.state !== "batch_succeeded") {
+    // Without a finalization receipt, require both spent inputs and all successors.
+    if (verification.verificationPending) return undefined;
+    await input.registrations.saveBatchRegistration({
+      ...record, state: "batch_succeeded", commitmentTransactionId: commitmentTxid,
+    });
+  }
+  return { finalized: true, commitmentTxid, intentId: record.registrationId, ...verification };
 }
 
 /**
@@ -297,6 +343,8 @@ export function createArkadeRenewalSubmitter(opts: {
   emulator?: EmulatorProvider;
   network?: "bitcoin" | "mutinynet" | "regtest" | "testnet" | "signet";
   roundTimeoutMs?: number;
+  /** Supply one dedicated SDK repository per network and Operator for restart recovery. */
+  registrations?: BatchRegistrationRepository;
 }): RenewalSubmitter {
   const net = networks[opts.network ?? "mutinynet"] ?? networks.mutinynet;
   const roundTimeoutMs = Math.max(5_000, Math.floor(opts.roundTimeoutMs ?? 120_000));
@@ -422,16 +470,27 @@ export function createArkadeRenewalSubmitter(opts: {
       };
     }
 
+    const repo = opts.registrations;
+    const record = repo && await reserveRenewal(repo, {
+      proofTx, message, deleteMessage, candidates, feeFunding,
+    }, signedProof, signedDeleteProof);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), roundTimeoutMs);
+    let submitting = false;
     let registered = false;
     let forfeiting = false;
     try {
       const events = Batch.prime(
         opts.arkProvider.getEventStream(abort.signal, [cosignerPubkeyHex, ...outpoints]),
       );
+      submitting = true;
       const intentId = await opts.arkProvider.registerIntent({ proof: signedProof, message });
       registered = true;
+      if (record) {
+        record.registrationId = intentId;
+        record.state = "waiting_for_batch";
+        await repo!.saveBatchRegistration(record);
+      }
 
       const handler = arkade.createArkadeBatchHandler(
         intentId,
@@ -450,8 +509,12 @@ export function createArkadeRenewalSubmitter(opts: {
         events,
         {
           ...handler,
-          onBatchFinalization: (...args) => {
+          onBatchFinalization: async (...args) => {
             forfeiting = true;
+            if (record) {
+              record.state = "batch_in_progress";
+              await repo!.saveBatchRegistration(record);
+            }
             return handler.onBatchFinalization(...args);
           },
         },
@@ -461,13 +524,31 @@ export function createArkadeRenewalSubmitter(opts: {
         throw new Error("batch finalized without commitmentTxid");
       }
 
-      const verification = await reconcileRenewal(opts.indexer, candidates, commitmentTxid);
+      forfeiting = true;
+      if (record) {
+        record.state = "batch_succeeded";
+        record.commitmentTransactionId = commitmentTxid;
+        await repo!.saveBatchRegistration(record);
+      }
+      const verification = opts.indexer
+        ? await reconcileRenewal(opts.indexer, candidates, commitmentTxid)
+        : { verificationPending: true };
       return { finalized: true, commitmentTxid, intentId, ...verification };
     } catch (err) {
+      if (record && !submitting) {
+        record.state = "batch_failed";
+        await repo!.saveBatchRegistration(record);
+      }
       if (registered && !forfeiting) {
-        await opts.arkProvider
-          .deleteIntent({ proof: signedDeleteProof, message: deleteMessage })
-          .catch(() => undefined);
+        const deleted = await opts.arkProvider.deleteIntent({ proof: signedDeleteProof, message: deleteMessage })
+          .then(() => true, () => false);
+        if (record && deleted) {
+          record.state = "cancelled";
+          await repo!.saveBatchRegistration(record);
+        }
+      }
+      if (record && submitting && record.state !== "cancelled") {
+        throw new UnresolvedRenewal("check SDK registration " + record.proofTxId + " before retrying", { cause: err });
       }
       throw err;
     } finally {
@@ -553,13 +634,14 @@ export class SeriesRenewalKeeper {
     return [...this.statusByOutpoint.values()];
   }
 
-  private recordSuccess(item: RenewalCandidate, nowSec: number, commitmentTxid: string) {
+  private recordSuccess(item: RenewalCandidate, nowSec: number, receipt: RenewalRoundReceipt) {
     this.statusByOutpoint.set(item.outpointKey, {
       outpointKey: item.outpointKey,
       kind: item.kind,
       lastAttemptAt: nowSec,
       lastSuccessAt: nowSec,
-      lastCommitmentTxid: commitmentTxid,
+      lastCommitmentTxid: receipt.commitmentTxid,
+      verificationPending: receipt.verificationPending ?? !receipt.verifiedNewOutpoints,
       failureCount: 0,
       lastError: null,
       nextRetryAt: nowSec + this.successCooldownS,
@@ -651,19 +733,21 @@ export class SeriesRenewalKeeper {
       batchesAttempted += 1;
       try {
         const receipt = await this.runSignedBatch(batch, submit);
-        for (const item of batch) this.recordSuccess(item, nowSec, receipt.commitmentTxid);
+        for (const item of batch) this.recordSuccess(item, nowSec, receipt);
         renewed += batch.length;
       } catch (err) {
-        if (batch.length === 1) {
-          if (this.recordFailure(batch[0]!, nowSec, err)) convictionAlerts += 1;
-          failed += 1;
+        if (batch.length === 1 || err instanceof UnresolvedRenewal) {
+          for (const item of batch) {
+            if (this.recordFailure(item, nowSec, err)) convictionAlerts += 1;
+          }
+          failed += batch.length;
           continue;
         }
         // Per-leg fallback isolates any poisoned/spent VTXO in the batch.
         for (const item of batch) {
           try {
             const receipt = await this.runSignedBatch([item], submit);
-            this.recordSuccess(item, nowSec, receipt.commitmentTxid);
+            this.recordSuccess(item, nowSec, receipt);
             renewed += 1;
           } catch (singleErr) {
             if (this.recordFailure(item, nowSec, singleErr)) convictionAlerts += 1;
@@ -686,6 +770,7 @@ export class SeriesRenewalKeeper {
     let urgentAlerts = 0;
 
     for (const c of input.candidates) {
+      if (this.statusByOutpoint.get(c.outpointKey)?.lastCommitmentTxid) continue;
       const remaining = c.expiresAt - nowSec;
       if (remaining <= this.urgentWindowS) {
         urgentAlerts += 1;
@@ -720,6 +805,8 @@ export class SeriesRenewalKeeper {
 
     return {
       renewed: vaultRes.renewed + laneRes.renewed,
+      verificationPending: [...dueVaults, ...dueLanes].filter(c =>
+        this.getStatus(c.outpointKey)?.verificationPending).length,
       failed: vaultRes.failed + laneRes.failed,
       urgentAlerts,
       convictionAlerts: vaultRes.convictionAlerts + laneRes.convictionAlerts,

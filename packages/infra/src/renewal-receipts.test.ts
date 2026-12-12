@@ -1,19 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SQLiteBatchRegistrationRepository, type SQLExecutor } from "@arkade-os/sdk/repositories/sqlite";
 
 import { bindSeries, bytesToHex } from "@arkade-os/derivatives-sdk";
-import { Batch, DefaultVtxo, Proof, SingleKey, Transaction } from "@arkade-os/sdk";
+import { collectBatchRegistrations, InMemoryBatchRegistrationRepository, Batch, DefaultVtxo, Proof, SingleKey, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
+  cancelPendingSeriesRenewal,
   createArkadeRenewalSubmitter,
   estimateReboardIntentFee,
   SeriesRenewalKeeper,
+  recoverSeriesRenewal,
   type RenewalRoundReceipt,
 } from "./index.js";
 import { privFromByte } from "./test-fixtures.js";
 
-test("finalized renewals reconcile commitments and holdings without registering twice", async () => {
+function renewalFixture() {
   const exp = 1_806_048_000;
 
   // A06 & A07: createArkadeRenewalSubmitter enforces 1-to-1 commitment/asset/expiry verification and
@@ -75,6 +82,11 @@ test("finalized renewals reconcile commitments and holdings without registering 
     },
   ];
 
+  return { nowSec, series, vaultCandidates, dummyTx };
+}
+
+test("finalized renewals reconcile commitments and holdings without registering twice", async () => {
+  const { nowSec, series, vaultCandidates, dummyTx } = renewalFixture();
   const origJoin = Batch.join;
   const commitTxid = "cc".repeat(32);
   let regAttempts = 0;
@@ -145,6 +157,7 @@ test("finalized renewals reconcile commitments and holdings without registering 
     assert.equal(regAttempts, 1, "lagged indexer must not trigger per-leg re-registrations");
     assert.equal(resA07.renewed, 2);
     assert.equal(resA07.failed, 0);
+    assert.equal(resA07.verificationPending, 2);
     assert.equal(receiptA07?.verificationPending, true);
     assert.equal(keeperA07.getStatus(vaultCandidates[0]!.outpointKey)?.lastCommitmentTxid, commitTxid);
 
@@ -273,4 +286,139 @@ test("finalized renewals reconcile commitments and holdings without registering 
   } finally {
     (Batch as unknown as { join: unknown }).join = origJoin;
   }
+});
+
+function openRegistrations(path: string) {
+  const db = new DatabaseSync(path);
+  const sql: SQLExecutor = {
+    async run(text, args = []) { db.prepare(text).run(...args as SQLInputValue[]); },
+    async get<T>(text: string, args: unknown[] = []) {
+      return db.prepare(text).get(...args as SQLInputValue[]) as T | undefined;
+    },
+    async all<T>(text: string, args: unknown[] = []) {
+      return db.prepare(text).all(...args as SQLInputValue[]) as T[];
+    },
+  };
+  return { db, registrations: new SQLiteBatchRegistrationRepository(sql) };
+}
+
+for (const lostResponse of [false, true]) {
+  test(lostResponse ? "recover a lost registration response from settled inputs"
+    : "resume finalized renewals after reopening the SDK database", async t => {
+    const dir = mkdtempSync(join(tmpdir(), "derivatives-"));
+    const path = join(dir, "keeper.sqlite");
+    let store = openRegistrations(path);
+    const { nowSec, series, vaultCandidates: candidates } = renewalFixture();
+    const commitmentTxid = "cc".repeat(32);
+    const original = Batch.join;
+    t.after(() => {
+      Batch.join = original;
+      store.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    (Batch as { join: unknown }).join = async () => commitmentTxid;
+    let submissions = 0;
+    let published = false;
+    let unrelatedSpend = true;
+    let ambiguous = false;
+    const arkProvider = {
+      getEventStream: async function* () {},
+      async registerIntent() {
+        submissions++;
+        const [saved] = await collectBatchRegistrations(store.registrations);
+        assert.equal(saved?.state, "waiting_to_submit");
+        if (lostResponse) throw Error("connection lost");
+        return "registration";
+      },
+    };
+    const indexer = {
+      async getVtxos({ outpoints }: { outpoints?: unknown[] }) {
+        if (!published) return { vtxos: [] };
+        return { vtxos: (ambiguous && !outpoints ? [...candidates, candidates[0]!] : candidates).map(({ leg: { coin } }, i) => outpoints
+          ? { ...coin, settledBy: commitmentTxid, script: bytesToHex(series.vaultPkScript),
+              arkTxId: unrelatedSpend ? "ff".repeat(32) : undefined, expiresAt: new Date((nowSec + 86400) * 1000) }
+          : {
+              txid: "da".repeat(32), vout: i, value: coin.value, script: bytesToHex(series.vaultPkScript),
+              expiresAt: new Date((nowSec + 200_000) * 1000), commitmentTxIds: [commitmentTxid],
+            }) };
+      },
+    } as never;
+    const run = () => new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+    }).runCycle({
+      candidates, nowSec, submit: createArkadeRenewalSubmitter({
+        arkProvider: arkProvider as never, indexer, registrations: store.registrations,
+      }),
+    });
+    const first = await run();
+    assert.equal(first.renewed, lostResponse ? 0 : 2);
+    assert.equal(first.verificationPending, lostResponse ? 0 : 2);
+    assert.equal(submissions, 1);
+    store.db.close();
+    store = openRegistrations(path);
+    const { registrations } = store;
+    const [saved] = await collectBatchRegistrations(registrations);
+    assert.equal(saved?.state, lostResponse ? "waiting_to_submit" : "batch_succeeded");
+    const query = { registrations, indexer, proofTxId: saved!.proofTxId };
+    assert.equal((await run()).renewed, 0);
+    assert.equal(submissions, 1);
+    const cannotDelete = { async deleteIntent() { throw Error("no response"); } };
+    await assert.rejects(cancelPendingSeriesRenewal({ ...query, arkProvider: cannotDelete }),
+      lostResponse ? /no response/ : /not awaiting/);
+    assert.equal((await collectBatchRegistrations(registrations))[0]?.state, saved?.state);
+    const pending = await recoverSeriesRenewal(query);
+    assert.equal(pending?.verificationPending, lostResponse ? undefined : true);
+    published = true;
+    assert.equal((await recoverSeriesRenewal(query))?.verifiedNewOutpoints, undefined);
+    unrelatedSpend = false;
+    ambiguous = true;
+    assert.equal((await recoverSeriesRenewal(query))?.verifiedNewOutpoints, undefined);
+    ambiguous = false;
+    const receipt = await recoverSeriesRenewal(query);
+    assert.equal(receipt?.commitmentTxid, commitmentTxid);
+    assert.equal(receipt?.verifiedNewOutpoints?.length, 2);
+    assert.equal(receipt?.verificationPending, undefined);
+    assert.equal((await collectBatchRegistrations(registrations))[0]?.state, "batch_succeeded");
+    assert.equal(submissions, 1);
+  });
+}
+
+test("an unresolved leg stays locked while another leg renews, until the Operator confirms deletion", async t => {
+  const { nowSec, vaultCandidates } = renewalFixture();
+  const registrations = new InMemoryBatchRegistrationRepository();
+  const original = Batch.join;
+  t.after(() => { Batch.join = original; });
+  (Batch as { join: unknown }).join = async () => "cc".repeat(32);
+  let attempts = 0;
+  const submit = createArkadeRenewalSubmitter({
+    registrations,
+    arkProvider: {
+      getEventStream: async function* () {},
+      registerIntent: async () => {
+        if (++attempts === 1) throw Error("response lost");
+        return "second";
+      },
+    } as never,
+  });
+  const run = (candidates: typeof vaultCandidates) => new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+  }).runCycle({ candidates, nowSec, submit });
+
+  assert.equal((await run(vaultCandidates.slice(0, 1))).failed, 1);
+  const [originalProof] = await collectBatchRegistrations(registrations);
+  const mixed = await run(vaultCandidates);
+  assert.equal(mixed.renewed, 1);
+  assert.equal(mixed.failed, 1);
+  assert.equal(attempts, 2);
+  assert.equal((await registrations.getLockedVtxoOutpoints()).length, 1);
+  await cancelPendingSeriesRenewal({
+    registrations, proofTxId: originalProof!.proofTxId,
+    arkProvider: {
+      async deleteIntent({ proof, message }) {
+        assert.equal(proof, originalProof!.deleteProof);
+        assert.equal(Proof.encodeMessage(message), originalProof!.deleteProofMessage);
+      },
+    },
+  });
+  assert.equal((await registrations.getLockedVtxoOutpoints()).length, 0);
 });
