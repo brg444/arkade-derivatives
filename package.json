@@ -15,9 +15,13 @@
     "test": "pnpm -r test",
     "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
     "check:browser": "node --conditions=browser scripts/check-browser.mjs",
-    "test:signer": "bash scripts/arkd/test.sh"
+    "test:signer": "bash scripts/arkd/test.sh",
+    "example:order-intent": "node examples/order-intent/index.mjs"
   },
   "devDependencies": {
+    "@arkade-os/derivatives-sdk": "workspace:*",
+    "@arkade-os/sdk": "0.5.22",
+    "@noble/curves": "2.4.0",
     "@types/node": "22.19.1",
     "typescript": "5.9.2"
   }

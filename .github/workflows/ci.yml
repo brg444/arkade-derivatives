@@ -26,6 +26,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm check:browser
       - run: pnpm test
+      - run: pnpm example:order-intent
       - run: pnpm test:vm
       - run: pnpm test:signer
       - run: git diff --exit-code

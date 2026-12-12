@@ -33,9 +33,7 @@ import {
   buildOptionIntentCancel,
   buildOptionSettle,
   buildOptionSettleDiaBackup,
-  buildOrderCancel,
   buildOrderFill,
-  buildOrderPartialFill,
   buildSeriesAtomicOpen,
   buildSeriesExitFill,
   buildSeriesGenesisOutputs,
@@ -995,8 +993,7 @@ test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, 
   assert.equal(verifiedExit.repayUsdCents, 101_500n);
 });
 
-test("low-level primitives: OracleStream digests, StatePacket codec & bilateral sigs, and OrderIntent partial/full/cancel flows", () => {
-  const cp = testCheckpoint();
+test("OracleStream verifies quorum digests and StatePacket binds bilateral signatures", () => {
 
   // 1. OracleStream: BTC/USD symbolHash matches Go DIA Keccak-256 constant + 2-of-3 quorum verification
   const btcSym = symbolHash("BTC/USD");
@@ -1105,149 +1102,6 @@ test("low-level primitives: OracleStream digests, StatePacket codec & bilateral 
   const extPkt = positionStateExtensionPacket(state);
   assert.equal(extPkt.type(), STATE_PACKET_TYPE);
   assert.deepEqual(extPkt.serialize(), blob);
-
-  // 3. OrderIntent: partialFill -> final fill -> cancelCltv on BTC -> USD Asset order
-  const order = bindOrderIntent({
-    operatorKey: OP_KEY,
-    userPk: HOLDER_KEY,
-    give: { kind: "btc", amount: 100_000n },
-    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 200_000n },
-    allowPartial: true,
-    minFill: 10_000n,
-    deadline: DEADLINE,
-  });
-  const takerDefault = new DefaultVtxo.Script({
-    pubKey: WRITER_KEY,
-    serverPubKey: OP_KEY,
-    csvTimelock: { type: "seconds", value: 2_048n },
-  });
-  const takerSpend = {
-    coin: { txid: "91".repeat(32), vout: 0, value: CARRIER_SATS, prevTx: dummyPrevTx(takerDefault.pkScript, CARRIER_SATS) },
-    tapLeafScript: takerDefault.forfeit(),
-    tapTree: takerDefault.encode(),
-  };
-
-  // Partial fill 40,000 sats -> 80,000 USD units; 60,000 sats tunneled to self
-  const partialBuilt = buildOrderPartialFill({
-    order,
-    orderCoin: { txid: "90".repeat(32), vout: 0, value: 100_000n, prevTx: dummyPrevTx(order.orderPkScript, 100_000n) },
-    fillIn: 40_000n,
-    takerSpends: [takerSpend],
-    takerReceivePkScript: takerDefault.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 80_000n }],
-    checkpoint: cp,
-  });
-  assert.equal(partialBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
-  assert.equal(partialBuilt.arkTx.getOutput(1).amount, 60_000n);
-  assert.deepEqual(partialBuilt.arkTx.getOutput(1).script, order.orderPkScript);
-  assert.equal(partialBuilt.arkTx.getOutput(2).amount, 40_000n);
-  assert.ok(getArkPsbtFields(partialBuilt.arkTx, 0, OperatorKeyTweak)[0]!.length >= 2);
-
-  // Final fill of remaining 60,000 sats -> 120,000 USD units
-  const finalBuilt = buildOrderFill({
-    order,
-    orderCoin: { txid: "92".repeat(32), vout: 1, value: 60_000n, prevTx: dummyPrevTx(order.orderPkScript, 60_000n) },
-    takerSpends: [takerSpend],
-    takerReceivePkScript: takerDefault.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 120_000n }],
-    checkpoint: cp,
-  });
-  assert.equal(finalBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
-  assert.equal(finalBuilt.arkTx.getOutput(1).amount, 60_000n);
-
-  // cancelCltv on OrderIntent sets lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
-  const cancelBuilt = buildOrderCancel({
-    order,
-    orderCoin: { txid: "92".repeat(32), vout: 1, value: 60_000n, prevTx: dummyPrevTx(order.orderPkScript, 60_000n) },
-    auto: true,
-    checkpoint: cp,
-  });
-  assert.equal(cancelBuilt.arkTx.lockTime, Number(DEADLINE));
-  assert.equal(cancelBuilt.checkpoints[0]!.lockTime, Number(DEADLINE));
-  assert.equal(cancelBuilt.arkTx.getInput(0).sequence, 0xfffffffe);
-  assert.equal(cancelBuilt.checkpoints[0]!.getInput(0).sequence, 0xfffffffe);
-  assert.equal(cancelBuilt.arkTx.getOutput(0).amount, 60_000n);
-
-  // 4. OrderIntent Asset -> Asset Fill-or-Kill at institutional size ($100,000 in 6-decimal USD = 1e11 units)
-  const longAssetId = asset.AssetId.create(GENESIS_TXID, 1).toString();
-  const instOrder = bindOrderIntent({
-    operatorKey: OP_KEY,
-    userPk: HOLDER_KEY,
-    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n }, // 2 Bitcoin Long tokens
-    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 100_000_000_000n }, // $100,000 USDT
-    allowPartial: false,
-    deadline: DEADLINE,
-  });
-  const instFill = buildOrderFill({
-    order: instOrder,
-    orderCoin: {
-      txid: "93".repeat(32),
-      vout: 0,
-      value: CARRIER_SATS,
-      prevTx: dummyPrevTx(instOrder.orderPkScript, CARRIER_SATS),
-      assets: [{ assetId: longAssetId, amount: 200_000_000n }],
-    },
-    takerSpends: [takerSpend],
-    takerReceivePkScript: takerDefault.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 100_000_000_000n }],
-    checkpoint: cp,
-  });
-  assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
-  assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
-
-  // 5. Audit M1, M2, M3, M6, L1 on OrderIntent SDK builders:
-  //    - BTC -> BTC partial fill on overfunded order (`100_330n`)
-  //    - M2 rejects remainder < minFill
-  //    - M6 allows $100,000 partial Asset -> Asset order
-  const btc2btc = bindOrderIntent({
-    operatorKey: OP_KEY,
-    userPk: HOLDER_KEY,
-    give: { kind: "btc", amount: 100_000n },
-    want: { kind: "btc", amount: 100_000n },
-    allowPartial: true,
-    minFill: 10_000n,
-    deadline: DEADLINE,
-  });
-  const btc2btcPartial = buildOrderPartialFill({
-    order: btc2btc,
-    orderCoin: { txid: "94".repeat(32), vout: 0, value: 100_330n, prevTx: dummyPrevTx(btc2btc.orderPkScript, 100_330n) },
-    fillIn: 40_000n,
-    takerSpends: [{
-      coin: { txid: "95".repeat(32), vout: 0, value: 40_000n, prevTx: dummyPrevTx(takerDefault.pkScript, 40_000n) },
-      tapLeafScript: takerDefault.forfeit(),
-      tapTree: takerDefault.encode(),
-    }],
-    takerReceivePkScript: takerDefault.pkScript,
-    checkpoint: cp,
-  });
-  assert.equal(btc2btcPartial.arkTx.getOutput(0).amount, 40_330n);
-  assert.equal(btc2btcPartial.arkTx.getOutput(1).amount, 60_000n);
-  assert.throws(
-    () =>
-      buildOrderPartialFill({
-        order: btc2btc,
-        orderCoin: { txid: "94".repeat(32), vout: 0, value: 100_000n, prevTx: dummyPrevTx(btc2btc.orderPkScript, 100_000n) },
-        fillIn: 95_000n, // leaves 5,000 < minFill 10,000 (M2)
-        takerSpends: [{
-          coin: { txid: "95".repeat(32), vout: 0, value: 95_000n, prevTx: dummyPrevTx(takerDefault.pkScript, 95_000n) },
-          tapLeafScript: takerDefault.forfeit(),
-          tapTree: takerDefault.encode(),
-        }],
-        takerReceivePkScript: takerDefault.pkScript,
-        checkpoint: cp,
-      }),
-    /minFill/,
-  );
-  const instPartial = bindOrderIntent({
-    operatorKey: OP_KEY,
-    userPk: HOLDER_KEY,
-    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n },
-    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 100_000_000_000n },
-    allowPartial: true,
-    minFill: 20_000_000n,
-    deadline: DEADLINE,
-  });
-  assert.equal(instPartial.allowPartial, true);
 });
 
 test("audit regressions: C1 signReboardProof, M2-M6, L2 token burn, L5 legacy 2-key emulator, and product-neutral verifyOrderQuote", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asset, CSVMultisigTapscript, DefaultVtxo, Extension, Transaction } from "@arkade-os/sdk";
+import { getArkPsbtFields, OperatorKeyTweak, asset, CSVMultisigTapscript, DefaultVtxo, Extension, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -100,4 +100,137 @@ test("an omitted partial minimum clears dust on both Bitcoin amounts", () => {
   const order = bindOrderIntent({ ...params, allowPartial: true, give: { kind: "btc", amount: 100_000n },
     want: { kind: "btc", amount: 10_000n } });
   assert.equal(order.minFill, 3_301n);
+});
+
+test("a partial fill leaves the exact order script for completion or deadline refund", () => {
+
+  const order = bindOrderIntent({
+    operatorKey,
+    userPk,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId, amount: 200_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline,
+  });
+  // Partial fill 40,000 sats -> 80,000 USD units; 60,000 sats tunneled to self
+  const partialBuilt = buildOrderPartialFill({
+    order,
+    orderCoin: coin("90", order.orderPkScript, 100_000n),
+    fillIn: 40_000n,
+    takerSpends: [spend(CARRIER_SATS)],
+    takerReceivePkScript: solver.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 80_000n }],
+    checkpoint,
+  });
+  assert.equal(partialBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(partialBuilt.arkTx.getOutput(1).amount, 60_000n);
+  assert.deepEqual(partialBuilt.arkTx.getOutput(1).script, order.orderPkScript);
+  assert.equal(partialBuilt.arkTx.getOutput(2).amount, 40_000n);
+  assert.ok(getArkPsbtFields(partialBuilt.arkTx, 0, OperatorKeyTweak)[0]!.length >= 2);
+
+  // Final fill of remaining 60,000 sats -> 120,000 USD units
+  const finalBuilt = buildOrderFill({
+    order,
+    orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
+    takerSpends: [spend(CARRIER_SATS, "33")],
+    takerReceivePkScript: solver.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 120_000n }],
+    checkpoint,
+  });
+  assert.equal(finalBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(finalBuilt.arkTx.getOutput(1).amount, 60_000n);
+
+  // cancelCltv on OrderIntent sets lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
+  const cancelBuilt = buildOrderCancel({
+    order,
+    orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
+    auto: true,
+    checkpoint,
+  });
+  assert.equal(cancelBuilt.arkTx.lockTime, Number(deadline));
+  assert.equal(cancelBuilt.checkpoints[0]!.lockTime, Number(deadline));
+  assert.equal(cancelBuilt.arkTx.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelBuilt.checkpoints[0]!.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelBuilt.arkTx.getOutput(0).amount, 60_000n);
+
+});
+
+test("large asset orders support both full and partial binding", () => {
+  const longAssetId = asset.AssetId.create("cd".repeat(32), 1).toString();
+  const instOrder = bindOrderIntent({
+    operatorKey,
+    userPk,
+    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n }, // 2 Bitcoin Long tokens
+    want: { kind: "asset", assetId, amount: 100_000_000_000n }, // $100,000 USDT
+    allowPartial: false,
+    deadline,
+  });
+  const instFill = buildOrderFill({
+    order: instOrder,
+    orderCoin: {
+      ...coin("93", instOrder.orderPkScript, CARRIER_SATS),
+      assets: [{ assetId: longAssetId, amount: 200_000_000n }],
+    },
+    takerSpends: [spend(CARRIER_SATS, "33")],
+    takerReceivePkScript: solver.pkScript,
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 100_000_000_000n }],
+    checkpoint,
+  });
+  assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
+
+  const instPartial = bindOrderIntent({
+    operatorKey,
+    userPk,
+    give: { kind: "asset", assetId: longAssetId, amount: 200_000_000n },
+    want: { kind: "asset", assetId, amount: 100_000_000_000n },
+    allowPartial: true,
+    minFill: 20_000_000n,
+    deadline,
+  });
+  assert.equal(instPartial.allowPartial, true);
+});
+
+test("overfunded BTC goes back to the user and the remainder must clear minFill", () => {
+  const btc2btc = bindOrderIntent({
+    operatorKey,
+    userPk,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "btc", amount: 100_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline,
+  });
+  const btc2btcPartial = buildOrderPartialFill({
+    order: btc2btc,
+    orderCoin: coin("94", btc2btc.orderPkScript, 100_330n),
+    fillIn: 40_000n,
+    takerSpends: [{
+      coin: coin("95", solver.pkScript, 40_000n),
+      tapLeafScript: solver.forfeit(),
+      tapTree: solver.encode(),
+    }],
+    takerReceivePkScript: solver.pkScript,
+    checkpoint,
+  });
+  assert.equal(btc2btcPartial.arkTx.getOutput(0).amount, 40_330n);
+  assert.equal(btc2btcPartial.arkTx.getOutput(1).amount, 60_000n);
+  assert.throws(
+    () =>
+      buildOrderPartialFill({
+        order: btc2btc,
+        orderCoin: coin("94", btc2btc.orderPkScript, 100_000n),
+        fillIn: 95_000n, // leaves 5,000 < minFill 10,000 (M2)
+        takerSpends: [{
+          coin: coin("95", solver.pkScript, 95_000n),
+          tapLeafScript: solver.forfeit(),
+          tapTree: solver.encode(),
+        }],
+        takerReceivePkScript: solver.pkScript,
+        checkpoint,
+      }),
+    /minFill/,
+  );
+
 });

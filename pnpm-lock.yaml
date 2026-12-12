@@ -8,6 +8,15 @@ importers:
 
   .:
     devDependencies:
+      '@arkade-os/derivatives-sdk':
+        specifier: workspace:*
+        version: link:packages/sdk
+      '@arkade-os/sdk':
+        specifier: 0.5.22
+        version: 0.5.22(@arkade-os/compiler@0.2.0)
+      '@noble/curves':
+        specifier: 2.4.0
+        version: 2.4.0
       '@types/node':
         specifier: 22.19.1
         version: 22.19.1
