@@ -22,3 +22,5 @@ The VM suite executes compiled leaves. The signer suite checks native and legacy
 Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
 
 In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.
+
+For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -count=1 -run TestPrimitivesOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.

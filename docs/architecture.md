@@ -15,3 +15,13 @@ The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages 
 A [series audit](../packages/sdk/src/series/audit.ts) marked `structuralOnly` checks supplied transactions. Use `verifySeriesLive` with an indexer to check current holdings. Callers must verify the availability, origin and freshness of each funding coin.
 
 Registry decoding canonicalizes ECDSA signatures. The verifier accepts only low-S signatures from the selected feed keys. The oracle signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
+
+## Funding and recovery
+
+For partial orders, both the fill and the remainder must meet `minFill`. An order smaller than twice that minimum can only fill in full. On a Bitcoin to asset fill, excess sats count toward the user's asset carrier. The solver supplies explicit change outputs and the builder checks balance. A refund preserves every asset, including an unexpected deposit. The CLTV path also needs the Operator to observe a mature block time.
+
+A tokenized series starts with a control unit for each mint lane. The [publisher binding](../packages/sdk/src/series/tx.ts) sends each unit to SeriesMint. The [genesis checks](../packages/sdk/src/series/audit.ts) require the placeholder burn and distinct lane spends. A live audit trusts indexer completeness and checks the current control holders. It cannot establish Bitcoin reserves against outstanding tokens, guardian availability or future renewals.
+
+Check [wallet policy](../packages/sdk/src/series/verify.ts) against locally pinned keys, payout scripts, asset identifiers, units and timing before funding. The generic trade path prices calls and inverse puts, while the loan adapter only accepts call series. At redemption the two independently calculated [payoffs](../packages/pricing/src/payoffs.ts) round down independently. A residual balance below dust needs a carrier top-up, so reconcile the actual recipient and vault outputs.
+
+The [keeper](../packages/infra/src/keeper/renewal.ts) registers signed proofs, joins a batch and can cancel registration before finalization begins. A finalized commitment with missing indexer evidence needs reconciliation. Never register the spent coins again. Test the Operator fee schedule, batch expiry, cancellation and recovery on a disposable network before relying on any of these paths.
