@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@10.33.3",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "compile:contracts": "pnpm --filter @arkade-os/derivatives-contracts compile",
@@ -16,7 +16,8 @@
     "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
     "check:browser": "node --conditions=browser scripts/check-browser.mjs",
     "test:signer": "bash scripts/arkd/test.sh",
-    "example:order-intent": "node examples/order-intent/index.mjs"
+    "example:order-intent": "node examples/order-intent/index.mjs",
+    "example:series-vault": "node examples/series-vault/index.mjs"
   },
   "devDependencies": {
     "@arkade-os/derivatives-sdk": "workspace:*",

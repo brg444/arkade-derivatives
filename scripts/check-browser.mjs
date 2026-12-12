@@ -42,5 +42,10 @@ registerHooks({
 });
 globalThis.Buffer = undefined;
 globalThis.process = undefined;
-await import("../packages/pricing/dist/index.js");
-await import("../packages/sdk/dist/index.js");
+const pricing = await import("../packages/pricing/dist/index.js");
+const sdk = await import("../packages/sdk/dist/index.js");
+const terms = { kind: 0, strike1: 100n, strike2: 0n };
+const split = pricing.seriesMaturitySplit({ ...terms, price: 200n, qty: 1000n });
+if (split.longSats !== 500n || split.shortSats !== 500n) throw Error("invalid browser payoff");
+const id = sdk.seriesId({ ...terms, network: "regtest", expiry: 1_806_048_000n });
+if (!id) throw Error("missing browser series ID");
