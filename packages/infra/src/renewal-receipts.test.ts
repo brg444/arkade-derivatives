@@ -445,6 +445,7 @@ test("SDK batch selection persists before a matching failure releases inputs", a
       async deleteIntent() { deletes++; },
       async *getEventStream() {
         const intentIdHashes = [createHash("sha256").update("chosen").digest("hex")];
+        yield { type: "batch_failed", id: "earlier", reason: "unrelated before selection" };
         yield { type: "batch_started", id: "round", batchExpiry: 8192n, intentIdHashes };
         yield { type: "batch_failed", id: "other", reason: "unrelated round" };
         const [row] = await collectBatchRegistrations(registrations);
@@ -464,4 +465,42 @@ test("SDK batch selection persists before a matching failure releases inputs", a
   assert.equal(failed?.state, "batch_failed");
   assert.equal(failed?.cancellationReason, "round cancelled");
   assert.deepEqual(await registrations.getLockedVtxoOutpoints(), []);
+});
+
+test("a lost Operator confirmation response keeps both selected inputs locked across restart", async () => {
+  const { nowSec, vaultCandidates } = renewalFixture();
+  const registrations = new InMemoryBatchRegistrationRepository();
+  let attempts = 0;
+  let deletes = 0;
+  let savedBeforeConfirmation = false;
+  const arkProvider = {
+    async getInfo() { return { vtxoTreeExpiry: 8192n }; },
+    async registerIntent() { attempts++; return "selected"; },
+    async confirmRegistration() {
+      const [row] = await collectBatchRegistrations(registrations);
+      savedBeforeConfirmation = row?.state === "batch_in_progress" && row.batchId === "selected-round";
+      throw Error("lost confirmation response");
+    },
+    async deleteIntent() { deletes++; },
+    async *getEventStream() {
+      const intentIdHashes = [createHash("sha256").update("selected").digest("hex")];
+      yield { type: "batch_started", id: "selected-round", batchExpiry: 8192n, intentIdHashes };
+    },
+  };
+  const run = () => new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+  }).runCycle({
+    candidates: vaultCandidates, nowSec,
+    submit: createArkadeRenewalSubmitter({ registrations, network: "regtest", arkProvider: arkProvider as never }),
+  });
+  assert.equal((await run()).failed, 2);
+  assert.ok(savedBeforeConfirmation);
+  assert.equal((await run()).failed, 2);
+  const [saved] = await collectBatchRegistrations(registrations);
+  await assert.rejects(cancelPendingSeriesRenewal({
+    registrations, proofTxId: saved!.proofTxId, arkProvider,
+  }), /not awaiting/);
+  assert.equal(attempts, 1);
+  assert.equal(deletes, 0);
+  assert.equal((await registrations.getLockedVtxoOutpoints()).length, 2);
 });

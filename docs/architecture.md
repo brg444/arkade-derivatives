@@ -26,7 +26,7 @@ A tokenized series starts with a control unit for each mint lane. The [publisher
 
 Check [wallet policy](../packages/sdk/src/series/verify.ts) against locally pinned keys, payout scripts, asset identifiers, units and timing before funding. The generic trade path prices calls and inverse puts, while the [loan adapter](../packages/pricing/src/series-pricing.ts) only accepts call series. At redemption the long and short [payoffs](../packages/pricing/src/payoffs.ts) round down independently. A residual balance below dust needs a carrier top-up, so reconcile the actual recipient and vault outputs.
 
-The [keeper](../packages/infra/src/keeper/renewal.ts) registers signed proofs, joins a batch and can cancel registration before finalization begins. A finalized commitment with missing indexer evidence needs reconciliation. Never register the spent coins again. Test the Operator fee schedule, batch expiry, cancellation and recovery on a disposable network before relying on any of these paths.
+The [keeper](../packages/infra/src/keeper/renewal.ts) registers signed proofs, joins a batch and can cancel a waiting registration before batch selection. A finalized commitment with missing indexer evidence needs reconciliation. Never register the spent coins again. Test the Operator fee schedule, batch expiry, cancellation and recovery on a disposable network before relying on any of these paths.
 
 ## Compiled contracts
 
@@ -43,7 +43,7 @@ The [compiler script](../packages/contracts/scripts/compile.mjs) derives each [a
 
 Give [createArkadeRenewalSubmitter](../packages/infra/src/keeper/renewal.ts) a dedicated SDK `BatchRegistrationRepository` for each network and Operator. Use a persistent backend with one writer and protect its signed proofs like wallet data. Without this option the keeper only retains status in memory.
 
-The submitter saves the signed registration and deletion proofs before contacting the Operator. The SDK owns the storage schema, input locks and batch handler. The keeper counts finalized legs in `renewed` and reports the subset awaiting evidence in `verificationPending`. A finalized batch alone cannot establish the new spendable balance.
+The submitter saves the signed registration and deletion proofs before contacting the Operator. The SDK owns the storage schema, input locks and batch handler. After the SDK checks membership and expiry, the keeper records the selected round before forwarding confirmation to the Operator. Losing the reply leaves the inputs reserved. A failure from a different round cannot release them. The keeper counts finalized legs in `renewed` and reports the subset awaiting evidence in `verificationPending`. A finalized batch alone cannot establish the new spendable balance.
 
 After stopping the old writer, use the SDK’s `collectBatchRegistrations` and pass each outstanding proof ID to [recoverSeriesRenewal](../packages/infra/src/keeper/reconciliation.ts). It reads the original inputs from the indexer, checks the signed outputs and matches the replacement VTXOs against the commitment, script, value, assets and later expiry. It never signs or registers another proof.
 

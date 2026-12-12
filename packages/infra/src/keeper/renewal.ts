@@ -310,7 +310,8 @@ export function createArkadeRenewalSubmitter(opts: {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), roundTimeoutMs);
     let submitting = false;
-    let selected = false;
+    let finalized = false;
+    let selected: string | undefined;
     try {
       const events = Batch.prime(
         opts.arkProvider.getEventStream(abort.signal, [cosignerPubkeyHex, ...outpoints]),
@@ -323,6 +324,26 @@ export function createArkadeRenewalSubmitter(opts: {
         await saveRenewalState(repo!, record);
       }
 
+      // The SDK validates round membership and expiry before confirming.
+      // Persist selection at that exact boundary, before a lost RPC response
+      // could make a confirmed intent look safe to delete or resubmit.
+      let starting: string | undefined;
+      const provider = new Proxy(opts.arkProvider, {
+        get(target, property) {
+          if (property === "confirmRegistration") return async (id: string) => {
+            if (id !== intentId || !starting || selected) throw Error("unexpected renewal confirmation");
+            if (record) {
+              record.batchId = starting;
+              record.state = "batch_in_progress";
+              await saveRenewalState(repo!, record);
+            }
+            selected = starting;
+            return target.confirmRegistration(id);
+          };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
       const handler = arkade.createArkadeBatchHandler(
         intentId,
         coins as never,
@@ -330,7 +351,7 @@ export function createArkadeRenewalSubmitter(opts: {
         signedProof,
         message,
         signerSession,
-        opts.arkProvider,
+        provider,
         opts.emulator,
         net,
         recipients as never,
@@ -341,20 +362,13 @@ export function createArkadeRenewalSubmitter(opts: {
         {
           ...handler,
           onBatchStarted: async event => {
-            const result = await handler.onBatchStarted(event);
-            if (!result.skip) {
-              selected = true;
-              if (record) {
-                record.batchId = event.id;
-                record.state = "batch_in_progress";
-                await saveRenewalState(repo!, record);
-              }
-            }
-            return result;
+            if (selected) return { skip: true };
+            starting = event.id;
+            return handler.onBatchStarted(event);
           },
           onBatchFailed: async event => {
-            if (record?.batchId && event.id !== record.batchId) return;
-            if (record?.batchId && selected) {
+            if (!selected || event.id !== selected) return;
+            if (record) {
               await saveRenewalState(repo!, {
                 ...record, state: "batch_failed", cancellationReason: event.reason,
               });
@@ -369,7 +383,7 @@ export function createArkadeRenewalSubmitter(opts: {
         throw new Error("batch finalized without commitmentTxid");
       }
 
-      selected = true;
+      finalized = true;
       if (record) {
         record.state = "batch_succeeded";
         record.commitmentTransactionId = commitmentTxid;
@@ -385,10 +399,10 @@ export function createArkadeRenewalSubmitter(opts: {
       try {
         if (record && !submitting) {
           await saveRenewalState(repo!, { ...record, state: "batch_failed" });
-        } else if (submitting && !selected) {
+        } else if (submitting && !selected && !finalized) {
           await opts.arkProvider.deleteIntent({ proof: signedDeleteProof, message: deleteMessage });
           if (record) await saveRenewalState(repo!, { ...record, state: "cancelled" });
-        } else if (selected && record?.state !== "batch_failed") {
+        } else if ((selected || finalized) && record?.state !== "batch_failed") {
           throw err;
         }
       } catch (cleanupError) {
