@@ -146,6 +146,8 @@ contract PrimitivesHarness(
     }
 
     int pnl = MarginMath.linearPnlUnits(isLong, posSize, entryPrice, markCents, usdScale);
+    // Linear perp convention (A10): cumFunding* is denominated in USD cents per 1 Bitcoin (`1e8` sats),
+    // so `fundingPayment(posSizeSats, entryFunding, currentFundingIdx)` yields exact USD cents.
     int funding = MarginMath.fundingPayment(posSize, entryFunding, currentFundingIdx) * usdScale;
     int locked = LinearVault.requireAssetLocked(marginAsset, collateral);
     int payoutA = MarginMath.clampEquity(collateral, pnl, funding, locked);

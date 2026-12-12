@@ -421,6 +421,9 @@ export function verifySeriesOpenQuote(input: {
     }
   }
 
+  if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
+    throw new VerificationError("quote_expired", `quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
+  }
   const deadline = wire.deadline ?? wire.valid_until;
   if (
     !Number.isSafeInteger(deadline)
@@ -428,6 +431,12 @@ export function verifySeriesOpenQuote(input: {
     || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
   ) {
     throw new VerificationError("invalid_deadline", `intent deadline ${deadline} outside (now, now + 10m]`);
+  }
+  if (input.nowSec >= Number(series.expiry) || deadline >= Number(series.expiry)) {
+    throw new VerificationError(
+      "series_expired",
+      `cannot open expired or expiring series (now=${input.nowSec}, deadline=${deadline}, expiry=${series.expiry})`,
+    );
   }
 
   const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
@@ -652,6 +661,9 @@ export function verifySeriesExitQuote(input: {
     usdAssetId = pinnedAsset;
   }
 
+  if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
+    throw new VerificationError("quote_expired", `exit quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
+  }
   const deadline = wire.deadline ?? wire.valid_until;
   if (
     !Number.isSafeInteger(deadline)

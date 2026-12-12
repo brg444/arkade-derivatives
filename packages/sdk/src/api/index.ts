@@ -208,6 +208,9 @@ export function verifyOrderQuote(input: {
     throw new VerificationError("invalid_min_fill", `min_fill out of bounds: ${minFill}`);
   }
 
+  if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
+    throw new VerificationError("quote_expired", `order quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
+  }
   const deadline = wire.deadline ?? wire.valid_until;
   const maxWindow = input.maxDeadlineS ?? MAX_INTENT_DEADLINE_S;
   if (!Number.isSafeInteger(deadline) || deadline <= input.nowSec || deadline > input.nowSec + maxWindow) {

@@ -429,17 +429,19 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 	const (
 		fundBias     int64 = 1_000_000_000_000
 		entryFund    int64 = fundBias
-		nowFundLong  int64 = fundBias + 100_000 // +0.1% paid by longs
-		nowFundShort int64 = fundBias - 100_000 // -0.1% received by shorts
-		posSizeSats  int64 = 100_000_000        // 1.0 Bitcoin linear position
-		entryPrice   int64 = 5_000_000          // $50,000
-		usdScale     int64 = 10_000             // 6-decimal USDT/USDC
-		lockedUsd    int64 = 20_000_000_000     // $20,000 locked
-		collatUsd    int64 = 10_000_000_000     // $10,000 trader collateral
+		// Linear perp convention (A10): cumulative funding index is in USD cents per 1 Bitcoin (`1e8` sats).
+		// At entry = $50,000 (5,000,000 cents), a +0.1% funding charge equals +5,000 cents/BTC = $50.00 (50,000,000 6-dec units).
+		nowFundLong  int64 = fundBias + 5_000 // +$50.00/BTC (+0.1% at $50k) paid by longs
+		nowFundShort int64 = fundBias - 5_000 // -$50.00/BTC (-0.1% at $50k) received by shorts
+		posSizeSats  int64 = 100_000_000      // 1.0 Bitcoin linear position
+		entryPrice   int64 = 5_000_000        // $50,000
+		usdScale     int64 = 10_000           // 6-decimal USDT/USDC
+		lockedUsd    int64 = 20_000_000_000   // $20,000 locked
+		collatUsd    int64 = 10_000_000_000   // $10,000 trader collateral
 	)
 	// Mark = $52,950.25 (5_295_025 cents) -> diff = +295_025 cents
-	// Long:  pnl = +2,950,250,000; funding = +1,000,000,000 -> payoutA = 11,950,250,000; payoutB = 8,049,750,000
-	// Short: pnl = -2,950,250,000; funding = -1,000,000,000 (receives $1k!) -> payoutA = 8,049,750,000; payoutB = 11,950,250,000
+	// Long:  pnl = +2,950,250,000; funding = +50,000,000 ($50.00) -> payoutA = 12,900,250,000; payoutB = 7,099,750,000
+	// Short: pnl = -2,950,250,000; funding = -50,000,000 (receives $50.00) -> payoutA = 7,099,750,000; payoutB = 12,900,250,000
 	fundDigest := sha256Cat(
 		[]byte("ARKADE-FUND"),
 		marketId,
@@ -504,29 +506,29 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 		return execArkadeLeaf(t, harness, "settleLinearFromSignedState", "settleLinearFromSignedState", opPriv.PubKey(), linTx, 0, prevsLin, linWit, withClock(recordedDiaPrimary.sampleTime+10))
 	}
 
-	// Long (mode 3) and Short (mode 2, L2!) both pass
-	if err := runLinearCase(3, 11_950_250_000, 8_049_750_000, 41, 7, nil, nil); err != nil {
+	// Long (mode 3) and Short (mode 2, L2 + A10) both pass with exact $50.00 (+0.1% at $50k) funding
+	if err := runLinearCase(3, 12_900_250_000, 7_099_750_000, 41, 7, nil, nil); err != nil {
 		t.Fatalf("linear long settle failed: %v", err)
 	}
-	if err := runLinearCase(2, 8_049_750_000, 11_950_250_000, 41, 7, nil, nil); err != nil {
+	if err := runLinearCase(2, 7_099_750_000, 12_900_250_000, 41, 7, nil, nil); err != nil {
 		t.Fatalf("linear short settle failed (L2): %v", err)
 	}
 	// M4: stale epoch (epoch 42 <= prevEpoch 42) MUST fail
-	if err := runLinearCase(3, 11_950_250_000, 8_049_750_000, 42, 7, nil, nil); err == nil {
+	if err := runLinearCase(3, 12_900_250_000, 7_099_750_000, 42, 7, nil, nil); err == nil {
 		t.Fatal("expected stale funding epoch to be rejected (M4)")
 	}
 	// M5: stale state seq (seq 7 < minSeq 8) MUST fail
-	if err := runLinearCase(3, 11_950_250_000, 8_049_750_000, 41, 8, nil, nil); err == nil {
+	if err := runLinearCase(3, 12_900_250_000, 7_099_750_000, 41, 8, nil, nil); err == nil {
 		t.Fatal("expected stale state seq to be rejected (M5)")
 	}
 	// M5: cross-vault replay (state signed for a different vault script) MUST fail
-	if err := runLinearCase(3, 11_950_250_000, 8_049_750_000, 41, 7, nil, scriptB); err == nil {
+	if err := runLinearCase(3, 12_900_250_000, 7_099_750_000, 41, 7, nil, scriptB); err == nil {
 		t.Fatal("expected cross-vault state replay to be rejected (M5)")
 	}
 	// L4: non-canonical negative-zero slot (`0x80` sign byte in collateral) MUST fail
 	negZeroBlob := encodeStateBlob(3, 7, posSizeSats, entryPrice, entryFund, 0, 500)
 	negZeroBlob[55] = 0x80 // negative zero in 8-byte LE script-num collateral slot
-	if err := runLinearCase(3, 11_950_250_000, 8_049_750_000, 41, 7, negZeroBlob, nil); err == nil {
+	if err := runLinearCase(3, 12_900_250_000, 7_099_750_000, 41, 7, negZeroBlob, nil); err == nil {
 		t.Fatal("expected non-canonical negative-zero StatePacket to be rejected (L4)")
 	}
 

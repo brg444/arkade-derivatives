@@ -150,6 +150,12 @@ export function bilateralSettlePayouts(input: {
   ];
 }
 
+/**
+ * Raw pre-dust-folding payoff for a kind 0 discount certificate / covered call.
+ * Note (A11): on-chain `OptionVault.settle` folds outputs `<= DUST_SATS` (`330` sats) into the
+ * surviving counterparty. Settlement builders and client UIs displaying executable maturity
+ * payouts MUST pass `holderPay` through `bilateralSettlementOutputs` or `bilateralSettlePayouts`.
+ */
 export function discountCertificatePayoff(input: {
   collateral: bigint;
   strike: bigint;

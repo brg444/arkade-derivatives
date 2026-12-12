@@ -126,7 +126,7 @@ export function interpolateSurfaceVol(input: {
   now: number;
 }): number | null {
   const { points, strikeUsd, expiry, call, now } = input;
-  if (!(strikeUsd > 0)) return null;
+  if (!(strikeUsd > 0) || !Number.isFinite(expiry - now) || expiry <= now) return null;
   const filtered = points.filter((p) => p.call === call && p.iv > 0 && p.expiry >= now + 6 * 3600);
   const usable = filtered.length > 0
     ? filtered
@@ -271,6 +271,7 @@ export function priceBilateralFromSurface(input: {
   vol: number;
   limitVol?: number;
 } | null {
+  if (!Number.isFinite(input.expiry - input.now) || input.expiry <= input.now) return null;
   let vol = input.vol ?? null;
   let limitVol = input.limitVol ?? undefined;
   if (vol == null) {

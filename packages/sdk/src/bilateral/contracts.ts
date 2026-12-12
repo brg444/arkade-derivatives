@@ -4,6 +4,7 @@ import { networks } from "@arkade-os/sdk";
 import {
   DEFAULT_EXIT_DELAY_S,
   DEFAULT_VOID_AFTER_S,
+  EXPIRY_GRID_S,
   FALLBACK_DELAY_S,
   FINAL_EXIT_DELAY_S,
   MIN_VOID_AFTER_S,
@@ -103,6 +104,9 @@ export function bindBilateralOption(terms: BilateralOptionTerms): BoundBilateral
     limit: terms.limit,
     collateral: terms.collateral,
   });
+  if (terms.expiry <= 1800n || terms.expiry % BigInt(EXPIRY_GRID_S) !== 0n) {
+    throw new Error(`expiry must be > 1800 and aligned to ${EXPIRY_GRID_S}s grid: ${terms.expiry}`);
+  }
   if (terms.premium <= DUST_SATS || terms.premium > Q_MAX) {
     throw new Error(`premium out of range: ${terms.premium}`);
   }

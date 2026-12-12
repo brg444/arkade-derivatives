@@ -32,7 +32,8 @@ export type NetworkProfile = {
 };
 
 export const MAINNET_EXIT_DELAY = 605_184n;
-export const MAINNET_FALLBACK_DELAY = 605_184n;
+// Strictly > MAINNET_FINAL_EXIT_DELAY (691_200n) and aligned with MIN_EMERGENCY_DELAY_S (~30d BIP68, A03 fix).
+export const MAINNET_FALLBACK_DELAY = FALLBACK_DELAY_S;
 export const MAINNET_FINAL_EXIT_DELAY = 691_200n;
 export const MAINNET_COLLATERAL_MIN = 1_000_000n; // 0.01 Bitcoin
 export const MAINNET_COLLATERAL_MAX = 50_000_000n; // 0.50 Bitcoin

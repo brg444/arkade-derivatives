@@ -71,7 +71,7 @@ export type OracleServiceDeps = {
    * oracle independently signs the deterministic canonical earliest print (`ORDER BY time ASC, nonce ASC`).
    */
   peerOracles?: readonly PeerOracleSpec[];
-  /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing locally (default 0). */
+  /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing a fixing (default 0; enforces staggered gossip/equivocation checks, A05 fix). */
   peerWaitS?: number;
   /** Deprecated no-op kept for config compatibility; single-peer blind adoption is disabled (H2 fix). */
   peerAdoptDelayS?: number;
@@ -416,17 +416,19 @@ export async function createOracleService(deps: OracleServiceDeps) {
 
         const validFixings = responses.filter((f): f is NonNullable<typeof f> => f != null);
         if (validFixings.length > 1) {
-          const printKeyOf = (f: (typeof validFixings)[number]) =>
-            `${f.cents}:${f.time}:${f.price}:${f.nonce}:${f.intentExpiry}:${bytesToHex(f.sig)}`;
-          const byPrint = new Map<string, (typeof validFixings)[number][]>();
+          // Group by the contract-committed `(expiry, cents, time)` fixing tuple (A04 fix):
+          // distinct valid DIA nonces/signers for the exact same `(expiry, cents, time)` are NOT
+          // equivocation because `SeriesVault.verifyQuorumFixing` commits strictly to `(expiry, st, time)`.
+          const fixingKeyOf = (f: (typeof validFixings)[number]) => `${f.expiry}:${f.cents}:${f.time}`;
+          const byFixing = new Map<string, (typeof validFixings)[number][]>();
           for (const f of validFixings) {
-            const k = printKeyOf(f);
-            const list = byPrint.get(k);
+            const k = fixingKeyOf(f);
+            const list = byFixing.get(k);
             if (list) list.push(f);
-            else byPrint.set(k, [f]);
+            else byFixing.set(k, [f]);
           }
 
-          if (byPrint.size > 1) {
+          if (byFixing.size > 1) {
             const alert: EquivocationAlert = {
               expiry: expiryN,
               detectedAt: current,
@@ -453,8 +455,8 @@ export async function createOracleService(deps: OracleServiceDeps) {
         }
 
         // 3. Finalize strictly from our own deterministic canonical rule (`ORDER BY time ASC, nonce ASC`)
-        //    over the union of cryptographically verified DIA prints once the window is settled.
-        if (!isWindowSettled(expiryN, current)) continue;
+        //    over the union of cryptographically verified DIA prints once `peerWaitS` has elapsed (A05 fix).
+        if (!isFinalizeReady(expiryN, current)) continue;
         const chosen = store.chooseStrictSample(expiryN, lagS);
         if (chosen && chosen.raw && chosen.sig && chosen.nonce && typeof chosen.intentExpiry === "number") {
           if (

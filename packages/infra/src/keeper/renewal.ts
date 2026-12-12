@@ -58,6 +58,13 @@ export type RenewalRoundReceipt = {
   commitmentTxid: string;
   intentId?: string;
   verifiedNewOutpoints?: string[];
+  /**
+   * True when `Batch.join` finalized with a confirmed `commitmentTxid` but optional post-finalization
+   * indexer verification has not yet observed all replacement VTXOs (e.g. indexer lag). Callers MUST
+   * NOT re-register already-spent inputs in this state (A07 fix).
+   */
+  verificationPending?: boolean;
+  verificationWarning?: string;
 };
 
 export type RenewalSubmitter = (input: {
@@ -87,19 +94,78 @@ function isConvictionOrBanError(msg: string): boolean {
   return /\b(ban|banned|convict|conviction|script_banned|forfeit|musig|nonce)\b/i.test(msg);
 }
 
+type IndexerVtxoLike = {
+  txid: string;
+  vout: number;
+  script?: string;
+  value: number | bigint;
+  assets?: readonly { assetId: string; amount: number | bigint | string }[];
+  commitmentTxIds?: readonly string[];
+  commitmentTxids?: readonly string[];
+  expiresAt?: Date | number;
+  virtualStatus?: {
+    batchExpiry?: number;
+    commitmentTxIds?: readonly string[];
+    commitmentTxids?: readonly string[];
+  };
+};
+
+function extractCommitmentIds(v: IndexerVtxoLike): string[] {
+  const raw = v.commitmentTxIds
+    ?? v.commitmentTxids
+    ?? v.virtualStatus?.commitmentTxIds
+    ?? v.virtualStatus?.commitmentTxids
+    ?? [];
+  return raw.map((id) => id.toLowerCase());
+}
+
+function extractBatchExpirySec(v: IndexerVtxoLike): number | undefined {
+  if (v.expiresAt instanceof Date) {
+    const ms = v.expiresAt.getTime();
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
+  }
+  const raw = typeof v.expiresAt === "number" ? v.expiresAt : v.virtualStatus?.batchExpiry;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
+  return raw > 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
+}
+
+function assetsExactlyMatch(
+  actual: readonly { assetId: string; amount: number | bigint | string }[] | undefined,
+  expected: readonly { assetId: string; amount: bigint }[] | undefined,
+): boolean {
+  const actMap = new Map<string, bigint>();
+  for (const a of actual ?? []) {
+    const id = a.assetId.toLowerCase();
+    actMap.set(id, (actMap.get(id) ?? 0n) + BigInt(a.amount));
+  }
+  const expMap = new Map<string, bigint>();
+  for (const e of expected ?? []) {
+    const id = e.assetId.toLowerCase();
+    expMap.set(id, (expMap.get(id) ?? 0n) + e.amount);
+  }
+  if (actMap.size !== expMap.size) return false;
+  for (const [id, wantAmt] of expMap) {
+    if (actMap.get(id) !== wantAmt) return false;
+  }
+  return true;
+}
+
 /**
- * Create a full native `arkd >= 0.9.27` batch-round renewal submitter (audit H1 + C1 fix).
+ * Create a full native `arkd >= 0.9.27` batch-round renewal submitter (audit H1 + C1 + A06 + A07 fixes).
  *
  * Drives the complete Arkade round using the per-batch ephemeral `SignerSession` (which retains
  * its cosigner secret key through tree signing):
  *   1. Primes `arkProvider.getEventStream`
  *   2. Registers the keeper-signed `proofTx` via `arkProvider.registerIntent`
  *   3. Runs `Batch.join` with `arkade.createArkadeBatchHandler` (confirmRegistration ->
- *      submitTreeNonces -> submitTreeSignatures -> submitSignedForfeitTxs -> BatchFinalized)
+ *      submitTreeNonces -> submitTreeSignatures -> submitSignedForfeitTxs -> BatchFinalized;
+ *      upstream `validateBatchRecipients` verifies 1-to-1 script, value, and asset outputs prior to signing)
  *   4. On abort/failure prior to `BatchFinalization`, cleans up the registered intent using the
  *      authenticated `deleteProofBase64` (`arkProvider.deleteIntent`) to avoid conviction bans
- *   5. Optionally verifies via `indexer` that replacement VTXOs exist at the exact same scripts,
- *      values, and assets with a newer expiry before returning `{ finalized: true, commitmentTxid }`.
+ *   5. Optionally queries `indexer` to reconcile distinct replacement VTXOs matching exact script,
+ *      value, assets, `commitmentTxid`, and newer `batchExpiry`; if the indexer lags after
+ *      `BatchFinalized`, returns `{ finalized: true, commitmentTxid, verificationPending: true }`
+ *      instead of throwing into re-registration retries against already-spent outpoints.
  */
 export function createArkadeRenewalSubmitter(opts: {
   arkProvider: ArkProvider;
@@ -108,7 +174,7 @@ export function createArkadeRenewalSubmitter(opts: {
   network?: "bitcoin" | "mutinynet" | "regtest" | "testnet" | "signet";
   roundTimeoutMs?: number;
 }): RenewalSubmitter {
-  const net = opts.network === "bitcoin" ? networks.bitcoin : networks.mutinynet;
+  const net = networks[opts.network ?? "mutinynet"] ?? networks.mutinynet;
   const roundTimeoutMs = Math.max(5_000, Math.floor(opts.roundTimeoutMs ?? 120_000));
 
   return async ({
@@ -194,23 +260,51 @@ export function createArkadeRenewalSubmitter(opts: {
       }
 
       let verifiedNewOutpoints: string[] | undefined;
+      let verificationPending = false;
+      let verificationWarning: string | undefined;
       if (opts.indexer) {
-        const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
-        const page = await opts.indexer.getVtxos({ scripts, spendableOnly: true });
-        const spendable = page.vtxos ?? [];
-        verifiedNewOutpoints = [];
-        for (const c of candidates) {
-          const wantScript = bytesToHex(c.leg.script.pkScript);
-          const match = spendable.find(
-            (v) =>
-              `${v.txid}:${v.vout}` !== c.outpointKey
-              && (v.script?.toLowerCase() ?? "") === wantScript
-              && BigInt(v.value) === c.leg.coin.value,
-          );
-          if (!match) {
-            throw new Error(`post-finalization verification failed: no replacement VTXO found for ${c.outpointKey}`);
+        try {
+          const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
+          const page = await opts.indexer.getVtxos({ scripts, spendableOnly: true });
+          const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
+          const wantCommit = commitmentTxid.toLowerCase();
+          const usedOutpoints = new Set<string>();
+          const matched: string[] = [];
+          const missing: string[] = [];
+          for (const c of candidates) {
+            const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
+            const match = spendable.find((v) => {
+              const opKey = `${v.txid}:${v.vout}`;
+              if (opKey === c.outpointKey || usedOutpoints.has(opKey)) return false;
+              if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
+              if (BigInt(v.value) !== c.leg.coin.value) return false;
+              if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
+              const commits = extractCommitmentIds(v);
+              if (commits.length === 0 || !commits.includes(wantCommit)) return false;
+              const expirySec = extractBatchExpirySec(v);
+              if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
+              return true;
+            });
+            if (!match) {
+              missing.push(c.outpointKey);
+              continue;
+            }
+            const opKey = `${match.txid}:${match.vout}`;
+            usedOutpoints.add(opKey);
+            matched.push(opKey);
           }
-          verifiedNewOutpoints.push(`${match.txid}:${match.vout}`);
+          if (missing.length > 0) {
+            verificationPending = true;
+            verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
+            if (matched.length > 0) verifiedNewOutpoints = matched;
+          } else {
+            verifiedNewOutpoints = matched;
+          }
+        } catch (idxErr) {
+          verificationPending = true;
+          verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
+            idxErr instanceof Error ? idxErr.message : String(idxErr)
+          }`;
         }
       }
 
@@ -219,6 +313,7 @@ export function createArkadeRenewalSubmitter(opts: {
         commitmentTxid,
         intentId,
         ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
+        ...(verificationPending ? { verificationPending: true, verificationWarning } : {}),
       };
     } catch (err) {
       if (registered && !forfeiting) {

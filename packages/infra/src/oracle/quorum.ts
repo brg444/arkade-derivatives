@@ -116,7 +116,9 @@ export type SeriesQuorumFixing = {
 
 /**
  * Select an ordered 2-of-3 quorum pair `(oracleIdx1 < oracleIdx2)` from verified per-oracle
- * fixings that agree on the exact same canonical DIA print.
+ * fixings that agree on the exact same `(expiry, cents, time)` fixing tuple committed by
+ * `SeriesVault.verifyQuorumFixing` (A04 fix: distinct valid DIA nonces/signers for the exact
+ * same `(expiry, cents, time)` produce valid contract quorums).
  */
 export function selectSeriesQuorumFixing(
   fixingsBySlot: readonly (OracleFixing | null | undefined)[],
@@ -130,22 +132,19 @@ export function selectSeriesQuorumFixing(
     if (f.oraclePkHex !== normalizedPks[i]) continue;
     slots[i] = f;
   }
-  const samePrint = (a: OracleFixing, b: OracleFixing): boolean =>
+  const sameFixing = (a: OracleFixing, b: OracleFixing): boolean =>
     a.expiry === b.expiry
     && a.cents === b.cents
-    && a.time === b.time
-    && a.price === b.price
-    && a.nonce === b.nonce
-    && a.intentExpiry === b.intentExpiry
-    && bytesToHex(a.sig) === bytesToHex(b.sig);
+    && a.time === b.time;
 
   const pairs: readonly [0 | 1 | 2, 0 | 1 | 2][] = [[0, 1], [0, 2], [1, 2]];
   for (const [i, j] of pairs) {
     const a = slots[i];
     const b = slots[j];
-    if (a && b && samePrint(a, b)) {
+    if (a && b && sameFixing(a, b)) {
+      const canonical = a.nonce <= b.nonce ? a : b;
       return {
-        fixing: a,
+        fixing: canonical,
         oracleIdx1: i,
         oracleSig1: a.oracleSig,
         oracleIdx2: j,

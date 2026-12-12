@@ -57,7 +57,16 @@ export function linearPnlUnits(input: {
   return isLong ? pnlUnits : -pnlUnits;
 }
 
-/** O(1) cumulative funding payment owed by a position (positive = pays; negative = receives). */
+/**
+ * O(1) cumulative funding payment owed by a position (positive = pays; negative = receives):
+ *   `trunc(notionalUnits * (currentFundingIdx - entryFundingIdx) / 1e8)`
+ *
+ * Unit contract (A10):
+ *  - Inverse (Bitcoin-margined): `notionalUnits` in satoshis, index in `1e-8` fractional notional (`+100_000n = +0.1%`).
+ *  - Linear (USD-margined): `notionalUnits` in satoshis (`1e8` = 1 Bitcoin), index in USD cents per 1 Bitcoin
+ *    (`sum(fundingRate_t * markCents_t)`, e.g., `+5_000n` = `$50.00` = `+0.1%` at `$50,000`), returning USD cents
+ *    (multiply by `usdScale = 10^(decimals - 2)` for atomic USD asset units).
+ */
 export function fundingPayment(input: {
   notionalUnits: bigint;
   entryFundingIdx: bigint;

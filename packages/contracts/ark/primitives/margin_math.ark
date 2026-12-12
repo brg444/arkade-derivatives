@@ -8,7 +8,11 @@ pragma arkade ^0.2.0;
 // positions (or crashed inverse positions whose satoshi notional grows) can ALWAYS be liquidated.
 library MarginMath {
   const int SATS_PER_BTC = 100000000;
-  const int FUNDING_SCALE = 100000000; // 1e-8 fractional notional per index unit
+  // Divisor `1e8` for O(1) cumulative funding:
+  //   - Inverse (Bitcoin-margined): `notionalUnits` in satoshis, funding index in `1e-8` fractional notional (`+100_000 = +0.1%`).
+  //   - Linear (USD-margined): `notionalUnits` in satoshis (`1e8` = 1 Bitcoin), funding index in USD cents per 1 Bitcoin
+  //     (`sum(fundingRate_t * markCents_t)`, e.g. `+5_000` = `$50.00` = `+0.1%` at `$50,000`), returning USD cents (`* usdScale` -> atomic units).
+  const int FUNDING_SCALE = 100000000;
   const int BPS_DENOM = 10000;
 
   // Inverse (Bitcoin-margined) unrealized PnL in satoshis:
@@ -49,7 +53,11 @@ library MarginMath {
   }
 
   // O(1) cumulative funding payment owed by a position (positive = position pays; negative = position receives).
-  // Works on any unit scale (`notionalUnits > 0`) with zero artificial cap.
+  // Unit contract (A10): `fundingPayment(notionalUnits, entryIdx, currIdx) = trunc(notionalUnits * delta / 1e8)`.
+  // Callers MUST pair units consistently:
+  //   - Inverse: satoshi notional * dimensionless `1e-8` fractional index -> satoshis.
+  //   - Linear:  satoshi size (`1e8` = 1 BTC) * USD-cents-per-BTC cumulative index -> USD cents (then `* usdScale` -> atomic units),
+  //              OR USD-cent notional * dimensionless `1e-8` fractional index -> USD cents.
   function fundingPayment(int notionalUnits, int entryFundingIdx, int currentFundingIdx) int {
     require(notionalUnits > 0, "notional positive");
     int delta = currentFundingIdx - entryFundingIdx;

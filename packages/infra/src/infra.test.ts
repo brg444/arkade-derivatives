@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { DatabaseSync } from "node:sqlite";
+
 import {
+  bindBilateralOption,
   bindSeries,
   btcUsdFixDigest,
   bytesToHex,
@@ -13,18 +16,23 @@ import {
   localDiaFeed,
   TESTNET_UNUSED_ORACLE_B_PUBKEY,
 } from "@arkade-os/derivatives-sdk";
-import { Transaction } from "@arkade-os/sdk";
+import { Batch, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
   assertDeskStartupConfig,
   createAlertWebhook,
+  createArkadeRenewalSubmitter,
   createOracleService,
   fetchSeriesQuorumFixing,
+  networkProfile,
+  OracleStore,
   parseOracleFixing,
+  selectSeriesQuorumFixing,
   SeriesRenewalKeeper,
   type EquivocationAlert,
   type OperationalAlert,
+  type RenewalRoundReceipt,
 } from "./index.js";
 
 function privFromByte(b: number): Uint8Array {
@@ -183,7 +191,22 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
     const print1 = dia.sign(6_500_000n, expiry + 12, 100n, expiry + 3600);
     await oracleA.ingestIntent(print1);
     oracleA.finalizeDue();
+
+    // A05: at expiry + 95 (+5s past grace), peerWaitS=15 (B) and peerWaitS=45 (C) MUST NOT sign yet
     await oracleB.syncPeerFixings([expiry]);
+    await oracleC.syncPeerFixings([expiry]);
+    assert.equal((await fetch(`${oracleB.url}/api/fixing?expiry=${expiry}`)).status, 425);
+    assert.equal((await fetch(`${oracleC.url}/api/fixing?expiry=${expiry}`)).status, 425);
+
+    // At expiry + 105 (60 + 30 + 15), B signs while C (peerWaitS=45) still waits
+    now = expiry + 105;
+    await oracleB.syncPeerFixings([expiry]);
+    await oracleC.syncPeerFixings([expiry]);
+    assert.equal((await fetch(`${oracleB.url}/api/fixing?expiry=${expiry}`)).status, 200);
+    assert.equal((await fetch(`${oracleC.url}/api/fixing?expiry=${expiry}`)).status, 425);
+
+    // At expiry + 135 (60 + 30 + 45), C signs and all 3 converge
+    now = expiry + 135;
     await oracleC.syncPeerFixings([expiry]);
 
     const res = await fetchSeriesQuorumFixing(
@@ -497,4 +520,299 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
   assert.equal(badRes.renewed, 0);
   assert.equal(badRes.failed, 1);
   assert.equal(unfinalizedKeeper.getStatus(candidates[0]!.outpointKey)?.lastSuccessAt, null);
+});
+
+test("review regressions A03, A04, A06 & A07: mainnet profile binding, duplicate-nonce oracle convergence & migration, strict post-finalization matching, and no retry after finalization", async () => {
+  // A03: every NetworkProfile (including bitcoin mainnet) binds OptionVault with fallbackDelay > finalExitDelay >= exitDelay
+  const keys = {
+    writerPk: schnorr.getPublicKey(privFromByte(1)),
+    holderPk: schnorr.getPublicKey(privFromByte(2)),
+    oraclePk: schnorr.getPublicKey(privFromByte(3)),
+    oracleBPk: schnorr.getPublicKey(privFromByte(4)),
+    oracleCPk: schnorr.getPublicKey(privFromByte(5)),
+    operatorKey: schnorr.getPublicKey(privFromByte(6)),
+    backupPk: schnorr.getPublicKey(privFromByte(7)),
+  };
+  for (const id of ["bitcoin", "mutinynet", "regtest", "signet", "testnet"] as const) {
+    const prof = networkProfile(id);
+    assert.ok(prof.fallbackDelay > prof.finalExitDelay, `${id} fallbackDelay must exceed finalExitDelay`);
+    assert.ok(prof.finalExitDelay >= prof.exitDelay, `${id} finalExitDelay must be >= exitDelay`);
+    const opt = bindBilateralOption({
+      ...keys,
+      hrp: prof.hrp,
+      exitDelay: prof.exitDelay,
+      fallbackDelay: prof.fallbackDelay,
+      finalExitDelay: prof.finalExitDelay,
+      voidAfter: prof.voidAfter,
+      kind: 0,
+      side: 0,
+      strike: 6_500_000n,
+      limit: 0n,
+      collateral: 10_000_000n,
+      premium: 100_000n,
+      expiry: 1_806_048_000n,
+      deadline: 1_750_000_600n,
+    });
+    assert.ok(opt.vaultAddress.startsWith(prof.hrp));
+  }
+
+  // A04: duplicate (time, raw) prints with distinct nonces arriving in any order converge on lowest nonce;
+  //      selectSeriesQuorumFixing & syncPeerFixings match on (expiry, cents, time) without false 409 halts
+  const exp = 1_806_048_000;
+  const dia = localDiaFeed(privFromByte(48), () => 6_500_000n);
+  const signed = new Map([11n, 22n, 33n].map((n) => [n, dia.sign(6_500_000n, exp + 12, n, exp + 3600)]));
+  const permutedFixings = ([[22n, 11n, 33n], [11n, 22n, 33n], [33n, 11n, 22n]] as const).map((nonces, i) => {
+    const st = new OracleStore(":memory:");
+    for (const nonce of nonces) {
+      const p = signed.get(nonce)!;
+      st.insertSample({
+        time: p.time,
+        raw: String(p.price),
+        price: "6500000",
+        nonce: String(p.nonce),
+        intentExpiry: p.intentExpiry,
+        sig: bytesToHex(p.sig),
+      });
+    }
+    const chosen = st.chooseStrictSample(exp, 60)!;
+    st.close();
+    assert.equal(chosen.nonce, "11", "all insertion permutations must select lowest nonce 11");
+    const oracleSig = bytesToHex(
+      schnorr.sign(btcUsdFixDigest({ expiry: BigInt(exp), cents: 6_500_000n, time: BigInt(chosen.time) }), privFromByte(32 + i)),
+    );
+    return parseOracleFixing({ ...chosen, expiry: exp, oracleSig, oraclePk: xOnlyHex(32 + i) }, xOnlyHex(32 + i), [dia.key], exp)!;
+  });
+  const converged = selectSeriesQuorumFixing(permutedFixings, [xOnlyHex(32), xOnlyHex(33), xOnlyHex(34)]);
+  assert.ok(converged !== null && converged.fixing.nonce === 11n);
+
+  // Even when two verified fixings carry different valid DIA nonces for the same (expiry, cents, time),
+  // selectSeriesQuorumFixing still assembles a valid contract quorum.
+  const distinctNonceFixings = ([22n, 11n, 33n] as const).map((nonce, i) => {
+    const p = signed.get(nonce)!;
+    const oracleSig = bytesToHex(
+      schnorr.sign(btcUsdFixDigest({ expiry: BigInt(exp), cents: 6_500_000n, time: BigInt(p.time) }), privFromByte(32 + i)),
+    );
+    return parseOracleFixing(
+      {
+        expiry: exp,
+        time: p.time,
+        raw: String(p.price),
+        price: "6500000",
+        nonce: String(p.nonce),
+        intentExpiry: p.intentExpiry,
+        sig: bytesToHex(p.sig),
+        oracleSig,
+        oraclePk: xOnlyHex(32 + i),
+      },
+      xOnlyHex(32 + i),
+      [dia.key],
+      exp,
+    )!;
+  });
+  const sameTupleQuorum = selectSeriesQuorumFixing(distinctNonceFixings, [xOnlyHex(32), xOnlyHex(33), xOnlyHex(34)]);
+  assert.ok(sameTupleQuorum !== null && sameTupleQuorum.fixing.nonce === 11n);
+
+  // Legacy SQLite database with old `PRIMARY KEY (time, raw_key)` migrates cleanly on open
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "arkade-deriv-a04-migrate-"));
+  try {
+    const legacyDbPath = path.join(tmpDir, "legacy.sqlite");
+    const rawDb = new DatabaseSync(legacyDbPath);
+    rawDb.exec(`
+      CREATE TABLE samples (
+        time INTEGER NOT NULL,
+        raw_key TEXT NOT NULL,
+        price TEXT NOT NULL,
+        raw TEXT,
+        nonce TEXT,
+        intent_expiry INTEGER,
+        sig TEXT,
+        PRIMARY KEY (time, raw_key)
+      );
+    `);
+    const p22 = signed.get(22n)!;
+    rawDb.prepare(`INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+      p22.time, String(p22.price), "6500000", String(p22.price), "22", p22.intentExpiry, bytesToHex(p22.sig),
+    );
+    rawDb.close();
+
+    const migrated = new OracleStore(legacyDbPath);
+    const p11 = signed.get(11n)!;
+    assert.equal(
+      migrated.insertSample({
+        time: p11.time,
+        raw: String(p11.price),
+        price: "6500000",
+        nonce: "11",
+        intentExpiry: p11.intentExpiry,
+        sig: bytesToHex(p11.sig),
+      }),
+      true,
+      "migrated DB must accept distinct nonce for existing (time, raw_key)",
+    );
+    assert.equal(migrated.chooseStrictSample(exp, 60)?.nonce, "11");
+    migrated.close();
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // A06 & A07: createArkadeRenewalSubmitter enforces 1-to-1 commitment/asset/expiry verification and
+  //            NEVER throws into re-registration retries once Batch.join has finalized
+  const nowSec = 1_750_000_000;
+  const series = bindSeries({
+    operatorKey: schnorr.getPublicKey(privFromByte(0x01)),
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: BigInt(exp),
+    genesisTxid: "11".repeat(32),
+    oraclePk: schnorr.getPublicKey(privFromByte(0x04)),
+    oracleBPk: schnorr.getPublicKey(privFromByte(0x05)),
+    oracleCPk: schnorr.getPublicKey(privFromByte(0x06)),
+    backupPkA: schnorr.getPublicKey(privFromByte(0x07)),
+    backupPkB: schnorr.getPublicKey(privFromByte(0x08)),
+    keeperPkA: schnorr.getPublicKey(privFromByte(0x0b)),
+    keeperPkB: schnorr.getPublicKey(privFromByte(0x0c)),
+  });
+  const dummyTx = (pk: Uint8Array, amt: bigint) => {
+    const t = new Transaction({ version: 3 });
+    t.addInput({ txid: "00".repeat(32), index: 0 });
+    t.addOutput({ script: pk, amount: amt });
+    return t.unsignedTx;
+  };
+  const vaultCandidates = [
+    {
+      seriesId: "s1",
+      symbol: "NCL-20270326-K24000-C80000",
+      kind: "vault" as const,
+      outpointKey: `${"aa".repeat(32)}:0`,
+      expiresAt: nowSec + 3_600,
+      leg: {
+        script: series.vaultScript,
+        coin: { txid: "aa".repeat(32), vout: 0, value: 1_000_000n, prevTx: dummyTx(series.vaultPkScript, 1_000_000n) },
+      },
+    },
+    {
+      seriesId: "s1",
+      symbol: "NCL-20270326-K24000-C80000",
+      kind: "vault" as const,
+      outpointKey: `${"99".repeat(32)}:0`,
+      expiresAt: nowSec + 86_400,
+      leg: {
+        script: series.vaultScript,
+        coin: { txid: "99".repeat(32), vout: 0, value: 1_000_000n, prevTx: dummyTx(series.vaultPkScript, 1_000_000n) },
+      },
+    },
+  ];
+
+  const origJoin = Batch.join;
+  const commitTxid = "cc".repeat(32);
+  let regAttempts = 0;
+  let mockVtxos: unknown[] = [];
+  const arkProvider = {
+    getEventStream: async function* () {},
+    registerIntent: async () => {
+      regAttempts += 1;
+      return "intent-1";
+    },
+    deleteIntent: async () => {},
+  };
+  const submitter = createArkadeRenewalSubmitter({
+    arkProvider: arkProvider as never,
+    indexer: { getVtxos: async () => ({ vtxos: mockVtxos }) } as never,
+  });
+
+  try {
+    (Batch as unknown as { join: unknown }).join = async () => commitTxid;
+
+    // A06: single unrelated VTXO (wrong commitment, shorter expiry) MUST NOT satisfy 2 equal-value legs
+    mockVtxos = [
+      {
+        txid: "dd".repeat(32),
+        vout: 0,
+        script: bytesToHex(series.vaultPkScript),
+        value: 1_000_000,
+        assets: [],
+        commitmentTxids: ["ee".repeat(32)],
+        virtualStatus: { batchExpiry: nowSec + 30 },
+      },
+    ];
+    let receiptA06: RenewalRoundReceipt | undefined;
+    regAttempts = 0;
+    const resA06 = await new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+      batchSize: 2,
+    }).runCycle({
+      candidates: vaultCandidates,
+      nowSec,
+      submit: async (req) => {
+        receiptA06 = await submitter(req);
+        return receiptA06;
+      },
+    });
+    assert.equal(regAttempts, 1, "must never retry after confirmed BatchFinalized");
+    assert.equal(resA06.renewed, 2);
+    assert.equal(resA06.failed, 0);
+    assert.equal(receiptA06?.verificationPending, true);
+    assert.equal(receiptA06?.verifiedNewOutpoints, undefined);
+
+    // A07: lagged empty indexer page returns finalized=true + verificationPending=true with only 1 registration
+    mockVtxos = [];
+    regAttempts = 0;
+    let receiptA07: RenewalRoundReceipt | undefined;
+    const keeperA07 = new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+      batchSize: 2,
+    });
+    const resA07 = await keeperA07.runCycle({
+      candidates: vaultCandidates,
+      nowSec,
+      submit: async (req) => {
+        receiptA07 = await submitter(req);
+        return receiptA07;
+      },
+    });
+    assert.equal(regAttempts, 1, "lagged indexer must not trigger per-leg re-registrations");
+    assert.equal(resA07.renewed, 2);
+    assert.equal(resA07.failed, 0);
+    assert.equal(receiptA07?.verificationPending, true);
+    assert.equal(keeperA07.getStatus(vaultCandidates[0]!.outpointKey)?.lastCommitmentTxid, commitTxid);
+
+    // Happy path: two distinct VTXOs matching commitmentTxIds, script, value, empty assets, and newer expiry verify cleanly
+    mockVtxos = [
+      {
+        txid: "d1".repeat(32),
+        vout: 0,
+        script: bytesToHex(series.vaultPkScript),
+        value: 1_000_000,
+        assets: [],
+        commitmentTxIds: [commitTxid],
+        expiresAt: new Date((nowSec + 7 * 86_400) * 1000),
+      },
+      {
+        txid: "d2".repeat(32),
+        vout: 1,
+        script: bytesToHex(series.vaultPkScript),
+        value: 1_000_000,
+        assets: [],
+        commitmentTxIds: [commitTxid],
+        expiresAt: new Date((nowSec + 7 * 86_400) * 1000),
+      },
+    ];
+    let receiptOk: RenewalRoundReceipt | undefined;
+    await new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+      batchSize: 2,
+    }).runCycle({
+      candidates: vaultCandidates,
+      nowSec,
+      submit: async (req) => {
+        receiptOk = await submitter(req);
+        return receiptOk;
+      },
+    });
+    assert.equal(receiptOk?.verificationPending, undefined);
+    assert.deepEqual(receiptOk?.verifiedNewOutpoints, [`${"d1".repeat(32)}:0`, `${"d2".repeat(32)}:1`]);
+  } finally {
+    (Batch as unknown as { join: unknown }).join = origJoin;
+  }
 });

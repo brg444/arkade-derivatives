@@ -584,8 +584,29 @@ export function buildSeriesVaultMerge(input: {
 }
 
 /**
+ * Compute the mandatory dust top-up (in satoshis) required by `SeriesVault.enforceVaultRemainder`
+ * when spending a vault VTXO of value `lockedSats` for `payoutSats`.
+ *
+ * Returns `0n` when the vault coin is drained cleanly (`rem == 0`) or leaves `>= 330` sats,
+ * and `330n - rem` (`1..329` sats) when a sub-dust remainder must be topped up to preserve
+ * pooled solvency for other token holders. Wallets can prefer vault coins where this returns `0n`.
+ */
+export function seriesVaultRemainderTopUpSats(lockedSats: bigint, payoutSats: bigint): bigint {
+  if (lockedSats < payoutSats) {
+    throw new Error(`vault coin (${lockedSats}) underfunded for payout (${payoutSats})`);
+  }
+  const rem = lockedSats - payoutSats;
+  return rem > 0n && rem < DUST_SATS ? DUST_SATS - rem : 0n;
+}
+
+/**
  * Build atomic early exit `SeriesExitIntent.finalize()` supporting cashless settle and USD early repayment.
  * Always returns 100% of `intentCoin.value` (`btcOutSats + lockedSats`) to `userPkScript`.
+ *
+ * Integration safety (A15): `SeriesExitIntent` is asset-agnostic and forwards ALL assets sitting on
+ * `intentCoin` to `mmTokenPkScript`. Wallets MUST fund `SeriesExitIntent` from a dedicated VTXO
+ * carrying only the exact exit tokens, and market makers SHOULD pass `expectedAssets` so fills fail
+ * closed if `intentCoin.assets` diverges in asset IDs or quantities.
  */
 export function buildSeriesExitFill(input: {
   exitIntent: BoundSeriesExitIntent;
@@ -595,11 +616,39 @@ export function buildSeriesExitFill(input: {
   mmTokenPkScript: Uint8Array;
   mmChangeOutputs?: { script: Uint8Array; amount: bigint }[];
   mmTokenCarrierSats?: bigint;
+  /** Optional strict 1-to-1 check of exact asset IDs and amounts required on `intentCoin`. */
+  expectedAssets?: readonly { assetId: string; amount: bigint }[];
   checkpoint: CSVMultisigTapscript.Type;
 }): BuiltOffchainTx {
   const assets = input.intentCoin.assets ?? [];
   if (assets.length === 0) {
     throw new Error("SeriesExitIntent fill requires intentCoin to carry Long (and optional USD) tokens");
+  }
+  if (input.expectedAssets !== undefined) {
+    const actualByAsset = new Map<string, bigint>();
+    for (const a of assets) {
+      const id = a.assetId.toLowerCase();
+      actualByAsset.set(id, (actualByAsset.get(id) ?? 0n) + a.amount);
+    }
+    const wantByAsset = new Map<string, bigint>();
+    for (const e of input.expectedAssets) {
+      if (e.amount <= 0n) throw new Error(`expectedAssets amount must be positive for ${e.assetId}`);
+      const id = e.assetId.toLowerCase();
+      wantByAsset.set(id, (wantByAsset.get(id) ?? 0n) + e.amount);
+    }
+    if (actualByAsset.size !== wantByAsset.size) {
+      throw new Error(
+        `SeriesExitIntent asset count mismatch: intentCoin carries ${actualByAsset.size} distinct asset(s), expected ${wantByAsset.size}`,
+      );
+    }
+    for (const [id, wantAmt] of wantByAsset) {
+      const gotAmt = actualByAsset.get(id);
+      if (gotAmt !== wantAmt) {
+        throw new Error(
+          `SeriesExitIntent asset mismatch for ${id}: intentCoin carries ${gotAmt ?? 0n}, expected ${wantAmt}`,
+        );
+      }
+    }
   }
   const btcOutSats = input.btcOutSats ?? input.exitIntent.minBtcOut;
   if (btcOutSats < input.exitIntent.minBtcOut) {

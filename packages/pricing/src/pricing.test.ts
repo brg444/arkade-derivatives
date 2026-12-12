@@ -6,6 +6,7 @@ import {
   bilateralSettlementOutputs,
   clampEquity,
   computeNclLoanTerms,
+  discountCertificatePayoff,
   forwardCentsForExpiry,
   FUNDING_BIAS,
   fundingPayment,
@@ -18,6 +19,7 @@ import {
   optionGreeks,
   parseDeribitFuturesCurve,
   parseDeribitOptionBook,
+  priceBilateralFromSurface,
   priceSeriesIndicative,
   quoteOptionPremium,
   quoteSeriesExit,
@@ -392,8 +394,9 @@ test("MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, 
   assert.equal(liquidationBounty({ locked: 30_000n, remainingEquity: 30_000n, keeperBountyBps: 100n }), 0n);
   assert.equal(liquidationBounty({ locked: 3_000_000n, remainingEquity: 500n, keeperBountyBps: 100n }), 500n);
 
-  // 2. Linear (USD-asset-margined) PnL + O(1) cumulative funding vector matching Go `settleLinearFromSignedState`:
-  //    1.0 Bitcoin long entered at $50,000, mark $55,000, 6-decimal USD (`usdScale = 10_000n`), +0.1% funding
+  // 2. Linear (USD-asset-margined) PnL + O(1) cumulative funding vector matching Go `settleLinearFromSignedState` (A10):
+  //    1.0 Bitcoin long entered at $50,000, mark $55,000, 6-decimal USD (`usdScale = 10_000n`).
+  //    Linear perp convention: funding index is denominated in USD cents per 1 Bitcoin (`+5_000n` = $50.00 = +0.1% at $50k).
   const linLong = linearPnlUnits({
     isLong: true,
     sizeSats: 100_000_000n,
@@ -414,16 +417,16 @@ test("MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, 
   const fundCents = fundingPayment({
     notionalUnits: 100_000_000n,
     entryFundingIdx: FUNDING_BIAS,
-    currentFundingIdx: FUNDING_BIAS + 100_000n,
+    currentFundingIdx: FUNDING_BIAS + 5_000n,
   });
-  assert.equal(fundCents, 100_000n);
+  assert.equal(fundCents, 5_000n); // exact $50.00 (5,000 cents = 50,000,000 6-decimal units)
   const payoutA = clampEquity({
     collateral: 10_000_000_000n,
     pnl: linLong,
     fundingOwed: fundCents * 10_000n,
     maxPayout: 20_000_000_000n,
   });
-  assert.equal(payoutA, 14_000_000_000n);
+  assert.equal(payoutA, 14_950_000_000n);
 
   // Clamp enforces [0, maxPayout] bounds strictly
   assert.equal(clampEquity({ collateral: 1_000n, pnl: -5_000n, fundingOwed: 0n, maxPayout: 2_000n }), 0n);
@@ -526,4 +529,64 @@ test("audit M5 & rounding nit: quoteSeriesOpen rejects kind 1 puts, quoteSeriesT
     }
   }
   assert.ok(checks > 20_000);
+});
+
+test("review regressions A11 & A12: dust-folding distinction on discountCertificatePayoff and fail-closed expired bilateral quotes", () => {
+  // A11: raw pre-dust payoff is 199 sats, while on-chain OptionVault folds <= 330 sats to writer
+  const rawDc = discountCertificatePayoff({
+    strike: 5_000_000n,
+    settlementPrice: 5_001_000n,
+    collateral: 1_000_000n,
+  });
+  assert.deepEqual(rawDc, { holderPay: 199n, writerPay: 999_801n });
+  assert.deepEqual(bilateralSettlementOutputs(rawDc.holderPay, 1_000_000n), {
+    mode: "writer",
+    holder: 0n,
+    writer: 1_000_000n,
+  });
+
+  // A12: both explicit vol AND live future surface points MUST fail closed (return null) at or past expiry
+  const expiry = 1_796_310_900;
+  const futurePoints = [
+    { expiry: expiry + 30 * 86_400, strike: 50_000, call: true, mark: 0.08, iv: 0.57 },
+  ];
+  assert.equal(
+    interpolateSurfaceVol({ points: futurePoints, strikeUsd: 50_000, expiry, call: true, now: expiry }),
+    null,
+  );
+  assert.equal(
+    interpolateSurfaceVol({ points: futurePoints, strikeUsd: 50_000, expiry, call: true, now: expiry + 60 }),
+    null,
+  );
+  for (const now of [expiry, expiry + 60]) {
+    assert.equal(
+      priceBilateralFromSurface({
+        kind: 0,
+        side: 1,
+        collateral: 5_000_000n,
+        spotCents: 5_295_025,
+        strikeCents: 5_000_000,
+        limitCents: 0,
+        expiry,
+        now,
+        vol: 0.57,
+        points: [],
+      }),
+      null,
+    );
+    assert.equal(
+      priceBilateralFromSurface({
+        kind: 0,
+        side: 1,
+        collateral: 5_000_000n,
+        spotCents: 5_295_025,
+        strikeCents: 5_000_000,
+        limitCents: 0,
+        expiry,
+        now,
+        points: futurePoints,
+      }),
+      null,
+    );
+  }
 });

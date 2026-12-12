@@ -8,7 +8,7 @@ pragma arkade ^0.2.0;
 //   [16..24) seq          (monotonic state sequence >= 0)
 //   [24..32) size         (USD cents for inverse; sats for linear; > 0)
 //   [32..40) entryPrice   (USD cents per unit; > 0)
-//   [40..48) entryFunding (biased cumulative funding index >= 0)
+//   [40..48) entryFunding (biased cumulative funding index >= 0: 1e-8 fractional notional for inverse; USD cents per 1 BTC for linear)
 //   [48..56) collateral   (sats for inverse; margin asset units for linear; >= 0)
 //   [56..64) maintBps     (maintenance margin threshold in bps, 1..9999)
 //

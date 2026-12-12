@@ -80,6 +80,9 @@ export function buildOptionFill(input: {
     if (payoutAmount === 0n) {
       if (locked < premium) throw new Error(`side 1 intent underfunded: ${locked} < ${premium}`);
       const change = locked - premium;
+      if (change > 0n && change <= DUST_SATS) {
+        throw new Error(`sub-dust user change (${change} sats) is rejected by OptionIntent.finalize; fund exact amount or > ${DUST_SATS} sats excess`);
+      }
       if (change > DUST_SATS) outputs.push({ script: option.userPkScript, amount: change });
     } else {
       if (locked < premium + payoutAmount) {
@@ -87,6 +90,9 @@ export function buildOptionFill(input: {
       }
       outputs.push({ script: option.payoutPkScript, amount: payoutAmount });
       const change = locked - premium - payoutAmount;
+      if (change > 0n && change <= DUST_SATS) {
+        throw new Error(`sub-dust user change (${change} sats) is rejected by OptionIntent.finalize; fund exact amount or > ${DUST_SATS} sats excess`);
+      }
       if (change > DUST_SATS) outputs.push({ script: option.userPkScript, amount: change });
     }
   } else {
@@ -96,6 +102,9 @@ export function buildOptionFill(input: {
       { script: option.vaultPkScript, amount: collateral },
     );
     const change = locked - collateral;
+    if (change > 0n && change <= DUST_SATS) {
+      throw new Error(`sub-dust user change (${change} sats) is rejected by OptionIntent.finalize; fund exact amount or > ${DUST_SATS} sats excess`);
+    }
     if (change > DUST_SATS) outputs.push({ script: option.userPkScript, amount: change });
   }
   outputs.push(...(input.solverChangeOutputs ?? []));

@@ -134,12 +134,14 @@ export class OracleStore {
       CREATE TABLE IF NOT EXISTS samples (
         time INTEGER NOT NULL,
         raw_key TEXT NOT NULL,
+        nonce_key TEXT NOT NULL DEFAULT '',
+        sig_key TEXT NOT NULL DEFAULT '',
         price TEXT NOT NULL,
         raw TEXT,
         nonce TEXT,
         intent_expiry INTEGER,
         sig TEXT,
-        PRIMARY KEY (time, raw_key)
+        PRIMARY KEY (time, raw_key, nonce_key, sig_key)
       );
       CREATE INDEX IF NOT EXISTS idx_samples_time ON samples(time);
 
@@ -155,21 +157,50 @@ export class OracleStore {
       );
     `);
 
+    // Migrate legacy `PRIMARY KEY (time, raw_key)` tables in place so distinct nonces/signatures
+    // sharing `(time, raw_key)` are retained rather than silently dropped on arrival order (A04 fix).
+    const sampleCols = this.db.prepare(`PRAGMA table_info(samples)`).all() as unknown as { name: string }[];
+    const colNames = new Set(sampleCols.map((c) => c.name));
+    if (!colNames.has("nonce_key") || !colNames.has("sig_key")) {
+      this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE samples_v2 (
+          time INTEGER NOT NULL,
+          raw_key TEXT NOT NULL,
+          nonce_key TEXT NOT NULL DEFAULT '',
+          sig_key TEXT NOT NULL DEFAULT '',
+          price TEXT NOT NULL,
+          raw TEXT,
+          nonce TEXT,
+          intent_expiry INTEGER,
+          sig TEXT,
+          PRIMARY KEY (time, raw_key, nonce_key, sig_key)
+        );
+        INSERT OR IGNORE INTO samples_v2 (time, raw_key, nonce_key, sig_key, price, raw, nonce, intent_expiry, sig)
+        SELECT time, raw_key, COALESCE(nonce, ''), LOWER(COALESCE(sig, '')), price, raw, nonce, intent_expiry, sig
+        FROM samples;
+        DROP TABLE samples;
+        ALTER TABLE samples_v2 RENAME TO samples;
+        CREATE INDEX IF NOT EXISTS idx_samples_time ON samples(time);
+        COMMIT;
+      `);
+    }
+
     this.stmtInsertSample = this.db.prepare(
-      `INSERT OR IGNORE INTO samples (time, raw_key, price, raw, nonce, intent_expiry, sig)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO samples (time, raw_key, nonce_key, sig_key, price, raw, nonce, intent_expiry, sig)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.stmtGetSamples = this.db.prepare(
       `SELECT price, time, raw, nonce, intent_expiry, sig
        FROM samples
        WHERE time >= ? AND time <= ?
-       ORDER BY time DESC, raw_key DESC
+       ORDER BY time DESC, raw_key DESC, LENGTH(nonce_key) DESC, nonce_key DESC
        LIMIT ?`,
     );
     this.stmtLatestSample = this.db.prepare(
       `SELECT price, time, raw, nonce, intent_expiry, sig
        FROM samples
-       ORDER BY time DESC, raw_key DESC
+       ORDER BY time DESC, raw_key DESC, LENGTH(nonce_key) DESC, nonce_key DESC
        LIMIT 1`,
     );
     this.stmtSampleCount = this.db.prepare(`SELECT COUNT(*) AS count FROM samples`);
@@ -179,7 +210,7 @@ export class OracleStore {
        FROM samples
        WHERE time >= ? AND time <= ?
          AND raw IS NOT NULL AND nonce IS NOT NULL AND intent_expiry IS NOT NULL AND sig IS NOT NULL
-       ORDER BY time ASC, CAST(nonce AS INTEGER) ASC, raw_key ASC
+       ORDER BY time ASC, LENGTH(nonce) ASC, nonce ASC, raw_key ASC, sig_key ASC
        LIMIT 1`,
     );
     this.stmtWindowSamples = this.db.prepare(
@@ -187,7 +218,7 @@ export class OracleStore {
        FROM samples
        WHERE time >= ? AND time <= ?
          AND raw IS NOT NULL AND nonce IS NOT NULL AND intent_expiry IS NOT NULL AND sig IS NOT NULL
-       ORDER BY time ASC, CAST(nonce AS INTEGER) ASC, raw_key ASC
+       ORDER BY time ASC, LENGTH(nonce) ASC, nonce ASC, raw_key ASC, sig_key ASC
        LIMIT 64`,
     );
     this.stmtDueCandidates = this.db.prepare(
@@ -226,6 +257,8 @@ export class OracleStore {
     const res = this.stmtInsertSample.run(
       sample.time,
       sample.raw ?? sample.price,
+      sample.nonce ?? "",
+      (sample.sig ?? "").toLowerCase(),
       sample.price,
       sample.raw ?? null,
       sample.nonce ?? null,
