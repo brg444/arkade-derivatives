@@ -47,7 +47,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	openArt := loadArtifact(t, "series_open_intent.artifact.json")
 	exitArt := loadArtifact(t, "series_exit_intent.artifact.json")
 
-	bindVaultAndMint := func(kind, strike1, strike2 int64) (compiledContract, compiledContract) {
+	bindVaultAndMint := func(dia recordedDia, kind, strike1, strike2 int64) (compiledContract, compiledContract) {
 		vArgs := map[string][]byte{
 			"kind":            int64Bytes(kind),
 			"strike1":         int64Bytes(strike1),
@@ -88,7 +88,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	}
 
 	// 1. Atomic Open (Rail B USD) enforcing borrower-funded 330-sat Long carrier!
-	vault0, mint0 := bindVaultAndMint(0, 2_500_000, 8_000_000)
+	vault0, mint0 := bindVaultAndMint(dia, 0, 2_500_000, 8_000_000)
 	collateral := int64(50_000)
 	carrier := int64(330)
 	usdOut := uint64(120_000) // $1,200.00
@@ -148,11 +148,11 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	openTx.AddTxIn(wire.NewTxIn(&opOpen, nil, nil))
 	openTx.AddTxIn(wire.NewTxIn(&opMmUsd, nil, nil))
 	openTx.AddTxIn(wire.NewTxIn(&opMmBtc, nil, nil))
-	openTx.AddTxOut(wire.NewTxOut(carrier, mint0.pkScript))       // vout 0: renewed mint lane
-	openTx.AddTxOut(wire.NewTxOut(collateral, vault0.pkScript))   // vout 1: pooled BTC vault
-	openTx.AddTxOut(wire.NewTxOut(carrier, userScript))           // vout 2: USD payout
-	openTx.AddTxOut(wire.NewTxOut(carrier, userScript))           // vout 3: user Long tokens + user's own 330-sat carrier!
-	openTx.AddTxOut(wire.NewTxOut(carrier, mmScript))             // vout 4: MM Short tokens
+	openTx.AddTxOut(wire.NewTxOut(carrier, mint0.pkScript))     // vout 0: renewed mint lane
+	openTx.AddTxOut(wire.NewTxOut(collateral, vault0.pkScript)) // vout 1: pooled BTC vault
+	openTx.AddTxOut(wire.NewTxOut(carrier, userScript))         // vout 2: USD payout
+	openTx.AddTxOut(wire.NewTxOut(carrier, userScript))         // vout 3: user Long tokens + user's own 330-sat carrier!
+	openTx.AddTxOut(wire.NewTxOut(carrier, mmScript))           // vout 4: MM Short tokens
 	openTx.AddTxOut(makeAssetPacketTxOut(t, openPkt))
 
 	// Must REJECT when borrower only funded `collateral` without their 330-sat Long carrier!
@@ -216,50 +216,53 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	}
 
 	// 3. Generalized SeriesVault maturity redemption (2-of-3 quorum) for BOTH kind 0 (Call/NCL) AND kind 1 (Put / Put Spread)!
-	digest := fixDigest(dia.Expiry, dia.Cents, dia.SampleTime)
-	sigA, _ := schnorr.Sign(oracleAPriv, digest)
-	sigB, _ := schnorr.Sign(oracleBPriv, digest)
-	sigC, _ := schnorr.Sign(oracleCPriv, digest)
-	// Witness stack order: reverse of (price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2)
-	makeQuorumWit := func(i1 int64, s1 *schnorr.Signature, i2 int64, s2 *schnorr.Signature) wire.TxWitness {
-		return wire.TxWitness{
-			s2.Serialize(),
-			int64Bytes(i2),
-			s1.Serialize(),
-			int64Bytes(i1),
-			mustHex(t, dia.SigHex),
-			int64Bytes(dia.DiaKey),
-			int64Bytes(dia.IntentExpiry),
-			scriptNumBytes(mustBigInt(dia.Nonce)),
-			int64Bytes(dia.SampleTime),
-			scriptNumBytes(mustBigInt(dia.RawPrice)),
-		}
-	}
-	wit01 := makeQuorumWit(0, sigA, 1, sigB)
-	wit12 := makeQuorumWit(1, sigB, 2, sigC)
-	witBad := makeQuorumWit(0, sigA, 1, sigC) // wrong key for idx 1
-
 	seriesCases := []struct {
-		name      string
-		kind      int64
-		strike1   int64
-		strike2   int64
-		qty       int64
-		wantLong  int64
-		wantShort int64
+		name        string
+		observation recordedDia
+		kind        int64
+		strike1     int64
+		strike2     int64
+		qty         int64
+		wantLong    int64
+		wantShort   int64
 	}{
-		{"kind0_uncapped_ncl", 0, 2_500_000, 0, 100_000, 52_785, 47_214},
-		{"kind0_capped_ncl_above_cap", 0, 2_500_000, 4_500_000, 100_000, 37_771, 62_228},
-		{"kind1_inverse_put_itm", 1, 7_000_000, 0, 100_000, 32_199, 67_800},
-		{"kind1_put_spread_floor_hit", 1, 7_000_000, 5_500_000, 100_000, 28_328, 71_671},
+		{"secondary_signer", recordedDia1, 0, 2_500_000, 0, 100_000, 100_000 * (5_872_826 - 2_500_000) / 5_872_826, 100_000 * 2_500_000 / 5_872_826},
+		{"kind0_uncapped_ncl", recordedDiaPrimary, 0, 2_500_000, 0, 100_000, 52_785, 47_214},
+		{"kind0_capped_ncl_above_cap", recordedDiaPrimary, 0, 2_500_000, 4_500_000, 100_000, 37_771, 62_228},
+		{"kind1_inverse_put_itm", recordedDiaPrimary, 1, 7_000_000, 0, 100_000, 32_199, 67_800},
+		{"kind1_put_spread_floor_hit", recordedDiaPrimary, 1, 7_000_000, 5_500_000, 100_000, 28_328, 71_671},
 	}
 
 	for _, tc := range seriesCases {
 		t.Run(tc.name, func(t *testing.T) {
+			dia := tc.observation
+			digest := fixDigest(dia.Expiry, dia.Cents, dia.SampleTime)
+			sigA, _ := schnorr.Sign(oracleAPriv, digest)
+			sigB, _ := schnorr.Sign(oracleBPriv, digest)
+			sigC, _ := schnorr.Sign(oracleCPriv, digest)
+			// Witness stack order: reverse of (price, time, nonce, intentExpiry, diaKey, sig, idx1, sig1, idx2, sig2)
+			makeQuorumWit := func(i1 int64, s1 *schnorr.Signature, i2 int64, s2 *schnorr.Signature) wire.TxWitness {
+				return wire.TxWitness{
+					s2.Serialize(),
+					int64Bytes(i2),
+					s1.Serialize(),
+					int64Bytes(i1),
+					mustHex(t, dia.SigHex),
+					int64Bytes(dia.DiaKey),
+					int64Bytes(dia.IntentExpiry),
+					scriptNumBytes(mustBigInt(dia.Nonce)),
+					int64Bytes(dia.SampleTime),
+					scriptNumBytes(mustBigInt(dia.RawPrice)),
+				}
+			}
+			wit01 := makeQuorumWit(0, sigA, 1, sigB)
+			wit12 := makeQuorumWit(1, sigB, 2, sigC)
+			witBad := makeQuorumWit(0, sigA, 1, sigC) // wrong key for idx 1
+
 			if tc.wantLong+tc.wantShort > tc.qty {
 				t.Fatalf("solvency violated: %d + %d > %d", tc.wantLong, tc.wantShort, tc.qty)
 			}
-			v, _ := bindVaultAndMint(tc.kind, tc.strike1, tc.strike2)
+			v, _ := bindVaultAndMint(dia, tc.kind, tc.strike1, tc.strike2)
 			opV := dummyOutPoint(30, 0)
 			opTok := dummyOutPoint(31, 0)
 
@@ -282,6 +285,9 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, wit01, withClock(dia.Expiry+65)); err != nil {
 				t.Fatalf("redeemLong quorum (0,1) failed: %v", err)
 			}
+			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, withHighS(wit01, 4), withClock(dia.Expiry+65)); err == nil {
+				t.Fatal("accepted high-S DIA signature in series redemption")
+			}
 			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, witBad, withClock(dia.Expiry+65)); err == nil {
 				t.Fatal("expected redeemLong to reject mismatched quorum key")
 			}
@@ -295,15 +301,25 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			shortTx := wire.NewMsgTx(3)
 			shortTx.AddTxIn(wire.NewTxIn(&opV, nil, nil))
 			shortTx.AddTxIn(wire.NewTxIn(&opTok, nil, nil))
+			// The token carrier funds any top-up of the remaining vault output.
+			recipient := tc.wantShort + carrier
 			if shortRem > 0 {
 				out0 := shortRem
 				if out0 < carrier {
+					recipient -= carrier - out0
 					out0 = carrier
 				}
 				shortTx.AddTxOut(wire.NewTxOut(out0, v.pkScript))
 			}
-			shortTx.AddTxOut(wire.NewTxOut(tc.wantShort+carrier, mmScript))
+			shortTx.AddTxOut(wire.NewTxOut(recipient, mmScript))
 			shortTx.AddTxOut(makeAssetPacketTxOut(t, shortPkt))
+			var totalOut int64
+			for _, output := range shortTx.TxOut {
+				totalOut += output.Value
+			}
+			if totalOut != longRem+carrier {
+				t.Fatalf("unbalanced short redemption: outputs %d, inputs %d", totalOut, longRem+carrier)
+			}
 			shortPrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
 				opV:   wire.NewTxOut(longRem, v.pkScript),
 				opTok: wire.NewTxOut(carrier, mmScript),

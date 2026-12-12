@@ -3,6 +3,10 @@ package contractstest
 import (
 	_ "embed"
 	"encoding/json"
+	"math/big"
+
+	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/wire/v2"
 )
 
 //go:embed dia_samples.json
@@ -30,4 +34,13 @@ func loadDiaSamples() (recordedDia, recordedDia) {
 		panic("expected both DIA keys")
 	}
 	return samples[0], samples[1]
+}
+
+// Change only the ECDSA S value so the negative fixture retains the same message and key.
+func withHighS(wit wire.TxWitness, index int) wire.TxWitness {
+	high := append(wire.TxWitness(nil), wit...)
+	high[index] = append([]byte(nil), wit[index]...)
+	scalar := new(big.Int).SetBytes(high[index][32:])
+	scalar.Sub(btcec.S256().N, scalar).FillBytes(high[index][32:])
+	return high
 }

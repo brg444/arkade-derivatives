@@ -1,11 +1,9 @@
 package contractstest
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/arkade-os/emulator/pkg/arkade"
-	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/wire/v2"
 )
@@ -104,10 +102,7 @@ func TestBilateralOptionIntentAndVaultNativeArkd(t *testing.T) {
 				t.Fatalf("OptionVault.settle failed: %v", err)
 			}
 			// The same ECDSA signature with S reflected across the curve order is invalid in the VM.
-			high := append(wire.TxWitness(nil), witPrimary...)
-			high[1] = append([]byte(nil), witPrimary[1]...)
-			scalar := new(big.Int).SetBytes(high[1][32:])
-			scalar.Sub(btcec.S256().N, scalar).FillBytes(high[1][32:])
+			high := withHighS(witPrimary, 1)
 			if err := execArkadeLeaf(t, vault, "settle", "settle", cfg.operatorKey, settleTx, 0, prev, high, withClock(dia.Expiry+65)); err == nil {
 				t.Fatal("accepted high-S DIA signature")
 			}
