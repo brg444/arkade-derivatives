@@ -76,13 +76,6 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   const userPk = xOnly(params.userPk);
   const exitDelay = params.exitDelay ?? DEFAULT_EXIT_DELAY_S;
   const allowPartial = params.allowPartial ?? false;
-  const defaultPartialMinFill = params.give.kind === "btc"
-    ? 1_000n
-    : params.want.kind === "btc"
-      ? (DUST_SATS * params.give.amount) / params.want.amount + 1n
-      : 1n;
-  const minFill = params.minFill ?? (allowPartial ? defaultPartialMinFill : params.give.amount);
-
   if (params.give.amount <= 0n || params.give.amount > ORDER_MAX_UNITS) {
     throw new Error(`give.amount out of range (0, ${ORDER_MAX_UNITS}]: ${params.give.amount}`);
   }
@@ -102,6 +95,15 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   ) {
     throw new Error("give.assetId and want.assetId must be distinct");
   }
+  // Keep the historic default where valid. A BTC payout must clear dust even
+  // at the minimum fill. A split requires room for two such fills.
+  const inputFloor = params.give.kind === "btc" ? DUST_SATS + 1n : 1n;
+  const payoutFloor = params.want.kind === "btc"
+    ? DUST_SATS * params.give.amount / params.want.amount + 1n : 1n;
+  const floor = inputFloor > payoutFloor ? inputFloor : payoutFloor;
+  const defaultPartialMinFill = params.give.kind === "btc" && params.give.amount >= 1_000n && floor < 1_000n
+    ? 1_000n : floor;
+  const minFill = params.minFill ?? (allowPartial ? defaultPartialMinFill : params.give.amount);
   if (minFill <= 0n || minFill > params.give.amount) {
     throw new Error(`minFill out of range (0, ${params.give.amount}]: ${minFill}`);
   }
@@ -150,6 +152,48 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   };
 }
 
+function validateFunding(order: BoundOrderIntent, coin: AssetCoin, partial: boolean): void {
+  const locked = BigInt(coin.value);
+  if (order.give.kind === "btc") {
+    if (coin.assets?.length) throw new Error("expected pure BTC order coin");
+    if (locked <= DUST_SATS || (!order.allowPartial && locked < order.give.amount)) {
+      throw new Error("underfunded BTC order coin");
+    }
+    return;
+  }
+  const [entry] = coin.assets ?? [];
+  if (!entry || coin.assets?.length !== 1 || entry.assetId.toLowerCase() !== order.give.assetId.toLowerCase()) {
+    throw new Error("expected a single matching order asset");
+  }
+  if (entry.amount <= 0n || entry.amount > order.give.amount || (!order.allowPartial && entry.amount !== order.give.amount)) {
+    throw new Error("invalid order asset balance");
+  }
+  if (partial && locked < CARRIER_SATS) throw new Error("insufficient remainder carrier");
+}
+
+function validatePayment(input: Parameters<typeof buildOrderFill>[0], paidOut: bigint): void {
+  const { order, takerSpends, takerWantAssetChange: change } = input;
+  if (paidOut > ORDER_MAX_UNITS || paidOut <= (order.want.kind === "btc" ? DUST_SATS : 0n)) {
+    throw new Error("order payment out of bounds");
+  }
+  if (order.want.kind === "btc") return;
+
+  let total = 0n;
+  const seen = new Set<number>();
+  for (const { takerSpendIndex: index, amount } of input.takerWantAssetInputs ?? []) {
+    if (!Number.isInteger(index) || index < 0 || index >= takerSpends.length || seen.has(index) || amount <= 0n) {
+      throw new Error("invalid taker asset input");
+    }
+    seen.add(index);
+    total += amount;
+  }
+  if (change && (change.amount < 0n || (change.amount > 0n && (
+    !Number.isInteger(change.changeOutputIndex) || change.changeOutputIndex < 0 ||
+    change.changeOutputIndex >= (input.takerChangeOutputs?.length ?? 0)
+  )))) throw new Error("invalid asset change output");
+  if (total !== paidOut + (change?.amount ?? 0n)) throw new Error("unbalanced order asset payment");
+}
+
 /** Build `OrderIntent.fill()` (full fill or final remaining balance fill). */
 export function buildOrderFill(input: {
   order: BoundOrderIntent;
@@ -166,6 +210,7 @@ export function buildOrderFill(input: {
   checkpoint: CSVMultisigTapscript.Type;
 }): BuiltOffchainTx {
   const { order, orderCoin, takerSpends } = input;
+  validateFunding(order, orderCoin, false);
   const locked = BigInt(orderCoin.value);
   let availIn: bigint;
   let extraUserSats: bigint;
@@ -194,6 +239,7 @@ export function buildOrderFill(input: {
   const paidOut = input.paidOutAmount ?? minReqOut;
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below required (${minReqOut})`);
 
+  validatePayment(input, paidOut);
   const userOutSats = order.want.kind === "btc"
     ? paidOut + extraUserSats
     : (extraUserSats >= CARRIER_SATS ? extraUserSats : CARRIER_SATS);
@@ -267,6 +313,7 @@ export function buildOrderPartialFill(input: {
 }): BuiltOffchainTx {
   const { order, orderCoin, fillIn, takerSpends } = input;
   if (!order.allowPartial) throw new Error("OrderIntent has allowPartial=false");
+  validateFunding(order, orderCoin, true);
   const locked = BigInt(orderCoin.value);
   let availIn: bigint;
   let overfundedBtcSats = 0n;
@@ -288,6 +335,7 @@ export function buildOrderPartialFill(input: {
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below pro-rata minimum (${minReqOut})`);
 
   const remOutSats = order.give.kind === "btc" ? remIn : locked;
+  validatePayment(input, paidOut);
   const userOutSats = order.want.kind === "btc"
     ? paidOut + overfundedBtcSats
     : (overfundedBtcSats >= CARRIER_SATS ? overfundedBtcSats : CARRIER_SATS);
