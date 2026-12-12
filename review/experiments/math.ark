@@ -1,0 +1,23 @@
+pragma arkade ^0.2.0;
+import "./payoffs.ark";
+import "./series_payoffs.ark";
+import "./primitives/margin_math.ark";
+contract MathTest(int sentinel) {
+  @allow(unsigned-spend-path, "offline arithmetic test")
+  function bilateral(int k, int p, int s, int l, int q, int result) {
+    require(sentinel == 1, "test");
+    require(Payoffs.holderPayoff(k,p,s,l,q) == result, "holder");
+  }
+  @allow(unsigned-spend-path, "offline arithmetic test")
+  function pair(int k, int p, int s, int l, int q, int left, int right) {
+    require(SeriesPayoffs.longPayoff(k,p,s,l,q) == left, "long");
+    require(SeriesPayoffs.shortPayoff(k,p,s,l,q) == right, "short");
+  }
+  @allow(unsigned-spend-path, "offline arithmetic test")
+  function margin(int q, int p, int s, int scale, int delta, int a, int b, int c, int equity, bool liquid) {
+    require(MarginMath.inversePnlSats(true,q,s,p) == a, "inverse");
+    require(MarginMath.linearPnlUnits(true,q,s,p,scale) == b, "linear");
+    require(MarginMath.fundingPayment(q,0,delta) == c, "funding");
+    require(MarginMath.isLiquidatable(equity,q,123) == liquid, "maintenance");
+  }
+}

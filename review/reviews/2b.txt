@@ -1,0 +1,17 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Challenge this maintainability backlog only, not a release decision. Is this safe sequencing? Codex agrees to isolate missing OrderIntent input, payment bounds and asset accounting guards as a correctness commit with four rail tests BEFORE mechanical consolidation, then extract a common builder shape. Retain defaults for currently valid orders and avoid silently changing addresses, document explicit minFill for smaller orders. Keep funding integer truncation per contracts. Keep public API, node:test and Go VM. Preserve existing native programFromArtifact. Do not replace keeper with upstream renewal until equivalent auth, fees and persistence demonstrated. Then split behavior tests and document SDK versus Operator evidence. Cite only material gaps in this backlog and answer in 150 words. No implementation approval requested.
+
+Reviewer response
+
+**Gate Verdict: CONDITIONAL GO (Backlog)** — Sequencing is safe (verified by [details](details#L63-L67), [L238](details#L238), [L542-L812](details#L542-L812), [evidence](evidence#L8-L9)), with two material backlog gaps.
+
+**Reads & Coverage**
+- **Denied:** None; read [details](details), [evidence](evidence), [inventory](inventory), [source](source), [upstream](upstream) in full.
+- **Missing:** `bilateral/tx.ts`, `series/tx.ts`, `keeper/renewal.ts`, `sdk.test.ts`, `primitives_test.go`, `scripts/arkd/parity_test.go`, upstream `renew.ts` body.
+
+**Material Backlog Gaps & Fixes**
+- **Medium** `packages/sdk/src/primitives/order-intent.ts` ([source](source#L251-L285), [L522-L550](source#L522-L550)) & `native.ts` ([details](details#L366-L434)): Documenting `minFill` only for "smaller orders" misses large BTC→BTC partials throwing at L283 under default `1_000n`; `buildOrderCancel({auto:true})` invokes `cancelCltv` with no visible `lockTime`/`sequence`. **Fix:** Verify/fix `cancelCltv` and add Go VM four-rail parity tests in the correctness commit; fix throwing-only BTC→BTC `minFill` defaults (zero valid-order address drift) and document `2*minFill<=give.amount`.
+- **Medium** Traceability ordering ([inventory](inventory#L111-L141)): Putting SDK-vs-Operator docs and test-splitting last leaves `bilateral/tx.ts`→`native.ts`→`sighash.ts` opaque during refactors. **Fix:** Write the single-spend trace/SDK-vs-Operator doc before splitting tests or consolidating builders.

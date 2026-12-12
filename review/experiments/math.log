@@ -1,0 +1,13 @@
+=== RUN   TestMathParity
+=== RUN   TestMathParity/bilateral
+    math_test.go:47: matches 352
+=== RUN   TestMathParity/pair
+    math_test.go:47: matches 176
+=== RUN   TestMathParity/margin
+    math_test.go:47: matches 660
+--- PASS: TestMathParity (0.19s)
+    --- PASS: TestMathParity/bilateral (0.05s)
+    --- PASS: TestMathParity/pair (0.03s)
+    --- PASS: TestMathParity/margin (0.10s)
+PASS
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.491s

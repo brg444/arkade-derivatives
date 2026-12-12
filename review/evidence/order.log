@@ -1,0 +1,18 @@
+accepted 1 checkpoints eb3982e5d93acb5ad36af83bc7c5bf749c38a6d5accf849802013efbb81918f7
+accepted 2 checkpoints 4ab5d1e00d918e24af865b6b5865c147cb9ba2a672f063f1edc63b6e9d722122
+accepted 2 checkpoints 56b2065faab4493b5bf22609df821d27caed9763751ce09e8984adadd5f06ad1
+paid 330n 80000n
+paid 330n 120000n
+        return new ArkError(code, message, name, metadata);
+               ^
+
+FORFEIT_CLOSURE_LOCKED: FORFEIT_CLOSURE_LOCKED (11): closure is CLTV locked, 1797064627 > 1797064095 (block time)
+  code: 11,
+  metadata: {
+    current_locktime: '1.797064095e+09',
+    locktime: '1.797064627e+09',
+    type: 'time'
+  }
+}
+
+Node.js v22.21.1

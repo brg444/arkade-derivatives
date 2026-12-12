@@ -1,0 +1,39 @@
+{
+  outpoint: {
+    txid: '50cbb7d94628e773c387d988eec0dbcbd4f7340c9eceb890e58a99f33dcf5178',
+    vout: 0
+  },
+  createdAt: '1797064277',
+  expiresAt: '1797065123',
+  amount: '330',
+  script: '51205d0978a5e84f50ebb7230d8b32d45ed15ddc5b890d3079b124a6837fe0918c8b',
+  isPreconfirmed: true,
+  isSwept: false,
+  isUnrolled: false,
+  isSpent: false,
+  spentBy: '',
+  commitmentTxids: [
+    '83f94114b6180c2771c964c29929a4493e73686a72326bb8f97d6c64f98fd34a'
+  ],
+  settledBy: '',
+  arkTxid: '',
+  assets: [
+    {
+      assetId: '127234771ac8257c0f05e870c8472c52b5fbc8414140a86df0d3e6682fdbc9800000',
+      amount: '1'
+    }
+  ],
+  depth: 12
+} { current: 1, next: 1, total: 1 } 2
+{
+  ok: true,
+  structuralOnly: false,
+  errors: [],
+  laneCount: 2,
+  assetIds: {
+    genesisTxid: '127234771ac8257c0f05e870c8472c52b5fbc8414140a86df0d3e6682fdbc980',
+    controlAssetId: '127234771ac8257c0f05e870c8472c52b5fbc8414140a86df0d3e6682fdbc9800000',
+    longAssetId: '127234771ac8257c0f05e870c8472c52b5fbc8414140a86df0d3e6682fdbc9800100',
+    shortAssetId: '127234771ac8257c0f05e870c8472c52b5fbc8414140a86df0d3e6682fdbc9800200'
+  }
+}

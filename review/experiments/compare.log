@@ -1,0 +1,13 @@
+original sha256:cb392cb00ee4d924b8789e9ec07c405f612befaf95e4161dff0d479c53df6eb6 experiment sha256:3e98bfee19dafe5eb8460842640e802465020340417ae3cdf06d2c6696d1407e
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/secondary_signer
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind0_uncapped_call_itm
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind1_inverse_put_itm
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind7_capped_call_above_cap
+--- PASS: TestBilateralOptionIntentAndVaultNativeArkd (0.03s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/secondary_signer (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind0_uncapped_call_itm (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind1_inverse_put_itm (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind7_capped_call_above_cap (0.01s)
+PASS
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.328s

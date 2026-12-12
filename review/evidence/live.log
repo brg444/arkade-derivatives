@@ -1,0 +1,29 @@
+funded 7b8a3ebfeb18dfdc7c8dcf1391f592c81c14d84889102648d91ab14da9be7022 10000 2026-12-12T08:45:23.000Z
+registered fcb2189b-45f9-41c5-aaab-88bba53c6211
+deleted
+re-registered {
+  finalized: true,
+  commitmentTxid: 'e345197e96f5449fec5369f50db59e576e85f3378bfab663ddc097517b1b4b88',
+  intentId: 'a1a09303-7e50-4da4-b376-2e2d2c3752bb',
+  verifiedNewOutpoints: [
+    '7cfdc380936abccfd1c12af89c935e763d397d27c66e13e03afc3ad07b0be574:0'
+  ]
+}
+{
+  renewed: 1,
+  failed: 0,
+  urgentAlerts: 1,
+  convictionAlerts: 0,
+  vaultBatchesAttempted: 1,
+  laneBatchesAttempted: 0
+} {
+  outpointKey: '7b8a3ebfeb18dfdc7c8dcf1391f592c81c14d84889102648d91ab14da9be7022:0',
+  kind: 'vault',
+  lastAttemptAt: 1797064233,
+  lastSuccessAt: 1797064233,
+  lastCommitmentTxid: 'e345197e96f5449fec5369f50db59e576e85f3378bfab663ddc097517b1b4b88',
+  failureCount: 0,
+  lastError: null,
+  nextRetryAt: 1797064533
+}
+reconciled 7cfdc380936abccfd1c12af89c935e763d397d27c66e13e03afc3ad07b0be574 1797072428

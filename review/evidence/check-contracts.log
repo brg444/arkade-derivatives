@@ -1,0 +1,18 @@
+
+> arkade-derivatives@0.1.0 check:contracts checkout
+> node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check
+
+
+> @arkade-os/derivatives-contracts@0.1.0 check checkout/packages/contracts
+> node scripts/compile.mjs --check
+
+ok artifacts/option_intent.artifact.json
+ok artifacts/option_vault.artifact.json
+ok artifacts/series_genesis_vault.artifact.json
+ok artifacts/series_mint.artifact.json
+ok artifacts/series_vault.artifact.json
+ok artifacts/series_open_intent.artifact.json
+ok artifacts/series_exit_intent.artifact.json
+ok artifacts/order_intent.artifact.json
+ok go/primitives_harness.artifact.json
+ok src/artifacts.generated.ts

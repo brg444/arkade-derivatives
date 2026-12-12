@@ -1,0 +1,2 @@
+go: upgraded github.com/arkade-os/emulator/pkg/arkade v0.2.0 => v0.2.2
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.430s

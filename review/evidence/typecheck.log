@@ -1,0 +1,13 @@
+
+> arkade-derivatives@0.1.0 typecheck checkout
+> pnpm -r typecheck
+
+Scope: 4 of 5 workspace projects
+packages/contracts typecheck$ tsc -p tsconfig.json --noEmit
+packages/pricing typecheck$ tsc -p tsconfig.json --noEmit
+packages/contracts typecheck: Done
+packages/pricing typecheck: Done
+packages/sdk typecheck$ tsc -p tsconfig.json --noEmit
+packages/sdk typecheck: Done
+packages/infra typecheck$ tsc -p tsconfig.json --noEmit
+packages/infra typecheck: Done

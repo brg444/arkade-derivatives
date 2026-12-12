@@ -1,0 +1,23 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Pass B. Challenge the fixes against the narrow local CI and C01 acceptance criteria. Verdict for continuing to the pilot, NOT release approval. Limit 200 words. Prior review inputs are in the conversation. New files contain changes and evidence. Codex checked public Lasernet logs showing hash, symbol AND price indexed and two data words. Kept signer at offset 88, added a real log test and skip malformed observations. Added SQLite restart lock with regression, kept earliest-verified selection when ONE peer disagrees (a single peer cannot veto an honest quorum). Post-finalization monitoring and long-run liveness remain operational follow-ups. VM executes DIA independent of release signer which covers native cooperative close and renewal, legacy hash comparisons only. Live multi-input runs are Step 5. Go uses a disposable workspace with read-only module graph. Forward VM is explicitly advisory. Correctness of frozen output verified locally from original 90bbf11, not a request to independently approve all compiled bytecode. Local signer, browser, compile, TS and VM tests passed. Assess specific blockers to continuing, separate release conditions.
+
+Reviewer response
+
+### Gate Verdict: **GO FOR PILOT (NOT RELEASE APPROVAL)**
+
+No blockers remain to continue to the Step 5 pilot under local CI and C01 criteria.
+
+**Read Audit (0 denied reads):** Read in full: [builders](builders), [changes](changes), [pins](pins), [storage](storage). **Missing coverage:** full `bilateral/tx.ts`/`series/tx.ts` (outside shown excerpts), `series_test.go`, `packages/*/package.json`, and independent execution ([pins](pins#L153-L188) `results.txt` is self-reported).
+
+**Resolved Pass A Blockers:**
+- **DIA ingress** ([changes](changes#L122-L178), [changes](changes#L326-L355)): 4-topic Lasernet fixture confirms offset 88; added regex, `try/catch`, and block-number validation.
+- **Persistence, lock & quorum** ([storage](storage#L136-L225), [changes](changes#L75-L121), [changes](changes#L180-L325)): 4-column `samples` PK + migration, numeric `LENGTH(nonce)` ordering, SQLite `conflicts` table/trigger, `425` in `peerWaitS`, `while` sync guard, isolated high-S `409` test, and `quorum.ts` grid/`PRICE_MAX`/`verifyOracleFixingSig`/URL-hash fixes.
+- **Builders & CI** ([builders](builders#L6-L175), [changes](changes#L11-L12), [changes](changes#L356-L434)): all 3 builders call `resolveDiaKey`; `arkd/test.sh` uses disposable `go.work` + `-mod=readonly`; `CONTRIBUTING.md` scoped accurately; `check-browser.mjs` scans `contracts`.
+
+**Release Conditions (Non-Blocking for Pilot):**
+1. **HIGH (Step 5):** Run live multi-input DIA-CSFS settlement and asset-redemption flows on `arkd`/Operator.
+2. **MEDIUM** ([oracle](oracle#L316-L324), [oracle](oracle#L380-L411), [oracle](oracle#L543)): Cap peer JSON/samples/candidates (DoS), fix `pricePage` pre-filter SQL `LIMIT`, add post-finalization equivocation monitoring and long-run quorum liveness.
+3. **LOW** ([ci](ci#L33), [ci](ci#L57), [ci](ci#L156-L160)): Raise `engines.node` to `>=22.15.0` (`registerHooks`), invoke SDK exports in `check-browser.mjs`, check `git status --porcelain` in CI, add `diaKey=1`/high-S `SeriesVault` VM and positive bilateral builder tests.

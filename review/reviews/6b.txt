@@ -1,0 +1,19 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Challenge the revised handoff on its own terms. I added solver script assertions and explicit execution limits, strike units, quorum and signing scope, a contract map and links, aligned steps with CI, and specified network and build needs. Both examples ran locally. Is a short human review now well scoped? Focus on actual remaining handoff blockers, distinguish any follow-up release work. Only three files are provided. No directory read needed. Max 150 words.
+
+Reviewer response
+
+**Gate Verdict: CONDITIONAL PASS (Short Review Ready; Full Handoff Held)**
+
+**Coverage:** Read [guide](guide), [setup](setup), [walkthrough](walkthrough) in full; no denied reads (not present in `temporary directory`). Missing: `.ark`/SDK/pricing/infra/VM sources, `check-artifacts.mjs`, `artifacts.json`, `trees.json`, `parity_test.go`.
+
+**Assessment:** Yes—a 15–30m review of `OrderIntent`/series genesis is now well scoped. Solver assertions, offline limits, units, 8-contract map, and `ci.yml` alignment landed cleanly.
+
+**Remaining Handoff Blockers:**
+- **Medium:** [examples/series-vault/index.mjs](walkthrough#L138) says redemption needs DIA **and** 2-of-3 fixing keys, ambiguously contrasting with [docs/upstream.md](guide#L125) ("separate oracle quorum"); registry verifier path stays unlinked ([docs/architecture.md](guide#L93)). *Fix:* Clarify DIA vs quorum per contract; link verifier.
+- **Medium:** Only offline examples ran; full checks ([CONTRIBUTING.md](guide#L51-L61)) remain unverified, and focused review ([CONTRIBUTING.md](guide#L74)) omits VM/SDK tests for the other 6 contracts. *Fix:* Run/report full CI ([AGENTS.md](guide#L43)); add `OptionVault`/`SeriesVault` focused commands.
+
+**Follow-up Release Work (Non-Blockers):** Live Operator/indexer/reserve tests, full contract audit, advisory `emulator-next` ([.github/workflows/ci.yml](setup#L37-L49)).

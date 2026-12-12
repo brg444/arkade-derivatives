@@ -1,0 +1,13 @@
+
+> arkade-derivatives@0.1.0 build checkout
+> pnpm -r build
+
+Scope: 4 of 5 workspace projects
+packages/contracts build$ tsc -p tsconfig.json
+packages/pricing build$ tsc -p tsconfig.json
+packages/contracts build: Done
+packages/pricing build: Done
+packages/sdk build$ tsc -p tsconfig.json
+packages/sdk build: Done
+packages/infra build$ tsc -p tsconfig.json
+packages/infra build: Done

@@ -1,0 +1,12 @@
+funded 66a59c4bbebaf7efa5ec1a81a5dfa5b37b19dd2bc85e08fa03718b9555a452f6 10000 2026-12-12T08:45:23.000Z
+false 0 renewal proof fee (0 sats) is below operator required intent fee (1000 sats); configure feeProvider or verify zero-fee operator renewal policy
+fee receipt {
+  finalized: true,
+  commitmentTxid: '0ebeb8cc9a998972123736361c3f25107deff4de722bcf7716102be04eb30c03',
+  intentId: 'eac26f37-18b0-4525-9fee-180972be8815',
+  verifiedNewOutpoints: [
+    '03ae250cf13436cc9f9bc95436e4b0f320c7aa81e4e629466bbeb4054c96dd8e:0'
+  ]
+}
+true 1 null
+fee change reconciled 03ae250cf13436cc9f9bc95436e4b0f320c7aa81e4e629466bbeb4054c96dd8e

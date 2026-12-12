@@ -1,0 +1,23 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+You are a first-time maintainer. Without prior context, try to find the smallest useful review at 5, 15, 30 and 60 minutes. Identify the actual trade inputs, outputs and controls and where live trust begins. Flag misleading claims or practical navigation blockers in these materials. Judge handoff readiness only. Limit to 180 words.
+
+Reviewer response
+
+**Gate Verdict: HOLD (Not Handoff-Ready)**
+
+**Coverage:** Read [checks](checks), [docs](docs), [examples](examples) in full; no requested reads denied (dir read non-file). Missing: `packages/**`, `scripts/**` code/tests.
+
+**Review:**
+- **5m:** [README.md](docs#L2-L32), [AGENTS.md](docs#L33-L44), [package.json](checks#L51-L80), [docs/architecture.md](docs#L84-L100) boundaries.
+- **15m:** [examples/order-intent/index.mjs](examples#L2-L103), `order_intent.ark`, `verifyOrderQuote`, `buildCovenantTx`.
+- **30m:** `check:contracts`, `build`, `test`, OrderIntent SDK/VM tests, [examples/series-vault/index.mjs](examples#L105-L174) vs `series/audit.ts`.
+- **60m:** `OptionVault`, `SeriesMint`, DIA/oracle, `keeper/renewal.ts`, `test:vm`, `test:signer`, `artifacts.json`, `trees.json`.
+
+**Trade & Live Trust:** Inputs: order/genesis VTXOs, taker asset+`CARRIER_SATS`, fees. Outputs: user payout, exact remainder, solver BTC, OP_RETURN packet, checkpoints. Controls: `operatorKey` (native/legacy), `userPk`, `publisherPk`, `oraclePk/B/C`, `backupPkA/B`, `keeperPkA/B`, `minFill`, `deadline`/CLTV/CSV. Live trust begins at funding: Operator acceptance/CLTV/fees/batches, complete indexer (`verifySeriesLive`), unverified BTC reserves, oracle peers, guardians.
+
+**Findings & Fixes:**
+- **High (Misleading):** [examples/order-intent/index.mjs](examples#L22-L103) logs `"Verified"` on unsigned, zero-fee, self-quoted txs without VM/taker-script checks; [examples/series-vault/index.mjs](examples#L133-L174) hides `kind`/strike units, self-checks `sighash`. *Fix:* Label unsigned/structural, assert taker scripts, document units/quorum.
+- **Medium (Blockers):** [docs/architecture.md](docs#L73-L100) & [CONTRIBUTING.md](docs#L45-L71) lack an 8-artifact map, leave `OptionVault`/oracle/loan-adapter unlinked, and drift from [.github/workflows/ci.yml](checks#L25-L35) (examples, pre-`dist/` `build`, `-mod=readonly`, `test:signer` network/`ARKD_REPO`). *Fix:* Add artifact map/links; sync `CONTRIBUTING.md` with `ci.yml`.

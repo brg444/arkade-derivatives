@@ -1,0 +1,15 @@
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +29
++++++++++++++++++++++++++++++
+Progress: resolved 29, reused 29, downloaded 0, added 29, done
+
+devDependencies:
++ @arkade-os/derivatives-sdk 0.1.0 <- packages/sdk
++ @arkade-os/sdk 0.5.22
++ @noble/curves 2.4.0
++ @types/node 22.19.1
++ typescript 5.9.2
+
+Done in 415ms using pnpm v10.33.3

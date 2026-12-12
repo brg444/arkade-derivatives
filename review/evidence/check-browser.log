@@ -1,0 +1,3 @@
+
+> arkade-derivatives@0.1.0 check:browser checkout
+> node --conditions=browser scripts/check-browser.mjs

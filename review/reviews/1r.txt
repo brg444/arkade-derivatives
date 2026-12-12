@@ -1,0 +1,130 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Review CI, frozen compilation and Taproot parity, release signer and forward compatibility coverage, browser safety, and DIA signature parity against the VM. Review the impact on both transaction builder families, oracle ingress, persistence, gossip and anti-equivocation. Check test realism and release claims. Identify any blockers independently.
+
+Reviewer response
+
+### Gate Verdict: **BLOCKED (NO-GO)**
+
+Do not merge or release until the **4 blockers** below are resolved and the missing repository artifacts/files are reviewed and verified.
+
+---
+
+### Read Audit & Missing Coverage
+
+- **Files read in full (0 denied reads):**
+  - [ci](ci) (358/358 lines)
+  - [dia](dia) (539/539 lines)
+  - [diff](diff) (330/330 lines)
+  - [oracle](oracle) (998/998 lines)
+  - [signer](signer) (614/614 lines)
+  - [tests](tests) (179/179 lines)
+- **Missing files/context in the review bundle (unverified):**
+  - **Transaction builders & SDK:** full `packages/sdk/src/bilateral/tx.ts`, `packages/sdk/src/series/tx.ts`, `packages/sdk/src/sdk.test.ts`, `packages/sdk/src/hex.ts`, `packages/sdk/src/index.ts`, `packages/sdk/package.json`, `packages/pricing/src/*`.
+  - **Persistence & infra callers:** `packages/infra/src/oracle/store.ts` (SQLite schema, primary keys, `ORDER BY` on text `nonce`, `FIXING_GRACE_S`, `prune`), plus all other `packages/infra` tests/callers of `localDiaFeed` or settlement builders.
+  - **Frozen compilation & Taproot baselines:** `scripts/artifacts.json`, `scripts/arkd/trees.json`, `packages/contracts/package.json`, `pnpm-lock.yaml`, `packages/contracts/artifacts/*`, `packages/contracts/src/artifacts.generated.ts`, all `.ark` contracts besides `dia_csfs.ark`.
+  - **Go VM & dependency pins:** `packages/contracts/go/go.mod`, `go.sum`, `helpers_test.go`, `series_test.go`, full `bilateral_test.go`, `primitives_harness.ark`, and provenance (commit/tag) of `sigscheme.go` relative to `arkd v0.9.27`, `packages/contracts/go/go.mod`, and `emulator v0.2.2`.
+  - **Execution evidence:** read-only review; no CI or local checks were executed.
+
+---
+
+### Findings
+
+#### 1. [BLOCKER / HIGH] Broken DIA `IntentRegistered` fallback offset & uncaught decode throws in oracle ingress
+- **Evidence:**
+  - `packages/sdk/src/dia.ts` ([dia](dia#L222-L226)) filters `IntentRegistered(bytes32,string,uint256,uint256,address)` with `topics: [eventHash, null, keccak256("BTC/USD")]`.
+  - `packages/infra/src/oracle/dia-rpc.ts` ([oracle](oracle#L987-L989)) slices `signer = data.slice(64 + 24, 128)` (word 1, hex chars `88..128`) without `.toLowerCase()`. With `bytes32` (`topics[1]`) and `string` (`topics[2]`) indexed, the 3 unindexed fields `(uint256, uint256, address)` occupy 3 words (192 hex chars), putting `address` in **word 2** at `128 + 24 .. 192` (`152..192`) — `64 + 24` mixes bytes (`64`) with hex chars (`24`, `128`) and reads the low 20 bytes of the second `uint256` (`timestamp`). If `address` is indexed on Lasernet, it sits in `topics[3]` instead of `data`. Either way, fallback lookup fails on real logs unless one of the `uint256` fields is unexpectedly indexed.
+  - `packages/infra/src/dia.test.ts` ([tests](tests#L38-L40)) masks this with a tautological 2-word mock (`"0".repeat(88) + ethAddressOf(feed.key)`).
+  - `packages/infra/src/oracle/dia-rpc.ts` ([oracle](oracle#L965-L997)): `fetchLatestDiaIntent` (L965) and per-log `decodeIntent` (L994) have no `try/catch`, so a malformed/foreign registry head or single bad log aborts fallback completely; `eth_blockNumber` (L968) is not validated (`NaN` produces `fromBlock: "0xNaN"`); `log.topics?.[1]` is not validated as 64-hex `bytes32`.
+- **Fix:**
+  - Verify DIA Lasernet's actual `IntentRegistered` ABI and add a real recorded log fixture to `packages/infra/src/dia.test.ts`.
+  - Extract `signer` from the verified slot (word 2 `data.slice(152, 192).toLowerCase()` if unindexed, or `topics[3]` low 20 bytes if indexed), validate `head` (`Number.isSafeInteger(head) && head >= 0`) and `hash` (`/^(0x)?[0-9a-fA-F]{64}$/`), and wrap `fetchLatestDiaIntent` and per-log `decodeIntent` in `try/catch`.
+
+#### 2. [BLOCKER / HIGH] Release signer parity (`pnpm test:signer`) omits all DIA-CSFS settlement, asset-packet, and multi-input covenant spends, and mutates `arkd`'s Go module
+- **Evidence:**
+  - `packages/sdk/scripts/signer-vectors.mjs` ([signer](signer#L498-L604)) and `scripts/arkd/parity_test.go` ([signer](signer#L149-L268)): while all 16 Taproot trees (8 native + 8 legacy) and 52 reboard/renewal intent vectors are checked, **only 1 offchain covenant leaf (`OptionVault.close`)** is ever sent to `arkd v0.9.27`'s `svc.SignOffchainTx`.
+  - Zero DIA-CSFS leaves (`OptionVault.settle`, `OptionVault.settleDiaBackup`, `SeriesVault.redeemLong`/`redeemShort`) and zero multi-input/asset-packet covenant transactions are exercised against the real `arkd v0.9.27` signer. Thus `test:signer` does **not** prove `arkd v0.9.27` supports `0x10` ECDSA pubkeys, low-S enforcement, Keccak-256 `digest(..., 4)`, compute limits, or SDK settlement/redemption PSBTs.
+  - `scripts/arkd/test.sh` ([ci](ci#L197)) runs `go test -mod=mod` inside the `arkd` checkout, which can silently rewrite `arkd`'s `go.mod`/`go.sum` instead of verifying strict compatibility with the pinned release dependency graph.
+  - `CONTRIBUTING.md` ([ci](ci#L107)) overstates coverage by claiming native cases "exercise checkpoint signing" without stating that only `OptionVault.close` is covered.
+- **Fix:**
+  - Add native offchain vectors in `signer-vectors.mjs` and multi-input checkpoint verification in `parity_test.go` covering `OptionVault.settle` (both `diaKey=0` and `diaKey=1` from `dia_samples.json`, plus negative high-S rejection) and `SeriesVault.redeemLong`/`redeemShort` (2-of-3 quorum + asset packet).
+  - Run `go test -mod=readonly` in `scripts/arkd/test.sh` (verifying `arkd`'s `go.mod`/`go.sum` remain untouched) and qualify the scope claim in `CONTRIBUTING.md`.
+
+#### 3. [BLOCKER / HIGH] Oracle anti-equivocation lock is lost on restart; staggered peer sync can deadlock 2-of-3 quorums and misses post-finalization equivocation
+- **Evidence:**
+  - **Volatile equivocation lock:** `packages/infra/src/oracle/service.ts` ([oracle](oracle#L215), [oracle](oracle#L460), [oracle](oracle#L601)) keeps `equivocationAlerts` in an in-memory `Map` only. Restarting after detecting peer equivocation erases the lock; if one conflicting peer is then unreachable, the oracle signs a fixing for that previously locked expiry.
+  - **Silent split-view / quorum deadlock:** `service.ts` ([oracle](oracle#L436-L492)) only checks equivocation when `validFixings.length > 1` and never compares the local `chosen` `(cents, time)` against peer `validFixings`. In a staggered 2-of-3 set (`A` wait 0s, `C` wait 15s, `B` wait 30s): if `A` missed print `t0` and signed `t1`, `C` sees only `[A]` (`validFixings.length === 1`), skips the check, and signs `t0`; then `B` sees `[A=t1, C=t0]`, triggers equivocation, and refuses to sign — permanently deadlocking the 2-of-3 quorum for `SeriesVault`.
+  - **No post-finalization monitoring:** Once `store.getFixing(expiryN)` exists, lines [370, 374, 389, 399](oracle#L370-L399) skip `expiryN`, so earlier signers never observe or alert on subsequent peer equivocation.
+  - **Premature `404` during `peerWaitS`:** `getFixing` ([oracle](oracle#L602-L605)) checks `!isWindowSettled(...)` instead of `!isFinalizeReady(...)`, returning terminal `404 no sample` during `peerWaitS` before peer gossip completes.
+  - **Persistence contract unverified:** `packages/infra/src/dia.test.ts` ([tests](tests#L52-L65)) inserts high-S and then low-S samples with identical `(time, nonce)`. Without `store.ts`, neither the `samples` unique key (`INSERT OR IGNORE` on `(time, nonce)` would brick low-S recovery!) nor numeric vs lexicographic `ORDER BY nonce ASC` (stored as text in [oracle](oracle#L519) vs numeric `bigint` in [oracle](oracle#L860)) can be confirmed.
+- **Fix:**
+  - Persist equivocation alerts/locks in SQLite (`store.ts`) and reload on startup.
+  - Compare local `chosen` `(expiry, cents, time)` against every verified peer fixing in `validFixings` before signing (triggering an alert/policy decision rather than silently creating a split view), and continue monitoring peers on recent finalized expiries for equivocation alerts without overwriting local fixings.
+  - Return `425` in `getFixing` while `!isFinalizeReady(expiryN, current)`.
+  - Review `store.ts` to confirm `(time, nonce, sig)` uniqueness (or low-S upgrade path) and numeric `BigInt` nonce tie-breaking matching `selectSeriesQuorumFixing`.
+
+#### 4. [BLOCKER / HIGH] Incomplete verification across both transaction builder families, frozen baselines, and VM dependency pins
+- **Evidence:**
+  - `packages/sdk/src/resolve-dia-key.ts` ([dia](dia#L304-L317)) now enforces cryptographic verification against hardcoded `DIA_PUBKEYS`, breaking any caller passing `localDiaFeed` output into either `packages/sdk/src/bilateral/tx.ts` ([diff](diff#L164-L200)) or `packages/sdk/src/series/tx.ts` ([diff](diff#L275-L330)) (as seen in `sdk.test.ts`, [diff](diff#L237-L260)).
+  - Only narrow diff hunks are present for `bilateral/tx.ts` and `series/tx.ts`; we cannot verify that **every** bilateral settle/backup and series redeem path calls `resolveDiaKey` and validates `PRICE_MAX`/expiry windows, nor that all `localDiaFeed` callers across `sdk`/`infra` were updated.
+  - `packages/sdk/src/dia.test.ts` ([tests](tests#L83-L120)) only tests `resolveDiaKey` in isolation; `sdk.test.ts` ([diff](diff#L221-L271)) shows only one `buildSeriesVaultRedeem` positive case (`diaKey: 0n`) and zero bilateral builder or negative builder tests (`diaKey: 1n`, omitted `diaKey`, mismatched `diaKey`, high-S, unpinned key).
+  - Frozen compilation (`scripts/artifacts.json`, `packages/contracts/package.json`), Taproot baseline (`scripts/arkd/trees.json`), and Go VM dependency pins (`packages/contracts/go/go.mod`, `series_test.go`, `helpers_test.go`) are absent from the bundle — notably, `bilateral_test.go` ([diff](diff#L60-L90)) renamed `recordedDia` fields to exported identifiers (`Expiry`, `SigHex`, ...), so any unseen Go test referencing lowercase fields would fail to compile.
+- **Fix:**
+  - Supply and audit full `bilateral/tx.ts`, `series/tx.ts`, `store.ts`, `scripts/artifacts.json`, `scripts/arkd/trees.json`, and `packages/contracts/go/{go.mod,go.sum,helpers_test.go,series_test.go}`.
+  - Add builder-level positive and negative tests for both `bilateral/tx.ts` and `series/tx.ts` covering both DIA keys (`0`, `1`), omitted `diaKey`, mismatched `diaKey`, high-S, and unpinned (`localDiaFeed`) signatures.
+
+#### 5. [MEDIUM] Quorum parser omissions, unguarded `schnorr.verify`, URL-fragment bug, and oracle status/concurrency bugs
+- **Evidence:**
+  - `packages/infra/src/oracle/quorum.ts` ([oracle](oracle#L760-L803)): `parseOracleFixing` does not enforce `expiry % Number(FIX_GRID_S) === 0` (`dia_csfs.ark` [dia](dia#L349)) or `cents <= PRICE_MAX` (`dia_csfs.ark` [dia](dia#L362); enforced in `service.ts:421` but bypassed by `fetchOracleFixing`/`fetchSeriesQuorumFixing`), and does not wrap `schnorr.verify` (L801) in `try/catch` (unlike `verifyOracleFixingSig` in [dia](dia#L154-L162)).
+  - `quorum.ts` ([oracle](oracle#L812-L814)): `fetchOracleFixing` appends `/api/fixing?expiry=...` without stripping `#<pubkey>` fragments accepted by `PeerOracleSpec` ([oracle](oracle#L110)).
+  - `service.ts` ([oracle](oracle#L244-L245)): `status().fixings` filters only by `verifiedSample` (not `parseOracleFixing`), advertising rows with corrupt `oracleSig` that `/api/fixing` rejects with `409`; `fixingCount` is unfiltered.
+  - `service.ts` ([oracle](oracle#L359-L362)): `if (peerSyncInFlight)` instead of `while` lets multiple `extraExpiries` callers run concurrently once the first completes.
+  - `service.ts` ([oracle](oracle#L543)): `pricePage` applies `limit` in SQL before `.filter(verifiedSample)`, so legacy invalid rows can silently truncate `/api/prices`.
+- **Fix:**
+  - Enforce `expiry % Number(FIX_GRID_S) === 0`, `cents <= PRICE_MAX`, and `try/catch` around `schnorr.verify` inside `parseOracleFixing`; normalize `urlOrOrigin` via `new URL` (clearing `.hash`) in `fetchOracleFixing`.
+  - Filter `status().fixings` with `parseOracleFixing`, change `if (peerSyncInFlight)` to a `while` loop, and paginate after verification (or over-fetch/clean invalid rows) in `pricePage`.
+
+#### 6. [MEDIUM] Forward compatibility (`emulator-next`) is advisory-only and skips SDK/signer parity
+- **Evidence:**
+  - `.github/workflows/ci.yml` ([ci](ci#L35-L48)) marks `emulator-next` `continue-on-error: true` and pins Go via `go-version-file: packages/contracts/go/go.mod` while `verify` hardcodes `go-version: 1.27.4` ([ci](ci#L23)).
+  - `scripts/test-emulator-next.sh` ([ci](ci#L199-L208)) only runs `packages/contracts/go` VM tests; it does not test SDK sighashes, `ComputeArkadeScriptPublicKey`, `FindEmulatorPacket`, or `DefaultComputeLimits` against `emulator@v0.2.2`.
+- **Fix:**
+  - Align Go version configuration across both CI jobs and add SDK vector sighash/compute-limit parity checks against `emulator@v0.2.2` before promoting `v0.2.2` support.
+
+#### 7. [MEDIUM] Browser safety check misses `contracts`, function-body Node globals, and conflicts with declared `engines.node`
+- **Evidence:**
+  - `scripts/check-browser.mjs` ([ci](ci#L115-L160)):
+    - Only scans `packages/pricing/src/` and `packages/sdk/src/` (omits `packages/contracts/src/`).
+    - Static AST check inspects only import/export/`require` specifiers (not direct `Buffer`/`process`/`global` usage or `globalThis.require`), and runtime smoke test only evaluates top-level `import(...)` without invoking exported functions (lazy imports or function-body `Buffer`/`process` access go undetected).
+    - Uses `module.registerHooks` (added in Node `22.15.0`), conflicting with `package.json` ([ci](ci#L57)) `"engines": { "node": ">=22.12.0" }`.
+  - Note: `packages/sdk/src/dia.ts` and `packages/sdk/src/resolve-dia-key.ts` themselves use only browser-safe primitives (`Uint8Array`, `TextEncoder`/`TextDecoder`, `@noble/*`).
+- **Fix:**
+  - Add `packages/contracts/src/` to static scanning, call core pricing/SDK functions (including `diaKeyIndex`, `decodeIntent`, `resolveDiaKey`, and tx builders) during `check-browser.mjs` after clearing `Buffer`/`process`, and update `engines.node` to `>=22.15.0`.
+
+#### 8. [MEDIUM] Test realism gaps in `packages/infra/src/dia.test.ts` and VM coverage
+- **Evidence:**
+  - `packages/infra/src/dia.test.ts` ([tests](tests#L71)): persists a fixing with BOTH `sig: high.sig` AND `oracleSig: "00".repeat(64)`. Because `oracleSig` is invalid, the `409` test does not isolate high-S DIA signature rejection on an otherwise valid committed fixing.
+  - `dia.test.ts` ([tests](tests#L48-L81)) does not cover peer gossip (`syncPeerFixings`), restart-after-equivocation, `/api/status`, `/api/prices?signed=1`, or `isWindowSettled` with persisted high-S rows.
+  - `packages/contracts/go/bilateral_test.go` ([diff](diff#L44-L108)) tests `recordedDia1` and high-S rejection on `OptionVault.settle`, but no corresponding `SeriesVault` VM test coverage (`series_test.go`) or wrong-`diaKey` VM negative tests are present in `diff`.
+- **Fix:**
+  - Sign `oracleSig` validly in `packages/infra/src/dia.test.ts:71`, add multi-peer gossip/equivocation-restart tests, and mirror `diaKey=1` + high-S + wrong-`diaKey` VM tests in `SeriesVault` Go tests.
+
+#### 9. [LOW] Hardening & maintainability items
+- **CI hygiene:** `.github/workflows/ci.yml` ([ci](ci#L13-L33)) uses mutable major action tags (`@v4`/`@v5`) instead of commit SHAs, and `git diff --exit-code` ignores untracked files (use `git status --porcelain`).
+- **Peer DoS bounds:** `packages/infra/src/oracle/service.ts` ([oracle](oracle#L215), [oracle](oracle#L316-L324), [oracle](oracle#L380-L411)) has unbounded peer JSON response reads, unbounded peer `/api/status` expiry candidate lists and `/api/samples` lengths (allowing a compromised peer to trigger massive ECDSA verification / HTTP loops), and unbounded `equivocationAlerts` Map growth.
+- **Minor cleanup:** `packages/contracts/scripts/compile.mjs` ([ci](ci#L335)) hardcodes `@arkade-os/compiler@0.2.0` in the generated comment; `packages/sdk/src/resolve-dia-key.ts` ([dia](dia#L300)) has a type-only circular import with `bilateral/tx.ts` (move shared `DiaFixingInput` type into `dia.ts`); `decodeIntent` ([dia](dia#L272)) rejects `intentExpiry > 2^53 - 1` via `safeNumber` (benign for current Unix timestamps, unlike `dia_csfs.ark` which allows up to `2^255 - 1`).
+
+---
+
+### Area Summary
+
+| Area | Status | Notes |
+|---|---|---|
+| **DIA signature parity vs VM** | **Pass (with pin caveat)** | `dia.ts` constants, EIP-712 digest, `btcUsdFixDigest`, `DIA_PUBKEYS`, `abiWord`, `num2bin`, `centsOf`, and `secp256k1.verify(..., { prehash: false, lowS: true })` match `dia_csfs.ark` and `sigscheme.go` bit-for-bit; `sigscheme.go` commit/module pin not verifiable without `go.mod`. |
+| **Frozen compilation & Taproot parity** | **Incomplete** | `compile.mjs` + `check-artifacts.mjs` + `signer-vectors.mjs` + `parity_test.go` form a strong design, but `artifacts.json`, `trees.json`, `packages/contracts/package.json`, and compiled outputs are missing from the bundle. |
+| **Release signer & forward compat** | **Blocked** | `test:signer` only signs `OptionVault.close` offchain (zero DIA/CSFS/asset-packet leaves) and uses `go test -mod=mod`; `emulator-next` is advisory and skips SDK/signer checks. |
+| **Both tx builder families** | **Blocked** | Full `bilateral/tx.ts` and `series/tx.ts` are missing; `resolveDiaKey` breaks `localDiaFeed` callers and lacks builder-level positive/negative tests across both families. |
+| **Oracle ingress, persistence, gossip & anti-equivocation** | **Blocked** | `dia-rpc.ts` log fallback slices the wrong word and lacks error handling; `equivocationAlerts` is in-memory only; staggered 2-of-3 sync can deadlock on missed prints; `store.ts` is missing. |
+| **Browser safety & CI** | **Needs fixes** | `dia.ts` / `resolve-dia-key.ts` are browser-safe, but `check-browser.mjs` skips `contracts` and runtime function execution and conflicts with `engines.node >= 22.12.0`. |

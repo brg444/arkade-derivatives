@@ -1,0 +1,62 @@
+
+> arkade-derivatives@0.1.0 test:vm checkout
+> cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...
+
+=== RUN   TestAudit_ReboardC1AndCanonicalization
+--- PASS: TestAudit_ReboardC1AndCanonicalization (0.01s)
+=== RUN   TestAudit_BilateralKinds1To6Extremes
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k4_strike_minus_limit_2
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k4_limit_1_strike_pmax
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k4_strike_eq_st
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k5_limit_minus_strike_1
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k5_limit_pmax
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k2_spread_2
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k3_spread_2
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k6_straddle_at_st
+=== RUN   TestAudit_BilateralKinds1To6Extremes/k1_deep_itm
+--- PASS: TestAudit_BilateralKinds1To6Extremes (0.02s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k4_strike_minus_limit_2 (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k4_limit_1_strike_pmax (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k4_strike_eq_st (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k5_limit_minus_strike_1 (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k5_limit_pmax (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k2_spread_2 (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k3_spread_2 (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k6_straddle_at_st (0.00s)
+    --- PASS: TestAudit_BilateralKinds1To6Extremes/k1_deep_itm (0.00s)
+=== RUN   TestAudit_OptionIntentRejectsSubdustChangeL3
+--- PASS: TestAudit_OptionIntentRejectsSubdustChangeL3 (0.00s)
+=== RUN   TestAudit_SeriesVaultSubdustRemainderSolvencyL2
+--- PASS: TestAudit_SeriesVaultSubdustRemainderSolvencyL2 (0.00s)
+=== RUN   TestPhase3_ReboardWithTrailingFeeInput
+--- PASS: TestPhase3_ReboardWithTrailingFeeInput (0.00s)
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/secondary_signer
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind0_uncapped_call_itm
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind1_inverse_put_itm
+=== RUN   TestBilateralOptionIntentAndVaultNativeArkd/kind7_capped_call_above_cap
+--- PASS: TestBilateralOptionIntentAndVaultNativeArkd (0.02s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/secondary_signer (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind0_uncapped_call_itm (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind1_inverse_put_itm (0.01s)
+    --- PASS: TestBilateralOptionIntentAndVaultNativeArkd/kind7_capped_call_above_cap (0.01s)
+=== RUN   TestGoldenNativeTaprootParity
+--- PASS: TestGoldenNativeTaprootParity (0.01s)
+=== RUN   TestPrimitivesOrderIntentNativeVM
+--- PASS: TestPrimitivesOrderIntentNativeVM (0.01s)
+=== RUN   TestPrimitivesLibrariesNativeVM
+--- PASS: TestPrimitivesLibrariesNativeVM (0.02s)
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/secondary_signer
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind0_uncapped_ncl
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind0_capped_ncl_above_cap
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind1_inverse_put_itm
+=== RUN   TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind1_put_spread_floor_hit
+--- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem (0.03s)
+    --- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/secondary_signer (0.00s)
+    --- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind0_uncapped_ncl (0.00s)
+    --- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind0_capped_ncl_above_cap (0.00s)
+    --- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind1_inverse_put_itm (0.00s)
+    --- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem/kind1_put_spread_floor_hit (0.00s)
+PASS
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.452s

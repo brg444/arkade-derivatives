@@ -1,0 +1,37 @@
+funded 1e87cf758b8e5a7f0ebd2413d79399656143c114f714a975ea9c0318c3b15886 10000 2026-12-12T08:45:23.000Z
+registered bd9eb028-fb5b-4e3c-977a-b1edcd3310fb
+deleted
+{
+  renewed: 0,
+  failed: 1,
+  urgentAlerts: 1,
+  convictionAlerts: 0,
+  vaultBatchesAttempted: 1,
+  laneBatchesAttempted: 0
+} {
+  outpointKey: '1e87cf758b8e5a7f0ebd2413d79399656143c114f714a975ea9c0318c3b15886:0',
+  kind: 'vault',
+  lastAttemptAt: 1797064186,
+  lastSuccessAt: null,
+  lastCommitmentTxid: null,
+  failureCount: 1,
+  lastError: 'batch expiry rejected: 1024 seconds is below the 6000s floor; pass minBatchExpirySeconds: 1024n to Wallet.create to lower it',
+  nextRetryAt: 1797064246
+}
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+0 !== 1
+
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 0,
+  expected: 1,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.21.1

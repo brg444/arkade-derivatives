@@ -1,0 +1,19 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Challenge my response to your first review. I fixed malformed quote handling, clock checks, carrier/change and nonpositive refund checks. I retained max(excess,330) because the script allows the excess to fund the carrier. A solver specifies change, never an implicit donation. I retained refunds of mistargeted assets to meet the exact refund tunnel. SDK tests pass including 1/329/330/331 sats. In a local isolated v0.9.27 regtest with 100001 locked and 660 from the solver, the partial returned 330,60000,40000,331 sats, paid 80000 units and the final paid 120000. A separate CLTV case failed before block time matured and passed with a sufficiently old deadline. These are reported results, not part of the offline example. Is the 15 minute pilot ready for human inspection? Separate genuine blockers from follow-up coverage. Max 180 words.
+
+Reviewer response
+
+**Gate Verdict: GO for 15-minute human inspection** (0 inspection blockers; fix `bindOrderIntent` bounds and follow-up coverage before live pilot).
+
+**Challenge to Your Response**
+Your quote, carrier/change, and refund fixes hold, and retaining mistargeted-asset refunds is right for `OP_TUNNEL` ([guards](guards#L294-L303)). Two pushbacks:
+- **Medium** [builder](builder#L118), [verifier](verifier#L265): CLTV bounds (`5e8..0xffffffff`) were added only to `verifyOrderQuote`, not `bindOrderIntent` (called directly and by `mapSeriesTradeToOrderQuote`). Fix: enforce the same bounds in `bindOrderIntent`.
+- **Low** [builder](builder#L347-L355), [guards](guards#L21-L22): `max(excess,330)` matches the script, but `1..329` excess subsidizes solver carrier (your regtest returned `331` change), contradicting comments and blocking a `330`-sat solver coin without extra BTC. Fix: update comments; optionally expose explicit `userCarrierSats`.
+
+**Genuine Blockers vs Follow-Up Coverage**
+- **Genuine inspection blockers:** None ([guide](guide#L1-L13) states offline boundaries accurately).
+- **Denied reads:** None (all 5 read in full).
+- **Missing/follow-up coverage:** No `native.ts`, Go VM tests, or reproducible regtest/CLTV artifacts here (reported v0.9.27 runs remain unverified); [cases](cases#L240-L301) omits CLTV-bound, expired-quote, duplicate-asset/nonpositive-value cancel, and SDK-to-VM tests.

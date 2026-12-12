@@ -1,0 +1,26 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+Study the upstream references and the supplied derivatives inventory independently. Recommend the highest value maintainability work to make one spend easy for a human maintainer to trace. Classify what to keep unchanged, simplify and defer. Do not infer complete correctness from signatures or file counts. Respect fixed contract artifacts, addresses, node:test, public exports, and published core dependencies. Limit to 300 words.
+
+Reviewer response
+
+**Gate Verdict: HOLD (NO-GO)** — High/Medium SDK defects and uninspected spend-path files block approval.
+
+**Coverage & Reads**
+- **Denied reads:** None; read [inventory](inventory), [source](source), [upstream](upstream) in full.
+- **Missing coverage:** Only 4 files in `source`; missing `native.ts`, `sighash.ts`, `hex.ts`, `bilateral/*`, `series/*`, `infra/keeper/renewal.ts`, `margin_math.ark`, `covenant_guards.ark`, `dia_csfs.ark`, generated artifacts, manifests, and all Go/`node:test` suites. No correctness inferred from `inventory` signatures or counts.
+
+**Findings & Fixes**
+- **High** `packages/sdk/src/primitives/order-intent.ts` ([source](source#L344-L416), [L445-L511](source#L445-L511)): `buildOrderFill` misses `locked<give.amount` on FoK BTC-in, yielding negative `extraUserSats` and corrupted `userOutSats`. Both fill builders omit single-asset, `availIn<=give.amount`, `paidOut<=ORDER_MAX_UNITS`, BTC dust, and taker asset conservation/index checks. **Fix:** Extract one shared rail-accounting/asset-packet helper enforcing `order_intent.ark` invariants before `buildCovenantTx`.
+- **Medium** `packages/sdk/src/primitives/order-intent.ts` ([source](source#L251-L285)): Default `minFill` (`1_000n` for BTC-in) throws on 331–999 sat orders and ignores `want` BTC dust floor on BTC→BTC partials. **Fix:** Derive default `minFill` from both rail dust floors and validate `2n*minFill<=give.amount` when partial.
+- **Low** `packages/pricing/src/margin.ts` ([source](source#L104-L119)): `fundingPayment` truncates before `usdScale` (unlike `linearPnlUnits`), omits sign/index bounds, and cannot be verified against missing `margin_math.ark`. **Fix:** Audit `margin_math.ark` first; document sign contract.
+
+**Highest-Value Maintainability (Trace One Spend)**
+Read `native.ts`, `sighash.ts`, `bilateral/tx.ts`, `series/tx.ts`, and `keeper/renewal.ts`; consolidate spend plumbing into one linear flow (`bind→outputs/assets→buildCovenantTx→submit`) backed by `@arkade-os/sdk` `arkade.programFromArtifact(artifact,{singleOperatorKey:true})` and `renewProgramContractOutputs` ([upstream](upstream#L32-L58)), keeping golden Taproot/signer parity verified.
+
+**Classification**
+- **Keep unchanged:** Fixed 8 artifacts (`packages/contracts/src/index.ts`), Taproot addresses, public exports, `node:test`, published core deps (`@arkade-os/sdk>=0.5.17`, `arkd v0.9.27`).
+- **Simplify:** Merge duplicated `order-intent.ts` fill builders; retire redundant internal program/sighash/renewal glue behind existing exports onto `@arkade-os/sdk` (post-read).
+- **Defer:** `.ark` refactors (`requireRenewal`, `spellbook/lib/dia.ark`, dropping `@allow(unsigned-spend-path)`, `OP_INSPECTINTENTMESSAGE`) until a planned artifact/address bump; `margin.ts` API changes until `margin_math.ark` audit.

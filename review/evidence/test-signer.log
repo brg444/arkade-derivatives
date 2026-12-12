@@ -1,0 +1,290 @@
+
+> arkade-derivatives@0.1.0 test:signer checkout
+> bash scripts/arkd/test.sh
+
+tar: Failed to set default locale
+16 trees 54 signed PSBTs
+=== RUN   TestSignerParity
+=== RUN   TestSignerParity/OptionVault-native
+    parity_test.go:142: leaves 8
+=== RUN   TestSignerParity/OptionIntent-native
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/SeriesGenesisVault-native
+    parity_test.go:142: leaves 2
+=== RUN   TestSignerParity/SeriesVault-native
+    parity_test.go:142: leaves 6
+=== RUN   TestSignerParity/SeriesMint-native
+    parity_test.go:142: leaves 3
+=== RUN   TestSignerParity/SeriesOpenIntent-native
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/SeriesExitIntent-native
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/OrderIntent-native
+    parity_test.go:142: leaves 6
+=== RUN   TestSignerParity/OptionVault-legacy
+    parity_test.go:142: leaves 8
+=== RUN   TestSignerParity/OptionIntent-legacy
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/SeriesGenesisVault-legacy
+    parity_test.go:142: leaves 2
+=== RUN   TestSignerParity/SeriesVault-legacy
+    parity_test.go:142: leaves 6
+=== RUN   TestSignerParity/SeriesMint-legacy
+    parity_test.go:142: leaves 3
+=== RUN   TestSignerParity/SeriesOpenIntent-legacy
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/SeriesExitIntent-legacy
+    parity_test.go:142: leaves 4
+=== RUN   TestSignerParity/OrderIntent-legacy
+    parity_test.go:142: leaves 6
+=== RUN   TestSignerParity/vault-A-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1720 WU fee 0
+=== RUN   TestSignerParity/vault-A-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1720 WU fee 0
+=== RUN   TestSignerParity/fee-1000-vault-A-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1884 WU fee 1000
+=== RUN   TestSignerParity/fee-1000-vault-A-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1884 WU fee 1000
+=== RUN   TestSignerParity/fee-5000-vault-A-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2056 WU fee 1000
+=== RUN   TestSignerParity/fee-5000-vault-A-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2056 WU fee 1000
+=== RUN   TestSignerParity/vault-B-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1724 WU fee 0
+=== RUN   TestSignerParity/vault-B-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1724 WU fee 0
+=== RUN   TestSignerParity/mint-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2084 WU fee 0
+=== RUN   TestSignerParity/mint-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2084 WU fee 0
+=== RUN   TestSignerParity/fee-1000-mint-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2248 WU fee 1000
+=== RUN   TestSignerParity/fee-1000-mint-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2248 WU fee 1000
+=== RUN   TestSignerParity/fee-5000-mint-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2420 WU fee 1000
+=== RUN   TestSignerParity/fee-5000-mint-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 2420 WU fee 1000
+=== RUN   TestSignerParity/order-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1472 WU fee 0
+=== RUN   TestSignerParity/order-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1472 WU fee 0
+=== RUN   TestSignerParity/party0-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1832 WU fee 0
+=== RUN   TestSignerParity/party0-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1832 WU fee 0
+=== RUN   TestSignerParity/party1-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1836 WU fee 0
+=== RUN   TestSignerParity/party1-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1836 WU fee 0
+=== RUN   TestSignerParity/party2-register-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1836 WU fee 0
+=== RUN   TestSignerParity/party2-delete-native
+    parity_test.go:173: matched sighashes 1
+    parity_test.go:240: weight 1836 WU fee 0
+=== RUN   TestSignerParity/mint-batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26568 WU fee 0
+time="2026-12-12T21:31:52+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=bd80cdfe898c2bae5aa7f1125e4835f63de956692f267c80427629da7eaa3567
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=bd80cdfe898c2bae5aa7f1125e4835f63de956692f267c80427629da7eaa3567: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/mint-batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26568 WU fee 0
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=ae954262341ac87f5c1db2c621ccb1bc9f007732ad9c2202e0a4ab50fbfb26f2
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=ae954262341ac87f5c1db2c621ccb1bc9f007732ad9c2202e0a4ab50fbfb26f2: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/fee-1000-mint-batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26732 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=9c7601e687a203fd108a4e7d1987ddfb1cc9db2f177c24708fa66f72c7f417aa
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=9c7601e687a203fd108a4e7d1987ddfb1cc9db2f177c24708fa66f72c7f417aa: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/fee-1000-mint-batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26732 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=b324eb5ffcebeecf63ba9940816e11d27e4e464fba1fcf4f6a983b2585d01625
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=b324eb5ffcebeecf63ba9940816e11d27e4e464fba1fcf4f6a983b2585d01625: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/fee-5000-mint-batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26904 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=6e630e15ea6b7aafce2a39541ad0360b0c53f19cddc3c6e8ee2a2a647b8093fe
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=6e630e15ea6b7aafce2a39541ad0360b0c53f19cddc3c6e8ee2a2a647b8093fe: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/fee-5000-mint-batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 26904 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=9c061cf1c33d10da83b36dbcfa7d04b761b4d74de62a6acc9ff3bbcbd3369f2a
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=9c061cf1c33d10da83b36dbcfa7d04b761b4d74de62a6acc9ff3bbcbd3369f2a: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23140 WU fee 0
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=8e2f023df64fb71543a8540b0e2954913bc967548b89aaba63003b1935b86929
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=8e2f023df64fb71543a8540b0e2954913bc967548b89aaba63003b1935b86929: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23140 WU fee 0
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=0b494a8a5fc8d7b6267f6abe66d78a746820d19b7ba2c92499b61b393c8e4848
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=0b494a8a5fc8d7b6267f6abe66d78a746820d19b7ba2c92499b61b393c8e4848: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/fee-1000-batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23304 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=1ad45d0261e98cd7d5249c492425c6cd662dac7478411c196585ee918b530756
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=1ad45d0261e98cd7d5249c492425c6cd662dac7478411c196585ee918b530756: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/fee-1000-batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23304 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=e1baa6dcb1e6eb954f3685414826a4222e17b84785f76510d1ceab6ac09288c2
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=e1baa6dcb1e6eb954f3685414826a4222e17b84785f76510d1ceab6ac09288c2: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/fee-5000-batch-register-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23476 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44" input_index=15 proof_txid=dcf926be8895f6db8d9b61187bf9dc990e8dc52ec9755bf20bee0856772b6d43
+    parity_test.go:250: reduced per-input cap 11 aggregate 44 result emulate batch registration proof_txid=dcf926be8895f6db8d9b61187bf9dc990e8dc52ec9755bf20bee0856772b6d43: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=172: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 44
+    parity_test.go:250: reduced per-input cap 12 aggregate 48 result <nil>
+=== RUN   TestSignerParity/fee-5000-batch-delete-native
+    parity_test.go:173: matched sighashes 16
+    parity_test.go:240: weight 23476 WU fee 1000
+time="2026-12-12T21:31:53+08:00" level=error msg="arkade script execution failed" error="failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28" input_index=15 proof_txid=6162ff74c539ff240a3d4370e515e2649dc792e126fa61eef2ba99ed60a33b72
+    parity_test.go:250: reduced per-input cap 7 aggregate 28 result emulate batch registration proof_txid=6162ff74c539ff240a3d4370e515e2649dc792e126fa61eef2ba99ed60a33b72: input 15: failed to execute arkade script: script=1 opcode=OP_INSPECTINTENTMESSAGE position=106: opcode OP_INSPECTINTENTMESSAGE exceeded request execution limit of 28
+    parity_test.go:250: reduced per-input cap 8 aggregate 32 result <nil>
+=== RUN   TestSignerParity/close-native
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/vault-A-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/vault-A-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/vault-B-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/vault-B-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/mint-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/mint-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/order-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/order-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party0-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party0-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party1-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party1-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party2-register-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/party2-delete-legacy
+    parity_test.go:173: matched sighashes 1
+=== RUN   TestSignerParity/mint-batch-register-legacy
+    parity_test.go:173: matched sighashes 16
+=== RUN   TestSignerParity/mint-batch-delete-legacy
+    parity_test.go:173: matched sighashes 16
+=== RUN   TestSignerParity/batch-register-legacy
+    parity_test.go:173: matched sighashes 16
+=== RUN   TestSignerParity/batch-delete-legacy
+    parity_test.go:173: matched sighashes 16
+=== RUN   TestSignerParity/close-legacy
+    parity_test.go:173: matched sighashes 1
+--- PASS: TestSignerParity (0.58s)
+    --- PASS: TestSignerParity/OptionVault-native (0.00s)
+    --- PASS: TestSignerParity/OptionIntent-native (0.00s)
+    --- PASS: TestSignerParity/SeriesGenesisVault-native (0.00s)
+    --- PASS: TestSignerParity/SeriesVault-native (0.00s)
+    --- PASS: TestSignerParity/SeriesMint-native (0.00s)
+    --- PASS: TestSignerParity/SeriesOpenIntent-native (0.00s)
+    --- PASS: TestSignerParity/SeriesExitIntent-native (0.00s)
+    --- PASS: TestSignerParity/OrderIntent-native (0.00s)
+    --- PASS: TestSignerParity/OptionVault-legacy (0.00s)
+    --- PASS: TestSignerParity/OptionIntent-legacy (0.00s)
+    --- PASS: TestSignerParity/SeriesGenesisVault-legacy (0.00s)
+    --- PASS: TestSignerParity/SeriesVault-legacy (0.00s)
+    --- PASS: TestSignerParity/SeriesMint-legacy (0.00s)
+    --- PASS: TestSignerParity/SeriesOpenIntent-legacy (0.00s)
+    --- PASS: TestSignerParity/SeriesExitIntent-legacy (0.00s)
+    --- PASS: TestSignerParity/OrderIntent-legacy (0.00s)
+    --- PASS: TestSignerParity/vault-A-register-native (0.00s)
+    --- PASS: TestSignerParity/vault-A-delete-native (0.00s)
+    --- PASS: TestSignerParity/fee-1000-vault-A-register-native (0.00s)
+    --- PASS: TestSignerParity/fee-1000-vault-A-delete-native (0.00s)
+    --- PASS: TestSignerParity/fee-5000-vault-A-register-native (0.00s)
+    --- PASS: TestSignerParity/fee-5000-vault-A-delete-native (0.00s)
+    --- PASS: TestSignerParity/vault-B-register-native (0.00s)
+    --- PASS: TestSignerParity/vault-B-delete-native (0.00s)
+    --- PASS: TestSignerParity/mint-register-native (0.00s)
+    --- PASS: TestSignerParity/mint-delete-native (0.00s)
+    --- PASS: TestSignerParity/fee-1000-mint-register-native (0.00s)
+    --- PASS: TestSignerParity/fee-1000-mint-delete-native (0.00s)
+    --- PASS: TestSignerParity/fee-5000-mint-register-native (0.00s)
+    --- PASS: TestSignerParity/fee-5000-mint-delete-native (0.00s)
+    --- PASS: TestSignerParity/order-register-native (0.00s)
+    --- PASS: TestSignerParity/order-delete-native (0.00s)
+    --- PASS: TestSignerParity/party0-register-native (0.00s)
+    --- PASS: TestSignerParity/party0-delete-native (0.00s)
+    --- PASS: TestSignerParity/party1-register-native (0.00s)
+    --- PASS: TestSignerParity/party1-delete-native (0.00s)
+    --- PASS: TestSignerParity/party2-register-native (0.00s)
+    --- PASS: TestSignerParity/party2-delete-native (0.00s)
+    --- PASS: TestSignerParity/mint-batch-register-native (0.04s)
+    --- PASS: TestSignerParity/mint-batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/fee-1000-mint-batch-register-native (0.04s)
+    --- PASS: TestSignerParity/fee-1000-mint-batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/fee-5000-mint-batch-register-native (0.04s)
+    --- PASS: TestSignerParity/fee-5000-mint-batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/batch-register-native (0.04s)
+    --- PASS: TestSignerParity/batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/fee-1000-batch-register-native (0.04s)
+    --- PASS: TestSignerParity/fee-1000-batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/fee-5000-batch-register-native (0.04s)
+    --- PASS: TestSignerParity/fee-5000-batch-delete-native (0.04s)
+    --- PASS: TestSignerParity/close-native (0.00s)
+    --- PASS: TestSignerParity/vault-A-register-legacy (0.00s)
+    --- PASS: TestSignerParity/vault-A-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/vault-B-register-legacy (0.00s)
+    --- PASS: TestSignerParity/vault-B-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/mint-register-legacy (0.00s)
+    --- PASS: TestSignerParity/mint-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/order-register-legacy (0.00s)
+    --- PASS: TestSignerParity/order-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/party0-register-legacy (0.00s)
+    --- PASS: TestSignerParity/party0-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/party1-register-legacy (0.00s)
+    --- PASS: TestSignerParity/party1-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/party2-register-legacy (0.00s)
+    --- PASS: TestSignerParity/party2-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/mint-batch-register-legacy (0.00s)
+    --- PASS: TestSignerParity/mint-batch-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/batch-register-legacy (0.00s)
+    --- PASS: TestSignerParity/batch-delete-legacy (0.00s)
+    --- PASS: TestSignerParity/close-legacy (0.00s)
+PASS
+ok  	github.com/arkade-os/arkd/pkg/arkd-signer/derivatives	0.891s

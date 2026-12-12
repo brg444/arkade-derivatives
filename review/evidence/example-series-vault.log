@@ -1,0 +1,6 @@
+
+> arkade-derivatives@0.1.0 example:series-vault checkout
+> node examples/series-vault/index.mjs
+
+Offline publisher signature check against the SDK digest. Burn and mint binding are structuralOnly=true
+No VM execution or Operator submission. Before funding, use verifySeriesLive with a complete indexer and check collateral separately.

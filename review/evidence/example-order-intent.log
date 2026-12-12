@@ -1,0 +1,7 @@
+
+> arkade-derivatives@0.1.0 example:order-intent checkout
+> node examples/order-intent/index.mjs
+
+Offline, unsigned, zero fees. The quote and funding inputs are synthetic.
+Built a 40,000 sat fill for 80,000 units and two alternatives for the 60,000 sat remainder.
+No VM execution or Operator submission.

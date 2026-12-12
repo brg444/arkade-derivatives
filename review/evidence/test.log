@@ -1,0 +1,401 @@
+
+> arkade-derivatives@0.1.0 test checkout
+> pnpm -r test
+
+Scope: 4 of 5 workspace projects
+packages/contracts test$ node --test dist/*.test.js
+packages/pricing test$ node --test dist/*.test.js
+packages/contracts test: TAP version 13
+packages/pricing test: TAP version 13
+packages/contracts test: # Subtest: all 8 native arkd v0.2 contract artifacts expose valid hashes and single-operator leaves
+packages/contracts test: ok 1 - all 8 native arkd v0.2 contract artifacts expose valid hashes and single-operator leaves
+packages/contracts test:   ---
+packages/contracts test:   duration_ms: 0.79975
+packages/contracts test:   type: 'test'
+packages/contracts test:   ...
+packages/pricing test: # Subtest: MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, liquidation, and bounty vectors
+packages/pricing test: ok 1 - MarginMath primitives match Go VM inverse/linear PnL, cumulative funding, liquidation, and bounty vectors
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.217833
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: funding tracks size changes and preserves fractional linear PnL
+packages/pricing test: ok 2 - funding tracks size changes and preserves fractional linear PnL
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 0.179292
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/contracts test: 1..1
+packages/contracts test: # tests 1
+packages/contracts test: # suites 0
+packages/contracts test: # pass 1
+packages/contracts test: # fail 0
+packages/contracts test: # cancelled 0
+packages/contracts test: # skipped 0
+packages/contracts test: # todo 0
+packages/contracts test: # duration_ms 67.730375
+packages/pricing test: # Subtest: analytic Greeks match central finite differences across bilateral kinds and series (with skew)
+packages/pricing test: ok 3 - analytic Greeks match central finite differences across bilateral kinds and series (with skew)
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.924375
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: Deribit surface and forward curve parsing & interpolation
+packages/pricing test: ok 4 - Deribit surface and forward curve parsing & interpolation
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 2.131292
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: dust-folding distinction on discountCertificatePayoff and fail-closed expired bilateral quotes
+packages/pricing test: ok 5 - dust-folding distinction on discountCertificatePayoff and fail-closed expired bilateral quotes
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.43725
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/contracts test: Done
+packages/pricing test: # Subtest: bilateralHolderPayoff enforces exact bounds and dust folding across kinds 0..7
+packages/pricing test: ok 6 - bilateralHolderPayoff enforces exact bounds and dust folding across kinds 0..7
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.997792
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: series floor-both-sides solvency holds for every split across kind 0 and kind 1
+packages/pricing test: ok 7 - series floor-both-sides solvency holds for every split across kind 0 and kind 1
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.413041
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: seriesInversePutFairFractionBtc exact static replication matches expiry payoff in all 4 regimes
+packages/pricing test: ok 8 - seriesInversePutFairFractionBtc exact static replication matches expiry payoff in all 4 regimes
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 0.512208
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: quoteSeriesOpen rejects kind 1 puts, quoteSeriesTrade quotes kind 0 & 1 cleanly, and solvency holds across 20k+ fuzz cases
+packages/pricing test: ok 9 - quoteSeriesOpen rejects kind 1 puts, quoteSeriesTrade quotes kind 0 & 1 cleanly, and solvency holds across 20k+ fuzz cases
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 23.512625
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: series open/exit pricing enforces non-negative APR floor and fail-closed fundingRate
+packages/pricing test: ok 10 - series open/exit pricing enforces non-negative APR floor and fail-closed fundingRate
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 2.507125
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: multi-MM quote ranking rejects mismatched seriesId, sizes, and expired quotes
+packages/pricing test: ok 11 - multi-MM quote ranking rejects mismatched seriesId, sizes, and expired quotes
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 0.734958
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: # Subtest: ranking isolates issuers and validates trade sizes and payment units
+packages/pricing test: ok 12 - ranking isolates issuers and validates trade sizes and payment units
+packages/pricing test:   ---
+packages/pricing test:   duration_ms: 1.462834
+packages/pricing test:   type: 'test'
+packages/pricing test:   ...
+packages/pricing test: 1..12
+packages/pricing test: # tests 12
+packages/pricing test: # suites 0
+packages/pricing test: # pass 12
+packages/pricing test: # fail 0
+packages/pricing test: # cancelled 0
+packages/pricing test: # skipped 0
+packages/pricing test: # todo 0
+packages/pricing test: # duration_ms 107.441667
+packages/pricing test: Done
+packages/sdk test$ node --test dist/*.test.js dist/**/*.test.js
+packages/sdk test: TAP version 13
+packages/sdk test: # Subtest: series and bilateral bindings reject placeholder keys and invalid delays
+packages/sdk test: ok 1 - series and bilateral bindings reject placeholder keys and invalid delays
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 1.178542
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: bilateral expiry follows the fixing grid and fill change clears dust
+packages/sdk test: ok 2 - bilateral expiry follows the fixing grid and fill change clears dust
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 40.420708
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: settlement accepts only the matching low-S signature for DIA key 0
+packages/sdk test: ok 3 - settlement accepts only the matching low-S signature for DIA key 0
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 60.258166
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: settlement accepts only the matching low-S signature for DIA key 1
+packages/sdk test: ok 4 - settlement accepts only the matching low-S signature for DIA key 1
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 89.184041
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: primary and backup settlements encode the signed price for DIA key 0
+packages/sdk test: ok 5 - primary and backup settlements encode the signed price for DIA key 0
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 100.031125
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: primary and backup settlements encode the signed price for DIA key 1
+packages/sdk test: ok 6 - primary and backup settlements encode the signed price for DIA key 1
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 82.806292
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: wallet matches sub-hour APR and checks the Satora refund locktime
+packages/sdk test: ok 7 - wallet matches sub-hour APR and checks the Satora refund locktime
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 198.875709
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts
+packages/sdk test: ok 8 - cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 84.832541
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence
+packages/sdk test: ok 9 - native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 139.5255
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: OracleStream verifies quorum digests and StatePacket binds bilateral signatures
+packages/sdk test: ok 10 - OracleStream verifies quorum digests and StatePacket binds bilateral signatures
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 48.040459
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: quorum signatures must follow ascending oracle indices
+packages/sdk test: ok 11 - quorum signatures must follow ascending oracle indices
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 99.003709
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: btc to btc rounds up and preserves the partial remainder
+packages/sdk test: ok 12 - btc to btc rounds up and preserves the partial remainder
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 191.995792
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: btc to asset rounds up and preserves the partial remainder
+packages/sdk test: ok 13 - btc to asset rounds up and preserves the partial remainder
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 111.519458
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: asset to btc rounds up and preserves the partial remainder
+packages/sdk test: ok 14 - asset to btc rounds up and preserves the partial remainder
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 152.430916
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: asset to asset rounds up and preserves the partial remainder
+packages/sdk test: ok 15 - asset to asset rounds up and preserves the partial remainder
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 132.098375
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: an omitted partial minimum clears dust on both Bitcoin amounts
+packages/sdk test: ok 16 - an omitted partial minimum clears dust on both Bitcoin amounts
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 11.094125
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: a partial fill leaves the exact order script for completion or deadline refund
+packages/sdk test: ok 17 - a partial fill leaves the exact order script for completion or deadline refund
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 110.577834
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: large asset orders support both full and partial binding
+packages/sdk test: ok 18 - large asset orders support both full and partial binding
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 46.804459
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: overfunded BTC goes back to the user and the remainder must clear minFill
+packages/sdk test: ok 19 - overfunded BTC goes back to the user and the remainder must clear minFill
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 33.355209
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: firm quotes require decimal amounts, typed rails and an explicit timestamp deadline
+packages/sdk test: ok 20 - firm quotes require decimal amounts, typed rails and an explicit timestamp deadline
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 19.613792
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: Bitcoin excess counts toward the asset carrier and any surplus needs explicit change
+packages/sdk test: ok 21 - Bitcoin excess counts toward the asset carrier and any surplus needs explicit change
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 201.877125
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: an incorrectly funded asset order refunds the actual assets unchanged
+packages/sdk test: ok 22 - an incorrectly funded asset order refunds the actual assets unchanged
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 20.944458
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: direct bindings require timestamp locktimes that fit a transaction
+packages/sdk test: ok 23 - direct bindings require timestamp locktimes that fit a transaction
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 11.36325
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: wallet rejects stale quotes, late openings and mismatched exit funding
+packages/sdk test: ok 24 - wallet rejects stale quotes, late openings and mismatched exit funding
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 165.975
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: keeper signs register and delete proofs
+packages/sdk test: ok 25 - keeper signs register and delete proofs
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 111.341708
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: keeper fee input supports change and full consumption
+packages/sdk test: ok 26 - keeper fee input supports change and full consumption
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 278.759666
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: genesis audit requires burn, distinct lane spends and live control holders
+packages/sdk test: ok 27 - genesis audit requires burn, distinct lane spends and live control holders
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 110.560208
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, burn, merge, and genesis bind signing
+packages/sdk test: ok 28 - borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, burn, merge, and genesis bind signing
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 352.667084
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: wallet checks payout scripts, mainnet pins and Satora bindings
+packages/sdk test: ok 29 - wallet checks payout scripts, mainnet pins and Satora bindings
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 130.658292
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: all 32 trade combinations bind to fillable orders with explicit minimums
+packages/sdk test: ok 30 - all 32 trade combinations bind to fillable orders with explicit minimums
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 1344.306875
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: wallet checks LTV, recovery delay, Satora expiry and loan eligibility
+packages/sdk test: ok 31 - wallet checks LTV, recovery delay, Satora expiry and loan eligibility
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 126.358959
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: # Subtest: legacy signing preserves both keys
+packages/sdk test: ok 32 - legacy signing preserves both keys
+packages/sdk test:   ---
+packages/sdk test:   duration_ms: 47.346333
+packages/sdk test:   type: 'test'
+packages/sdk test:   ...
+packages/sdk test: 1..32
+packages/sdk test: # tests 32
+packages/sdk test: # suites 0
+packages/sdk test: # pass 32
+packages/sdk test: # fail 0
+packages/sdk test: # cancelled 0
+packages/sdk test: # skipped 0
+packages/sdk test: # todo 0
+packages/sdk test: # duration_ms 2306.075542
+packages/sdk test: Done
+packages/infra test$ node --test dist/*.test.js dist/**/*.test.js
+packages/infra test: TAP version 13
+packages/infra test: # (node:69883) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: assertDeskStartupConfig enforces pairwise-distinct mainnet keys and HTTPS backup URLs
+packages/infra test: ok 1 - assertDeskStartupConfig enforces pairwise-distinct mainnet keys and HTTPS backup URLs
+packages/infra test:   ---
+packages/infra test:   duration_ms: 38.802375
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # Subtest: createAlertWebhook enforces HTTPS on remote hosts and deduplicates within cooldown
+packages/infra test: ok 2 - createAlertWebhook enforces HTTPS on remote hosts and deduplicates within cooldown
+packages/infra test:   ---
+packages/infra test:   duration_ms: 4.3975
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # Subtest: every network profile binds fallback and exit delays
+packages/infra test: ok 3 - every network profile binds fallback and exit delays
+packages/infra test:   ---
+packages/infra test:   duration_ms: 129.987792
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # (node:69884) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: only RPC decoding canonicalizes S and keeps unpinned head fallback
+packages/infra test: ok 4 - only RPC decoding canonicalizes S and keeps unpinned head fallback
+packages/infra test:   ---
+packages/infra test:   duration_ms: 26.811625
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # Subtest: Lasernet logs use four topics and carry the signer in the second data word
+packages/infra test: ok 5 - Lasernet logs use four topics and carry the signer in the second data word
+packages/infra test:   ---
+packages/infra test:   duration_ms: 32.477459
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # Subtest: a persisted high-S observation cannot be signed, served or replace a committed fixing
+packages/infra test: ok 6 - a persisted high-S observation cannot be signed, served or replace a committed fixing
+packages/infra test:   ---
+packages/infra test:   duration_ms: 79.925625
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # (node:69885) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: 3-oracle peer agreement converges honestly and halts on split-view equivocation
+packages/infra test: ok 7 - 3-oracle peer agreement converges honestly and halts on split-view equivocation
+packages/infra test:   ---
+packages/infra test:   duration_ms: 422.411
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # Subtest: rogue primary cannot force non-canonical print, fixings survive > 30 days, and parseOracleFixing binds expiry
+packages/infra test: ok 8 - rogue primary cannot force non-canonical print, fixings survive > 30 days, and parseOracleFixing binds expiry
+packages/infra test:   ---
+packages/infra test:   duration_ms: 80.960709
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # (node:69886) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: duplicate prints converge on the lowest nonce and survive legacy database migration
+packages/infra test: ok 9 - duplicate prints converge on the lowest nonce and survive legacy database migration
+packages/infra test:   ---
+packages/infra test:   duration_ms: 129.577417
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # (node:69887) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: SeriesRenewalKeeper separates vault and lane batches, falls back per-leg on failure, and alerts urgent expiries
+packages/infra test: ok 10 - SeriesRenewalKeeper separates vault and lane batches, falls back per-leg on failure, and alerts urgent expiries
+packages/infra test:   ---
+packages/infra test:   duration_ms: 399.99575
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: # (node:69888) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+packages/infra test: # (Use `node --trace-warnings ...` to show where the warning was created)
+packages/infra test: # Subtest: finalized renewals reconcile commitments and holdings without registering twice
+packages/infra test: ok 11 - finalized renewals reconcile commitments and holdings without registering twice
+packages/infra test:   ---
+packages/infra test:   duration_ms: 490.109541
+packages/infra test:   type: 'test'
+packages/infra test:   ...
+packages/infra test: 1..11
+packages/infra test: # tests 11
+packages/infra test: # suites 0
+packages/infra test: # pass 11
+packages/infra test: # fail 0
+packages/infra test: # cancelled 0
+packages/infra test: # skipped 0
+packages/infra test: # todo 0
+packages/infra test: # duration_ms 805.951542
+packages/infra test: Done

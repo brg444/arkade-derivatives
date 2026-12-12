@@ -1,0 +1,23 @@
+Gemini 4 Neon, xhigh
+
+Review request
+
+As a maintainer with 15 minutes for the OrderIntent pilot, trace the offline example and what it proves. Check full and partial accounting and whether cancellation and both checkpoint references follow the actual parent. Identify concrete pilot blockers in the supplied changes only, separately from live or future work. Max 200 words.
+
+Reviewer response
+
+**Gate Verdict: NO-GO (Hold for Pilot)** — 4-rail math and parent-chained checkpoints work, but concrete SDK/verifier/test blockers remain.
+
+**Example & Parent-Chaining**
+[example](example#L22-L102) binds `BTC->Asset` (`100k->200k`), checks self-built `wire`, builds unsigned `partialFill` (`40k->80k`, `60k` remainder), then branches to `fill` (`60k->120k`) and `cancelCltv` (`auto:true`, `lockTime=deadline`). Both `fill` and `refund` `checkpoints[0]` spend parent `partial.arkTx.id:1` (mirrored in [tests](tests#L84-L94)). Proves offline construction and local derivation parity only—not signing, VM execution, or operator acceptance.
+
+**Pilot Blockers (Supplied Changes)**
+Full/partial ceil pro-rata accounting matches contract across 4 rails, except:
+- **High** [order](order#L245-L247), [order](order#L341-L343): Overfunded `BTC->Asset` clamps `userOutSats` to `CARRIER_SATS`, breaking balance on `1..329` excess sats. Fix: use `CARRIER_SATS+excess` when `give.kind==="btc"`.
+- **Medium** [quote](quote#L152-L160), [quote](quote#L227-L263): Malformed wire throws raw errors; L247 falls back `deadline??valid_until`. Fix: strict decimal/kind validation, require CLTV-range `deadline`, wrap `bindOrderIntent` in `VerificationError`.
+- **Medium** [order](order#L250-L255), [order](order#L400-L428): Unvalidated `takerChangeOutputs`/`takerReceiveCarrierSats` and `buildOrderCancel` coin/assets. Fix: enforce dust/positive bounds and require `give` asset on cancel.
+
+**Coverage & Live Work**
+- **Denied reads:** None (all 6 read in full).
+- **Missing coverage:** [spend](spend#L1-L72) omits `buildOffchainTx`/compiler/signing; no `verifyOrderQuote` or SDK-to-VM tests; [vm](vm#L162-L241) skips `cancelCltv`, asset/pre-deadline cancel, FoK, and `>2^63` BigNum (`8e18<2^63`).
+- **Live/future:** Operator submit, signing, indexer/funding checks, batch settlement, `reboard` SDK.

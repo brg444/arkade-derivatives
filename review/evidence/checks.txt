@@ -1,0 +1,71 @@
+e937232a1760b15572cf73542e980cb66d8fe3dc
+v22.21.1
+10.33.3
+Go launcher 1.27.2 darwin/arm64
+Go VM 1.27.3 and 1.27.4, release signer 1.27.4
+pnpm install --frozen-lockfile --ignore-scripts
+ok artifacts/option_intent.artifact.json
+ok artifacts/option_vault.artifact.json
+ok artifacts/series_genesis_vault.artifact.json
+ok artifacts/series_mint.artifact.json
+ok artifacts/series_vault.artifact.json
+ok artifacts/series_open_intent.artifact.json
+ok artifacts/series_exit_intent.artifact.json
+ok artifacts/order_intent.artifact.json
+ok go/primitives_harness.artifact.json
+ok src/artifacts.generated.ts
+packages/contracts build: Done
+packages/pricing build: Done
+packages/sdk build: Done
+packages/infra build: Done
+packages/contracts typecheck: Done
+packages/pricing typecheck: Done
+packages/sdk typecheck: Done
+packages/infra typecheck: Done
+pnpm check:browser passed
+packages/contracts test: # pass 1
+packages/contracts test: # fail 0
+packages/pricing test: # pass 12
+packages/pricing test: # fail 0
+packages/sdk test: # pass 32
+packages/sdk test: # fail 0
+packages/infra test: # pass 11
+packages/infra test: # fail 0
+--- PASS: TestAudit_ReboardC1AndCanonicalization (0.01s)
+--- PASS: TestAudit_BilateralKinds1To6Extremes (0.02s)
+--- PASS: TestAudit_OptionIntentRejectsSubdustChangeL3 (0.00s)
+--- PASS: TestAudit_SeriesVaultSubdustRemainderSolvencyL2 (0.00s)
+--- PASS: TestPhase3_ReboardWithTrailingFeeInput (0.00s)
+--- PASS: TestBilateralOptionIntentAndVaultNativeArkd (0.02s)
+--- PASS: TestGoldenNativeTaprootParity (0.01s)
+--- PASS: TestPrimitivesOrderIntentNativeVM (0.01s)
+--- PASS: TestPrimitivesLibrariesNativeVM (0.02s)
+--- PASS: TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem (0.03s)
+16 trees 54 signed PSBTs
+294 sighashes 74 leaves
+go: upgraded github.com/arkade-os/emulator/pkg/arkade v0.2.0 => v0.2.2
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.430s
+    math_test.go:47: matches 352
+    math_test.go:47: matches 176
+    math_test.go:47: matches 660
+e937232 Distinguish DIA and fixing signatures and add focused settlement checks
+8af44be Check primary and backup settlement builder witnesses with both recorded signers
+718b8ef Balance short redemption dust and test both DIA keys and high-S rejection in SeriesVault
+683638d Label offline evidence, assert solver scripts and map all eight contract entry points
+f82b692 Give maintainers a focused spend trace and compatibility references
+ae6d4fb Exercise both offline paths and browser APIs in CI
+9687f71 Share fill accounting and oracle selection, isolate finalized receipts and group tests by behavior
+960d38a Apply timestamp locktime bounds to direct order bindings
+33db9d2 Derive artifact names once and share the series fraction before independent rounding
+fc56103 Validate firm quote fields and payment outputs while preserving refund access
+930c7ea Trace verified OrderIntent partial fill and both remainder spends in a runnable example
+a8342e1 Enforce OrderIntent funding, payment bounds and asset conservation before building
+87a9cc3 Trace OrderIntent from local quote verification through the checkpoint
+9877312 Keep trusted DIA fallback and persist oracle conflict locks across restarts
+c025385 Use the release modules read-only and document signer coverage
+e0a3a61 Exercise DIA rejection through each public settlement builder
+a678b24 Match DIA verification to the VM and reject mismatched settlement keys
+66ca598 Add frozen contract, browser, VM and arkd v0.9.27 signer checks
+
+Patch applied to 90bbf11 in an isolated index. Reconstructed Git tree matches HEAD.
+66132cd8c24196ac05efd839af2946009e3fdc37

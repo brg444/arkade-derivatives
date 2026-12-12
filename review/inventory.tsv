@@ -1,0 +1,78 @@
+path	lines	exports	tests	review_action
+.github/workflows/ci.yml	45	0	0	preserve
+packages/contracts/ark/dia_csfs.ark	76	0	0	freeze bytecode
+packages/contracts/ark/option_intent.ark	125	0	0	freeze bytecode
+packages/contracts/ark/option_vault.ark	173	0	0	freeze bytecode
+packages/contracts/ark/payoffs.ark	142	0	0	freeze bytecode
+packages/contracts/ark/primitives/covenant_guards.ark	65	0	0	freeze bytecode
+packages/contracts/ark/primitives/linear_vault.ark	103	0	0	freeze bytecode
+packages/contracts/ark/primitives/margin_math.ark	106	0	0	freeze bytecode
+packages/contracts/ark/primitives/oracle_stream.ark	196	0	0	freeze bytecode
+packages/contracts/ark/primitives/order_intent.ark	235	0	0	freeze bytecode
+packages/contracts/ark/primitives/state_packet.ark	149	0	0	freeze bytecode
+packages/contracts/ark/series_exit_intent.ark	55	0	0	freeze bytecode
+packages/contracts/ark/series_genesis_vault.ark	32	0	0	freeze bytecode
+packages/contracts/ark/series_mint.ark	82	0	0	freeze bytecode
+packages/contracts/ark/series_open_intent.ark	107	0	0	freeze bytecode
+packages/contracts/ark/series_payoffs.ark	101	0	0	freeze bytecode
+packages/contracts/ark/series_vault.ark	191	0	0	freeze bytecode
+packages/contracts/go/audit_regression_test.go	437	0	5	name by behavior
+packages/contracts/go/bilateral_test.go	230	0	1	name by behavior
+packages/contracts/go/dia_test.go	33	0	0	name by behavior
+packages/contracts/go/golden_parity_test.go	255	0	1	name by behavior
+packages/contracts/go/helpers_test.go	382	0	0	name by behavior
+packages/contracts/go/primitives_harness.ark	177	0	0	preserve
+packages/contracts/go/primitives_test.go	681	0	2	name by behavior
+packages/contracts/go/series_test.go	374	0	1	name by behavior
+packages/contracts/scripts/compile.mjs	149	0	0	consolidate
+packages/contracts/src/index.test.ts	55	0	1	name by behavior
+packages/contracts/src/index.ts	35	4	0	preserve
+packages/infra/src/alerts.ts	80	3	0	preserve
+packages/infra/src/deribit-feed.ts	115	3	0	preserve
+packages/infra/src/dia.test.ts	79	0	2	name by behavior
+packages/infra/src/index.ts	9	9	0	preserve
+packages/infra/src/infra.test.ts	932	0	6	split by behavior
+packages/infra/src/keeper/renewal.ts	722	16	0	consolidate
+packages/infra/src/mainnet-guards.ts	153	2	0	preserve
+packages/infra/src/network.ts	190	14	0	preserve
+packages/infra/src/oracle/dia-rpc.ts	86	2	0	preserve
+packages/infra/src/oracle/quorum.ts	195	6	0	preserve
+packages/infra/src/oracle/service.ts	711	5	0	consolidate
+packages/infra/src/oracle/store.ts	362	9	0	preserve
+packages/pricing/src/black76.ts	552	23	0	preserve
+packages/pricing/src/constants.ts	15	11	0	preserve
+packages/pricing/src/greeks.ts	405	5	0	preserve
+packages/pricing/src/index.ts	9	9	0	preserve
+packages/pricing/src/kinds.ts	117	21	0	preserve
+packages/pricing/src/margin.ts	131	10	0	consolidate
+packages/pricing/src/payoffs.ts	392	18	0	consolidate
+packages/pricing/src/pricing.test.ts	682	0	11	split by behavior
+packages/pricing/src/ranking.ts	225	9	0	preserve
+packages/pricing/src/series-pricing.ts	549	10	0	preserve
+packages/pricing/src/surface.ts	309	11	0	preserve
+packages/sdk/scripts/signer-vectors.mjs	338	0	0	preserve
+packages/sdk/src/api/index.ts	404	14	0	document boundary
+packages/sdk/src/bilateral/contracts.ts	246	3	0	preserve
+packages/sdk/src/bilateral/tx.ts	336	12	0	preserve
+packages/sdk/src/constants.ts	82	31	0	preserve
+packages/sdk/src/dia.test.ts	37	0	0	name by behavior
+packages/sdk/src/dia.ts	295	24	0	preserve
+packages/sdk/src/hex.ts	135	12	0	preserve
+packages/sdk/src/index.ts	16	16	0	preserve
+packages/sdk/src/native.ts	635	22	0	document boundary
+packages/sdk/src/primitives/oracle.ts	113	7	0	preserve
+packages/sdk/src/primitives/order-intent.ts	378	10	0	consolidate
+packages/sdk/src/primitives/state-packet.ts	196	15	0	preserve
+packages/sdk/src/resolve-dia-key.ts	18	1	0	preserve
+packages/sdk/src/sdk.test.ts	2412	0	9	split by behavior
+packages/sdk/src/series/audit.ts	344	5	0	document boundary
+packages/sdk/src/series/contracts.ts	411	13	0	preserve
+packages/sdk/src/series/id.ts	94	6	0	preserve
+packages/sdk/src/series/tx.ts	745	15	0	preserve
+packages/sdk/src/series/verify.ts	854	14	0	document boundary
+packages/sdk/src/sighash.ts	337	8	0	document boundary
+scripts/arkd/parity_test.go	272	0	1	name by behavior
+scripts/arkd/test.sh	22	1	0	preserve
+scripts/check-artifacts.mjs	12	0	0	preserve
+scripts/check-browser.mjs	46	0	0	preserve
+scripts/test-emulator-next.sh	8	0	0	preserve

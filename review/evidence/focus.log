@@ -1,0 +1,78 @@
+TAP version 13
+# Subtest: settlement accepts only the matching low-S signature for DIA key 0
+ok 1 - settlement accepts only the matching low-S signature for DIA key 0
+  ---
+  duration_ms: 40.074
+  type: 'test'
+  ...
+# Subtest: settlement accepts only the matching low-S signature for DIA key 1
+ok 2 - settlement accepts only the matching low-S signature for DIA key 1
+  ---
+  duration_ms: 34.871708
+  type: 'test'
+  ...
+# Subtest: primary and backup settlements encode the signed price for DIA key 0
+ok 3 - primary and backup settlements encode the signed price for DIA key 0
+  ---
+  duration_ms: 76.880792
+  type: 'test'
+  ...
+# Subtest: primary and backup settlements encode the signed price for DIA key 1
+ok 4 - primary and backup settlements encode the signed price for DIA key 1
+  ---
+  duration_ms: 56.21675
+  type: 'test'
+  ...
+# Subtest: cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts
+ok 5 - cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts
+  ---
+  duration_ms: 66.60525
+  type: 'test'
+  ...
+# Subtest: native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence
+ok 6 - native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence
+  ---
+  duration_ms: 103.881209
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 614.536292
+PASS
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.390s
+TAP version 13
+# Subtest: genesis audit requires burn, distinct lane spends and live control holders
+ok 1 - genesis audit requires burn, distinct lane spends and live control holders
+  ---
+  duration_ms: 74.758333
+  type: 'test'
+  ...
+# Subtest: borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, burn, merge, and genesis bind signing
+ok 2 - borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, burn, merge, and genesis bind signing
+  ---
+  duration_ms: 265.866709
+  type: 'test'
+  ...
+# Subtest: wallet checks payout scripts, mainnet pins and Satora bindings
+ok 3 - wallet checks payout scripts, mainnet pins and Satora bindings
+  ---
+  duration_ms: 89.240083
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 502.188916
+PASS
+ok  	github.com/arkade-os/arkade-derivatives/packages/contracts/go	0.263s
