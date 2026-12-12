@@ -22,23 +22,23 @@ function open(path) {
 
 // Close the store after finalization and before querying the indexer. Reopen
 // it and use only the recorded proof and indexed coins to resume.
-export async function renewVault({ series, operator, indexer, keeper, firstVault }) {
+export async function renewVault({ series, operator, indexer, keeper, firstVault, network, dir }) {
   const candidates = [{
-    seriesId: series.assetIds.controlAssetId, symbol: "regtest-call", kind: "vault",
+    seriesId: series.assetIds.controlAssetId, symbol: network + "-call", kind: "vault",
     outpointKey: firstVault.txid + ":" + firstVault.vout, expiresAt: firstVault.expiresAt,
     leg: { script: series.vaultScript, coin: firstVault },
   }];
-  const dir = mkdtempSync(join(tmpdir(), "derivatives-regtest-"));
-  const path = join(dir, "registrations.sqlite");
+  const folder = dir ?? mkdtempSync(join(tmpdir(), "derivatives-regtest-"));
+  const path = join(folder, "registrations.sqlite");
   let store = open(path);
   try {
     const runner = new SeriesRenewalKeeper({
-      network: "regtest", auth: { kind: "keeper", keeperIdx: 0, signer: keeper },
+      network, auth: { kind: "keeper", keeperIdx: 0, signer: keeper },
     });
     const result = await runner.runCycle({
       candidates,
       submit: createArkadeRenewalSubmitter({
-        arkProvider: operator, network: "regtest", registrations: store.registrations,
+        arkProvider: operator, network, registrations: store.registrations,
       }),
     });
     assert.equal(result.renewed, 1, runner.allStatuses()[0]?.lastError);
@@ -62,6 +62,6 @@ export async function renewVault({ series, operator, indexer, keeper, firstVault
     throw Error("replacement still pending");
   } finally {
     if (store.db.isOpen) store.db.close();
-    rmSync(dir, { recursive: true, force: true });
+    if (!dir) rmSync(folder, { recursive: true, force: true });
   }
 }

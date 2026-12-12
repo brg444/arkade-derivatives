@@ -31,4 +31,4 @@ if [[ $(regtest rpc listwallets | tr -d '[:space:]') == '["default"]' ]]; then
   regtest rpc loadwallet default true
 fi
 start_profile ark
-node examples/series-trade/regtest.mjs
+node examples/series-trade/trade.mjs regtest

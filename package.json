@@ -15,6 +15,7 @@
     "test": "pnpm -r test",
     "test:regtest": "bash scripts/regtest/run.sh",
     "example:mutinynet": "node examples/series-trade/mutinynet.mjs",
+    "test:mutinynet": "node examples/series-trade/trade.mjs mutinynet",
     "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
     "check:browser": "node --conditions=browser scripts/check-browser.mjs",
     "test:signer": "bash scripts/arkd/test.sh",

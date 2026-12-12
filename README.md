@@ -2,7 +2,7 @@
 
 Product-neutral Bitcoin financial contracts, pricing, independent client-side verification, and oracle/renewal infrastructure built on Arkade Script (`pragma arkade ^0.2.0`, targeting native `arkd >= 0.9.27`). A writer and a holder can lock Bitcoin in a bilateral vault, or an issuer can pool Bitcoin and mint fungible long and short tokens that trade independently against Bitcoin or an Arkade asset.
 
-> **Review status:** Deterministic compilation, Go VM execution, browser-safety checks, and `arkd v0.9.27` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Selected Operator flows also ran on an isolated `arkd v0.9.27` regtest deployment prior to the final TypeScript refactors. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
+> **Review status:** Deterministic compilation, Go VM execution, browser-safety checks, and `arkd v0.9.27` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. The funded example ran on an isolated `arkd v0.9.27` regtest deployment and on Mutinynet. It exercises a matched burn before expiry. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
 
 [Quick start](#five-minute-quick-start) · [Packages](#packages) · [Instruments](#financial-instruments) · [Six primitives](#composable-low-level-primitives) · [Security & trust](#security-and-trust-model) · [TypeScript](#typescript-usage) · [Verification](#verification)
 
@@ -26,7 +26,7 @@ Both examples run offline with synthetic inputs and submit nothing to an Operato
 
 For a funded exercise, [run the two-wallet regtest](CONTRIBUTING.md#two-wallet-regtest). Alice opens a series, Bob funds the advance, and the keeper renews the vault. After reopening the SDK database, Bob buys Alice’s long tokens and burns both sides to release the Bitcoin.
 
-For a read-only preview, run `pnpm example:mutinynet`. It checks the Mutinynet Operator and a signed DIA observation, prices a synthetic series and rejects a quote for the wrong token. The preview has no funded market or settlement.
+For a read-only preview, run `pnpm example:mutinynet`. It checks the Mutinynet Operator and a signed DIA observation, prices a synthetic series and rejects a quote for the wrong token. The separate [funded Mutinynet test](CONTRIBUTING.md#funded-mutinynet-test) uses dedicated test coins for issuance, renewal, transfer and redemption.
 
 ---
 

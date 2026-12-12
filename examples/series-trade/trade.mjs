@@ -1,8 +1,9 @@
-// Exercises the published SDK against a disposable upstream regtest Operator.
+// Exercise the same lifecycle on local regtest or with dedicated Mutinynet test coins.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { splitTestCoins, testRun } from "./funding.mjs";
 import { renewVault } from "./renew.mjs";
-import { randomBytes } from "node:crypto";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import {
   CSVMultisigTapscript, RestIndexerProvider, RestOperatorProvider, SingleKey,
@@ -16,40 +17,58 @@ import {
   submitNativeOffchain, verifySeriesLive, xOnly,
 } from "@arkade-os/derivatives-sdk";
 
-assert.match(process.env.DOCKER_CONTEXT ?? "", /^colima-deriv-ci-\d+$/);
-const url = "http://127.0.0.1:7070";
+const network = process.argv[2];
+assert.ok(network === "regtest" || network === "mutinynet");
+const local = network === "regtest";
+if (local) assert.match(process.env.DOCKER_CONTEXT ?? "", /^colima-deriv-ci-\d+$/);
+const url = local ? "http://127.0.0.1:7070" : "https://mutinynet.arkade.sh";
 const operator = new RestOperatorProvider(url);
 const indexer = new RestIndexerProvider(url);
 const info = await operator.getInfo();
-assert.equal(info.network, "regtest");
-assert.equal(info.version, "v0.9.27");
+assert.equal(info.network, network);
+if (local) assert.equal(info.version, "v0.9.27");
+else {
+  assert.equal(info.signerPubkey, "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a");
+  assert.equal(info.unilateralExitDelay, 2048n);
+  assert.equal(info.fees.txFeeRate, "0");
+  assert.equal(info.dust, 330n);
+  // Inside the three-day renewal window this policy charges zero.
+  assert.deepEqual(info.fees.intentFee, {
+    offchainInput: "inputType == 'vtxo' && expiry - now() > 518656.0 ? amount * 0.002 : 0.0",
+    offchainOutput: "0.0", onchainInput: "0.0", onchainOutput: "0.0",
+  });
+}
+const run = testRun(network);
+const record = (...args) => {
+  if (run.dir) appendFileSync(join(run.dir, "trade.log"), args.join(" ") + "\n", { mode: 0o600 });
+};
+const qty = local ? 100_000n : 10_000n;
+const advance = qty / 10n;
+const bid = local ? 16_417n : 1_642n;
+const minRunway = local ? 3600 : 86400;
 const checkpoint = CSVMultisigTapscript.decode(hexToBytes(info.checkpointTapscript));
 const operatorKey = xOnly(hexToBytes(info.signerPubkey));
-const hrp = networks.regtest.hrp;
+const hrp = networks[network].hrp;
 const exitDelay = BigInt(info.unilateralExitDelay);
 const binding = { operatorKey, hrp, exitDelay, singleOperatorKey: true };
 const now = () => Math.floor(Date.now() / 1000);
 
-async function wallet() {
-  const identity = SingleKey.fromHex(randomBytes(32).toString("hex"));
+async function wallet(label) {
+  const identity = SingleKey.fromHex(bytesToHex(run.key(label)));
   const userPk = await identity.xOnlyPublicKey();
   const script = payoutVtxo(userPk, operatorKey, exitDelay);
   const spend = coin => ({
     coin, expiresAt: coin.expiresAt, tapTree: script.encode(), tapLeafScript: script.forfeit(),
   });
   async function send(built) {
+    record("submitting", label, built.arkTx.id);
     return (await submitNativeOffchain(built, operator, identity)).txid;
   }
-  async function fund(amount, destination = script.pkScript) {
-    const address = script.address(hrp, operatorKey).encode();
-    execFileSync("docker", ["exec", "arkd", "ark", "send", "--to", address,
-      "--amount", String(amount), "--password", "secret"], { stdio: "pipe" });
-    const coin = await find(script.pkScript, v => BigInt(v.value) === amount && !v.assets?.length);
-    if (destination === script.pkScript) return coin;
-    const id = await send(buildCovenantTx([spend(coin)], [{ script: destination, amount }], [], checkpoint));
+  async function lock(coin, destination) {
+    const id = await send(buildCovenantTx([spend(coin)], [{ script: destination, amount: coin.value }], [], checkpoint));
     return at(destination, id, 0);
   }
-  return { userPk, pk: script.pkScript, send, spend, fund };
+  return { userPk, pk: script.pkScript, send, spend, lock };
 }
 
 async function transaction(id) {
@@ -86,32 +105,44 @@ async function getLiveControlHolders(id) {
   const result = await fetch(url + "/v1/indexer/vtxos?asset_ids=" + id + "&spendable_only=true");
   assert.ok(result.ok);
   const { page, vtxos } = await result.json();
-  assert.equal(page.total, 1, "incomplete control holder set");
+  assert.equal(Number(page.total), 1, "incomplete control holder set");
+  assert.equal(vtxos.length, 1);
   return vtxos.map(v => {
     assert.equal(v.isSpent, false);
     return { ...v.outpoint, pkScriptHex: v.script, amount: BigInt(v.assets.find(a => a.assetId === id).amount) };
   });
 }
 
-const alice = await wallet();
-const bob = await wallet();
+const alice = await wallet("alice");
+const bob = await wallet("bob");
 assert.notDeepEqual(alice.userPk, bob.userPk);
-const publisher = randomBytes(32);
+const publisher = run.key("publisher");
 const genesisVault = bindSeriesGenesisVault({ ...binding, publisherPk: schnorr.getPublicKey(publisher) });
-const seed = await bob.fund(10_000n);
+const funding = await splitTestCoins({
+  operator, indexer, run, network, minRunway,
+  outputs: [
+    { script: bob.pk, amount: 660n }, { script: alice.pk, amount: qty + 330n },
+    { script: bob.pk, amount: advance + 330n }, { script: bob.pk, amount: bid },
+  ],
+});
+record("funding", funding.arkTxid);
+const seed = await at(bob.pk, funding.arkTxid, 0);
 const genesis = buildSeriesGenesisOutputs({
   genesisVaultPkScript: genesisVault.pkScript, publisherPkScript: bob.pk, laneCount: 1, totalInputSats: seed.value,
 });
 const genesisTxid = await bob.send(buildCovenantTx(
   [bob.spend(seed)], genesis.outputs.slice(0, -1), [genesis.packet], checkpoint,
 ));
-const keeper = randomBytes(32);
-const publicKey = () => schnorr.getPublicKey(randomBytes(32));
+const keeper = run.key("keeper");
+const publicKey = label => schnorr.getPublicKey(run.key(label));
+const expiry = BigInt(Math.ceil((now() + 3600) / 300) * 300);
+record("genesis", genesisTxid, "expiry", expiry);
 const series = bindSeries({
   ...binding, genesisTxid, kind: 0, strike1: 5_000_000n, strike2: 7_000_000n,
-  expiry: BigInt(Math.ceil((now() + 3600) / 300) * 300),
-  oraclePk: publicKey(), oracleBPk: publicKey(), oracleCPk: publicKey(),
-  backupPkA: publicKey(), backupPkB: publicKey(), keeperPkA: schnorr.getPublicKey(keeper), keeperPkB: publicKey(),
+  expiry,
+  oraclePk: publicKey("oracle-a"), oracleBPk: publicKey("oracle-b"), oracleCPk: publicKey("oracle-c"),
+  backupPkA: publicKey("backup-a"), backupPkB: publicKey("backup-b"),
+  keeperPkA: schnorr.getPublicKey(keeper), keeperPkB: publicKey("keeper-b"),
 });
 const { controlAssetId, longAssetId, shortAssetId } = series.assetIds;
 const placeholder = await at(bob.pk, genesisTxid, 1);
@@ -136,17 +167,17 @@ assert.ok(audit.ok && !audit.structuralOnly, audit.errors.join(", "));
 console.log("Verified genesis, placeholder burn and mint authority", genesisTxid);
 
 // Alice supplies Bitcoin. Bob pays the advance and takes the short side.
-const qty = 100_000n;
-const advance = 10_000n;
 const openIntent = bindSeriesOpenIntent({
   ...binding, userPk: alice.userPk, series, collateral: qty,
   deadline: BigInt(now() + 300), payoutAmount: advance,
 });
-const intentCoin = await alice.fund(openIntent.requiredFundingSats, openIntent.intentPkScript);
+assert.equal(openIntent.requiredFundingSats, qty + 330n);
+record("open deadline", openIntent.deadline);
+const intentCoin = await alice.lock(await at(alice.pk, funding.arkTxid, 1), openIntent.intentPkScript);
 const openId = await bob.send(buildSeriesAtomicOpen({
   series, controlAssetId, mintLaneCoin, openIntent, intentCoin, checkpoint,
-  mmSpends: [bob.spend(await bob.fund(advance + 330n))], mmShortPkScript: bob.pk,
-  minCoinRunwaySec: 3600, // The disposable Operator uses short batches.
+  mmSpends: [bob.spend(await at(bob.pk, funding.arkTxid, 2))], mmShortPkScript: bob.pk,
+  minCoinRunwaySec: minRunway,
 }));
 const firstVault = await at(series.vaultPkScript, openId, 1);
 const long = await at(alice.pk, openId, 3);
@@ -162,18 +193,18 @@ token(long, longAssetId);
 token(short, shortAssetId);
 console.log("Verified both token balances and advance", openId);
 
-const replacement = await renewVault({ series, operator, indexer, keeper, firstVault });
+const replacement = await renewVault({ series, operator, indexer, keeper, firstVault, network, dir: run.dir });
 const vaultCoin = await find(series.vaultPkScript, v => v.txid + ":" + v.vout === replacement);
 assert.equal(vaultCoin.value, qty);
 assert.ok(vaultCoin.expiresAt > firstVault.expiresAt);
 
 // Bob bids for Alice's long. Only Alice signs the fill.
-const bid = 16_417n;
 const order = bindOrderIntent({
   ...binding, userPk: bob.userPk, give: { kind: "btc", amount: bid },
   want: { kind: "asset", assetId: longAssetId, amount: qty }, deadline: BigInt(now() + 300),
 });
-const orderCoin = await bob.fund(bid, order.orderPkScript);
+record("order deadline", order.deadline);
+const orderCoin = await bob.lock(await at(bob.pk, funding.arkTxid, 3), order.orderPkScript);
 const fillId = await alice.send(buildOrderFill({
   order, orderCoin, checkpoint, takerSpends: [alice.spend(long)], takerReceivePkScript: alice.pk,
   takerWantAssetInputs: [{ takerSpendIndex: 0, amount: qty }],
@@ -192,3 +223,27 @@ const released = await at(bob.pk, burnId, 0);
 assert.equal(released.value, qty + bought.value + short.value);
 assert.equal(released.assets?.length ?? 0, 0);
 console.log("Verified matched burn and returned Bitcoin including carriers", burnId, released.value);
+
+// Return every ordinary output to the original test wallet. Only the control
+// asset carrier remains committed to the mint lane.
+let returned = 0n;
+for (const [owner, coins] of [
+  [alice, [await at(alice.pk, openId, 2), await at(alice.pk, fillId, 1)]],
+  [bob, [await at(bob.pk, placeholderBurnTxid, 0), released]],
+]) {
+  assert.ok(coins.every(coin => !coin.assets?.length));
+  const amount = coins.reduce((total, c) => total + c.value, 0n);
+  const id = await owner.send(buildCovenantTx(coins.map(owner.spend), [{ script: funding.script, amount }], [], checkpoint));
+  const refund = await at(funding.script, id, 0);
+  assert.equal(refund.value, amount);
+  assert.ok(!refund.assets?.length);
+  returned += amount;
+  console.log("Verified test wallet return", id, amount);
+}
+const lane = await at(series.mintPkScript, openId, 0);
+assert.equal(lane.value, 330n);
+assert.equal(lane.assets.length, 1);
+assert.equal(lane.assets[0].assetId, controlAssetId);
+assert.equal(BigInt(lane.assets[0].amount), 1n);
+assert.equal(returned + lane.value, funding.budget);
+console.log("Verified total returned", returned, "mint lane carrier", lane.value);
