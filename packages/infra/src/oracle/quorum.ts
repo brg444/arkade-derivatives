@@ -1,12 +1,13 @@
 import {
-  btcUsdFixDigest,
+  verifyOracleFixingSig,
+  FIX_GRID_S,
   bytesToHex,
   centsOf,
   DIA_PUBKEYS,
   diaKeyIndex,
   FIX_EXPIRY_LAG,
 } from "@arkade-os/derivatives-sdk";
-import { schnorr } from "@noble/curves/secp256k1.js";
+import { PRICE_MAX } from "@arkade-os/derivatives-pricing";
 
 export type OracleFixing = {
   expiry: number;
@@ -59,7 +60,7 @@ export function parseOracleFixing(
   const oracleSig = hexBytes(root.oracleSig, 64);
   const oraclePk = hexBytes(root.oraclePk, 32);
   if (
-    expiry == null
+    expiry == null || expiry % Number(FIX_GRID_S) !== 0
     || (expectedExpiry !== undefined && expiry !== expectedExpiry)
     || time == null
     || intentExpiry == null
@@ -81,9 +82,9 @@ export function parseOracleFixing(
   } catch {
     return null;
   }
+  if (cents > PRICE_MAX) return null;
   if (diaKeyIndex({ price, time, nonce, intentExpiry, sig }, diaKeys) < 0) return null;
-  const digest = btcUsdFixDigest({ expiry: BigInt(expiry), cents, time: BigInt(time) });
-  if (!schnorr.verify(oracleSig, digest, oraclePk)) return null;
+  if (!verifyOracleFixingSig({ oraclePk, oracleSig, expiry: BigInt(expiry), cents, time: BigInt(time) })) return null;
   return { expiry, cents, price, time, nonce, intentExpiry, sig, oracleSig, oraclePk, oraclePkHex };
 }
 
@@ -94,14 +95,20 @@ export async function fetchOracleFixing(
   expectedOraclePkHex?: string,
   opts?: { signal?: AbortSignal; diaKeys?: readonly Uint8Array[]; fetchFn?: typeof fetch },
 ): Promise<{ status: number; fixing: OracleFixing | null; invalidSignature?: boolean; error?: string }> {
-  const endpoint = urlOrOrigin.includes("/fixing")
-    ? `${urlOrOrigin}${urlOrOrigin.includes("?") ? "&" : "?"}expiry=${expiry}`
-    : `${urlOrOrigin.replace(/\/+$/, "")}/api/fixing?expiry=${expiry}`;
+  const url = new URL(urlOrOrigin);
+  const fragmentKey = url.hash.slice(1).toLowerCase();
+  if (fragmentKey && expectedOraclePkHex && fragmentKey !== expectedOraclePkHex.trim().toLowerCase()) {
+    throw new Error("conflicting oracle key pins");
+  }
+  url.hash = "";
+  if (!url.pathname.endsWith("/fixing")) url.pathname = url.pathname.replace(/\/$/, "") + "/api/fixing";
+  url.searchParams.set("expiry", String(expiry));
+  const endpoint = url.toString();
   const fetchFn = opts?.fetchFn ?? fetch;
   const res = await fetchFn(endpoint, { signal: opts?.signal });
   const raw = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) return { status: res.status, fixing: null, error: raw?.error ?? `oracle fixing ${res.status}` };
-  const fixing = parseOracleFixing(raw, expectedOraclePkHex, opts?.diaKeys, expiry);
+  const fixing = parseOracleFixing(raw, expectedOraclePkHex || fragmentKey, opts?.diaKeys, expiry);
   if (!fixing) return { status: 502, fixing: null, invalidSignature: true, error: "invalid fixing signature or expiry mismatch" };
   return { status: 200, fixing };
 }

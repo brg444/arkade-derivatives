@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +45,24 @@ test("only RPC decoding canonicalizes S and keeps unpinned head fallback", async
   assert.equal(replies.length, 0);
 });
 
+test("Lasernet logs use four topics and carry the signer in the second data word", async () => {
+  const [pinned, foreign] = JSON.parse(readFileSync(new URL("../testdata/lasernet.json", import.meta.url), "utf8"));
+  assert.equal(pinned.topics.length, 4);
+  assert.equal(pinned.data.length, 130);
+  const expected = decodeIntent(pinned.intent);
+  assert.ok(intentSigned(expected));
+  assert.equal(intentSigned(decodeIntent(foreign.intent)), false);
+  for (const head of [foreign.intent, "0x00"]) {
+    const replies = [head, foreign.blockNumber, [pinned, foreign, { ...pinned, data: pinned.data.toUpperCase() }],
+      "0x", pinned.intent];
+    const result = await fetchPinnedDiaIntent({
+      fetchFn: async () => Response.json({ result: replies.shift() }),
+    });
+    assert.deepEqual(result, expected);
+    assert.equal(replies.length, 0);
+  }
+});
+
 test("a persisted high-S observation cannot be signed, served or replace a committed fixing", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-"));
   const options = { dataDir, oracleKey: new Uint8Array(32).fill(5), diaKeys: [feed.key],
@@ -65,13 +85,14 @@ test("a persisted high-S observation cannot be signed, served or replace a commi
   } finally {
     await oracle.close();
   }
-  const old = await openOracleStore(dataDir);
-  old.insertFixing({ ...row, expiry: expiry + 300, oracleSig: "00".repeat(64) });
+  // Simulate a pre-upgrade row. Change only S and keep the genuine oracle signature.
+  const old = new DatabaseSync(path.join(dataDir, "oracle.sqlite"));
+  old.prepare("UPDATE fixings SET sig = ? WHERE expiry = ?").run(row.sig, expiry);
   old.close();
   const restarted = await createOracleService({ ...options, now: () => expiry + 500 });
   try {
-    await restarted.ingestIntent(feed.sign(6500000n, expiry + 301));
-    assert.equal((await fetch(restarted.url + "/api/fixing?expiry=" + (expiry + 300))).status, 409);
+    await restarted.ingestIntent(low);
+    assert.equal((await fetch(restarted.url + "/api/fixing?expiry=" + expiry)).status, 409);
   } finally {
     await restarted.close();
     await rm(dataDir, { recursive: true, force: true });

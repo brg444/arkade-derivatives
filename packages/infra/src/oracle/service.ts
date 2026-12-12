@@ -18,6 +18,7 @@ import { SingleKey } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import type { AlertWebhook } from "../alerts.js";
+import { openConflictLog } from "./conflicts.js";
 import { parseOracleFixing } from "./quorum.js";
 import {
   FIXING_GRACE_S,
@@ -210,7 +211,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
   const peers = normalizePeers(deps.peerOracles, oraclePkHex);
   const peerWaitS = peers.length > 0 ? Math.max(0, Math.floor(deps.peerWaitS ?? 0)) : 0;
   const peerTimeoutMs = Math.max(250, Math.floor(deps.peerTimeoutMs ?? 4_000));
-  const equivocationAlerts = new Map<number, EquivocationAlert>();
+  const equivocationAlerts = openConflictLog(store.file);
   const network = deps.network ?? "mutinynet";
 
   function requireAdmin(req: http.IncomingMessage) {
@@ -239,12 +240,13 @@ export async function createOracleService(deps: OracleServiceDeps) {
       network,
       pubkeys: oraclePkHex ? [oraclePkHex] : [],
       args: { domain: bytesToHex(FIX_DOMAIN), expiryLag: lagS, gridS, adminPk: oraclePkHex },
-      fixings: store.recentFixings(20).filter(verifiedSample).map(({ expiry, price, time }) => ({ expiry, price, time })),
+      fixings: store.recentFixings(20).filter(row => verifiedSample(row) && oraclePkHex &&
+        parseOracleFixing(formatFixing(row), oraclePkHex, diaKeys, row.expiry)).map(({ expiry, price, time }) => ({ expiry, price, time })),
       fixingCount: store.fixingCount(),
       samples: store.sampleCount(),
       latest: verifiedSample(latest) ? latest : null,
       peerCount: peers.length,
-      equivocationAlerts: [...equivocationAlerts.values()],
+      equivocationAlerts: equivocationAlerts.recent(),
     };
   }
 
@@ -266,7 +268,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     sample: { raw: string; time: number; nonce: string; intentExpiry: number; sig: string },
   ): boolean {
     if (!deps.oracleKey || !oraclePkHex) return false;
-    if (store.getFixing(expiryN)) return false;
+    if (equivocationAlerts.has(expiryN) || store.getFixing(expiryN)) return false;
     const cents = centsOf(BigInt(sample.raw));
     if (cents <= 0n || cents > PRICE_MAX) return false;
     const oracleSig = bytesToHex(
@@ -354,7 +356,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
   async function syncPeerFixings(extraExpiries: readonly number[] = []): Promise<number> {
     if (!deps.oracleKey || !oraclePkHex) return 0;
     if (peers.length === 0) return finalizeDue();
-    if (peerSyncInFlight) {
+    while (peerSyncInFlight) {
       if (extraExpiries.length === 0) return peerSyncInFlight;
       await peerSyncInFlight.catch(() => undefined);
     }
@@ -455,7 +457,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
                 time: f.time,
               })),
             };
-            equivocationAlerts.set(expiryN, alert);
+            equivocationAlerts.record(alert);
             deps.onEquivocationAlert?.(alert);
             void deps.alertWebhook?.send({
               id: `oracle_equivocation:${expiryN}`,
@@ -597,7 +599,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
       return response;
     }
     if (equivocationAlerts.has(expiryN)) throw new OracleHttpError(409, "peer equivocation detected");
-    if (!isWindowSettled(expiryN, current) || store.getWindowSamples(expiryN, lagS).find(verifiedSample)) {
+    if (!isFinalizeReady(expiryN, current) || store.getWindowSamples(expiryN, lagS).find(verifiedSample)) {
       throw new OracleHttpError(425, "waiting for close print");
     }
     throw new OracleHttpError(404, "no sample");
@@ -695,6 +697,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+      equivocationAlerts.close();
       store.close();
     },
   };

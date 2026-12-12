@@ -50,10 +50,25 @@ export async function fetchPinnedDiaIntent(opts?: {
   fetchFn?: typeof fetch;
 }): Promise<DiaIntent> {
   const keys = opts?.oraclePk ? [opts.oraclePk] : DIA_PUBKEYS;
-  const latest = await fetchLatestDiaIntent(opts);
-  if (diaKeyIndex(latest, keys) >= 0) return latest;
+  // Keep transport errors visible. A malformed observation cannot veto older valid prints.
+  const raw = await diaRpc("eth_call", [{ to: DIA_REGISTRY, data: latestIntentCall() }, "latest"], opts);
+  function pinned(value: unknown): DiaIntent | undefined {
+    if (typeof value !== "string") return;
+    try {
+      const intent = decodeIntent(value);
+      if (diaKeyIndex(intent, keys) >= 0) return intent;
+    } catch {
+      // A different registry entry may still be valid.
+    }
+  }
+  const latest = pinned(raw);
+  if (latest) return latest;
 
-  const head = Number(await diaRpc("eth_blockNumber", [], opts));
+  const block = await diaRpc("eth_blockNumber", [], opts);
+  if (typeof block !== "string" || !/^0x[0-9a-f]+$/i.test(block) || !Number.isSafeInteger(Number(block))) {
+    throw new Error("dia block number invalid");
+  }
+  const head = Number(block);
   const filter = intentRegisteredFilter();
   const logs = await diaRpc(
     "eth_getLogs",
@@ -72,15 +87,17 @@ export async function fetchPinnedDiaIntent(opts?: {
   const want = new Set(keys.map(ethAddressOf));
   for (let i = logs.length - 1; i >= 0; i--) {
     const log = logs[i] as { data?: string; topics?: string[] };
-    const data = (log.data ?? "").replace(/^0x/, "");
-    const signer = data.slice(64 + 24, 128);
+    // Lasernet indexes hash, symbol and price. Data holds timestamp then address.
+    if (!log || typeof log.data !== "string" || !Array.isArray(log.topics)) continue;
+    const data = log.data.toLowerCase().replace(/^0x/, "");
+    if (!/^[0-9a-f]{64}0{24}[0-9a-f]{40}$/.test(data)) continue;
+    const signer = data.slice(88);
     if (!want.has(signer)) continue;
     const hash = log.topics?.[1];
-    if (!hash) continue;
+    if (typeof hash !== "string" || !/^(0x)?[0-9a-fA-F]{64}$/.test(hash)) continue;
     const rawIntent = await diaRpc("eth_call", [{ to: DIA_REGISTRY, data: intentByHashCall(hash) }, "latest"], opts);
-    if (typeof rawIntent !== "string") continue;
-    const intent = decodeIntent(rawIntent);
-    if (diaKeyIndex(intent, keys) >= 0) return intent;
+    const intent = pinned(rawIntent);
+    if (intent) return intent;
   }
   throw new Error("no pinned DIA intent found");
 }

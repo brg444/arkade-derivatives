@@ -316,6 +316,16 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
     assert.equal(httpRes.status, 409, "follower C must refuse to sign and return HTTP 409");
   } finally {
     await followerC.close();
+    const restarted = await createOracleService({
+      dataDir: path.join(tmpDir, "c-split"), oracleKey: privC, diaKeys: [dia.key],
+      finalizeEveryMs: 0, now: () => now,
+    });
+    try {
+      assert.equal(restarted.finalizeDue(), 0);
+      assert.equal((await fetch(`${restarted.url}/api/fixing?expiry=${expirySplit}`)).status, 409);
+    } finally {
+      await restarted.close();
+    }
     await honestB.close();
     await new Promise<void>((r) => rogueServer.close(() => r()));
     await rm(tmpDir, { recursive: true, force: true });
