@@ -297,3 +297,11 @@ test("an incorrectly funded asset order refunds the actual assets unchanged", ()
     takerReceiveCarrierSats: 1n, takerSpends: [spend(1001n)], takerReceivePkScript: solver.pkScript,
   }), /receive carrier/);
 });
+
+test("direct bindings require timestamp locktimes that fit a transaction", () => {
+  const bind = (deadline: bigint) => bindOrderIntent({
+    ...params, deadline, give: { kind: "btc", amount: 500n }, want: { kind: "btc", amount: 600n },
+  });
+  for (const value of [499_999_999n, 0x1_0000_0000n]) assert.throws(() => bind(value), /CLTV/);
+  for (const value of [500_000_000n, 0xffff_ffffn]) assert.equal(bind(value).deadline, value);
+});

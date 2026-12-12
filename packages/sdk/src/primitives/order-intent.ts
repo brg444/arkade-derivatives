@@ -113,7 +113,9 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   if (allowPartial && params.want.kind === "btc" && params.want.amount * minFill <= DUST_SATS * params.give.amount) {
     throw new Error("minFill pro-rata Bitcoin payout must exceed dust so remainders are always fillable");
   }
-  if (params.deadline <= 0n) throw new Error(`deadline must be positive: ${params.deadline}`);
+  if (params.deadline < 500_000_000n || params.deadline > 0xffff_ffffn) {
+    throw new Error("order deadline must be a CLTV timestamp in seconds");
+  }
 
   const user = params.userPayoutKey
     ? directPayout(params.userPayoutKey)
