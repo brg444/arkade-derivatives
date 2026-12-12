@@ -9,7 +9,7 @@ import {
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import { CLOSE_DEADLINE_PACKET_TYPE } from "../constants.js";
-import { bin2num, centsOf, diaKeyIndex, num2bin } from "../dia.js";
+import { bin2num, centsOf, num2bin } from "../dia.js";
 import {
   buildCovenantTx,
   decodeWitness,
@@ -18,6 +18,7 @@ import {
   type DerivativeProgramScript,
   type SignedSpend,
 } from "../native.js";
+import { resolveDiaKey } from "../resolve-dia-key.js";
 import { calcArkadeTapSighash } from "../sighash.js";
 import type { BoundBilateralOption } from "./contracts.js";
 
@@ -37,18 +38,6 @@ export type OptionFixingInput = {
   /** 64-byte BIP-340 Schnorr signature over `btcUsdFixDigest`. */
   oracleSig: Uint8Array;
 };
-
-function resolveDiaKey(fixing: Omit<OptionFixingInput, "oracleSig">): bigint {
-  if (fixing.diaKey !== undefined) return fixing.diaKey;
-  const idx = diaKeyIndex({
-    price: fixing.price,
-    time: Number(fixing.time),
-    nonce: fixing.nonce,
-    intentExpiry: Number(fixing.intentExpiry),
-    sig: fixing.sig,
-  });
-  return idx >= 0 ? BigInt(idx) : 0n;
-}
 
 /** Build `OptionIntent.finalize` composing the user's intent coin (vin 0) with solver inputs (vin 1+). */
 export function buildOptionFill(input: {

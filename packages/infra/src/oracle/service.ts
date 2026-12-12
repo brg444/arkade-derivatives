@@ -25,6 +25,7 @@ import {
   openOracleStore,
   SAMPLE_HISTORY_S,
   type StoredFixing,
+  type StoredSample,
 } from "./store.js";
 
 const CSP = "default-src 'none'; frame-ancestors 'none'";
@@ -217,15 +218,31 @@ export async function createOracleService(deps: OracleServiceDeps) {
     if (!authorized(req.headers.authorization, deps.adminToken)) throw new OracleHttpError(401, "unauthorized");
   }
 
+  // Rows may predate strict low-S checks or a change of trusted feed keys.
+  function verifiedSample(row: StoredSample | null): row is Required<StoredSample> {
+    if (!row?.raw || !row.nonce || !row.sig || typeof row.intentExpiry !== "number") return false;
+    try {
+      const price = BigInt(row.raw);
+      const cents = centsOf(price);
+      return cents <= PRICE_MAX && cents.toString() === row.price && diaKeyIndex({
+        price, time: row.time, nonce: BigInt(row.nonce),
+        intentExpiry: row.intentExpiry, sig: hexToBytes(row.sig),
+      }, diaKeys) >= 0;
+    } catch {
+      return false;
+    }
+  }
+
   function status() {
+    const latest = store.latestSample();
     return {
       network,
       pubkeys: oraclePkHex ? [oraclePkHex] : [],
       args: { domain: bytesToHex(FIX_DOMAIN), expiryLag: lagS, gridS, adminPk: oraclePkHex },
-      fixings: store.recentFixings(20).map(({ expiry, price, time }) => ({ expiry, price, time })),
+      fixings: store.recentFixings(20).filter(verifiedSample).map(({ expiry, price, time }) => ({ expiry, price, time })),
       fixingCount: store.fixingCount(),
       samples: store.sampleCount(),
-      latest: store.latestSample(),
+      latest: verifiedSample(latest) ? latest : null,
       peerCount: peers.length,
       equivocationAlerts: [...equivocationAlerts.values()],
     };
@@ -235,7 +252,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     const closeEnd = expiryN + lagS;
     if (current < closeEnd) return false;
     if (current >= closeEnd + FIXING_GRACE_S) return true;
-    return store.hasSampleAfter(closeEnd);
+    return store.getSamples(closeEnd + 1, current, 64).some(verifiedSample);
   }
 
   function isFinalizeReady(expiryN: number, current: number): boolean {
@@ -277,7 +294,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     let finalized = 0;
     for (const expiryN of dueExpiries) {
       if (!isFinalizeReady(expiryN, current)) continue;
-      const chosen = store.chooseStrictSample(expiryN, lagS);
+      const chosen = store.getWindowSamples(expiryN, lagS).find(verifiedSample);
       if (!chosen || !chosen.raw || !chosen.sig || !chosen.nonce || typeof chosen.intentExpiry !== "number") continue;
       if (
         signAndStoreFixing(expiryN, {
@@ -457,7 +474,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
         // 3. Finalize strictly from our own deterministic canonical rule (`ORDER BY time ASC, nonce ASC`)
         //    over the union of cryptographically verified DIA prints once `peerWaitS` has elapsed (A05 fix).
         if (!isFinalizeReady(expiryN, current)) continue;
-        const chosen = store.chooseStrictSample(expiryN, lagS);
+        const chosen = store.getWindowSamples(expiryN, lagS).find(verifiedSample);
         if (chosen && chosen.raw && chosen.sig && chosen.nonce && typeof chosen.intentExpiry === "number") {
           if (
             signAndStoreFixing(expiryN, {
@@ -521,7 +538,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     const to = Number.isFinite(rawTo) ? rawTo : current;
     const limit = Math.min(200, Math.max(1, Number(query.get("limit") ?? "50") || 50));
     const signed = query.get("signed") === "1";
-    const rows = store.getSamples(from, to, limit).map((s) =>
+    const rows = store.getSamples(from, to, limit).filter(verifiedSample).map((s) =>
       signed && s.raw && s.nonce && typeof s.intentExpiry === "number" && s.sig
         ? { price: s.price, time: s.time, raw: s.raw, nonce: s.nonce, intentExpiry: s.intentExpiry, sig: s.sig }
         : { price: s.price, time: s.time },
@@ -549,7 +566,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     if (expiry <= 1800n || expiry % BigInt(gridS) !== 0n) throw new OracleHttpError(400, "expiry grid");
     const expiryN = Number(expiry);
     if (!Number.isSafeInteger(expiryN)) throw new OracleHttpError(400, "expiry");
-    const rows = store.getWindowSamples(expiryN, lagS).map((s) => ({
+    const rows = store.getWindowSamples(expiryN, lagS).filter(verifiedSample).map((s) => ({
       price: s.price,
       time: s.time,
       raw: s.raw,
@@ -571,9 +588,16 @@ export async function createOracleService(deps: OracleServiceDeps) {
     if (BigInt(current) < expiry + FIX_EXPIRY_LAG) throw new OracleHttpError(400, "before expiry time");
 
     const existing = store.getFixing(expiryN);
-    if (existing) return formatFixing(existing);
+    if (existing) {
+      // Keep the committed row as an anti-equivocation lock even when unusable.
+      const response = formatFixing(existing);
+      if (!verifiedSample(existing) || !parseOracleFixing(response, oraclePkHex, diaKeys, expiryN)) {
+        throw new OracleHttpError(409, "invalid stored fixing");
+      }
+      return response;
+    }
     if (equivocationAlerts.has(expiryN)) throw new OracleHttpError(409, "peer equivocation detected");
-    if (!isWindowSettled(expiryN, current) || store.chooseStrictSample(expiryN, lagS)) {
+    if (!isWindowSettled(expiryN, current) || store.getWindowSamples(expiryN, lagS).find(verifiedSample)) {
       throw new OracleHttpError(425, "waiting for close print");
     }
     throw new OracleHttpError(404, "no sample");
@@ -621,7 +645,8 @@ export async function createOracleService(deps: OracleServiceDeps) {
   const pending = new Set<Promise<unknown>>();
   const track = (work: Promise<unknown>) => {
     pending.add(work);
-    void work.finally(() => pending.delete(work));
+    const done = () => pending.delete(work);
+    void work.then(done, done);
   };
 
   async function takeSample() {

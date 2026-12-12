@@ -43,7 +43,7 @@ export type DiaIntent = {
   nonce: bigint;
   /** DIA intent expiry (not option expiry). */
   intentExpiry: number;
-  /** First 64 bytes (`r || s`) of the 65-byte Ethereum ECDSA signature. */
+  /** Canonical low-S signature (`r || s`) without the recovery byte. */
   sig: Uint8Array;
 };
 
@@ -162,13 +162,19 @@ export function verifyOracleFixingSig(input: {
 
 /** Index into `keys` (default `DIA_PUBKEYS`) that signed `intent`, or `-1` if none match. */
 export function diaKeyIndex(intent: DiaIntent, keys: readonly Uint8Array[] = DIA_PUBKEYS): number {
-  if (intent.sig.length !== 64) return -1;
-  const digest = intentDigest(intent);
+  if (intent.sig.length !== 64 || !Number.isSafeInteger(intent.time) ||
+      !Number.isSafeInteger(intent.intentExpiry)) return -1;
+  let digest: Uint8Array;
+  try {
+    digest = intentDigest(intent);
+  } catch {
+    return -1;
+  }
   for (let i = 0; i < keys.length; i++) {
     const pk = keys[i]!;
     if (pk.length !== 34 || pk[0] !== 0x10) continue;
     try {
-      if (secp256k1.verify(intent.sig, digest, pk.subarray(1), { prehash: false, lowS: false }) === true) {
+      if (secp256k1.verify(intent.sig, digest, pk.subarray(1), { prehash: false, lowS: true }) === true) {
         return i;
       }
     } catch {
@@ -223,28 +229,47 @@ function wordAt(raw: Uint8Array, index: number): bigint {
   return value;
 }
 
-function dyn(raw: Uint8Array, base: number, offset: number): Uint8Array {
-  const start = base + offset;
-  const len = Number(wordAt(raw.subarray(start, start + 32), 0));
+function safeNumber(value: bigint): number {
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("unsafe DIA integer");
+  return Number(value);
+}
+
+// The registry returns a single dynamic tuple with eleven head words.
+function dyn(raw: Uint8Array, field: number): Uint8Array {
+  const offset = safeNumber(wordAt(raw, field + 1));
+  const start = 32 + offset;
+  if (offset % 32 || offset < 11 * 32 || start + 32 > raw.length) throw new Error("invalid DIA offset");
+  const len = safeNumber(wordAt(raw, start / 32));
+  if (start + 32 + len > raw.length) throw new Error("truncated DIA field");
   return raw.subarray(start + 32, start + 32 + len);
 }
 
-/** Decode a `getLatestIntentByType` or `getIntent` eth_call hex result. */
+/**
+ * Decode an unsigned RPC response. A registry print may use either ECDSA S value.
+ * Discard the recovery byte and canonicalize here only. Callers must still verify
+ * the signer because a registry head can belong to a different feed operator.
+ */
 export function decodeIntent(resultHex: string): DiaIntent {
   const raw = hexToBytes(resultHex);
-  const base = Number(wordAt(raw, 0));
-  const heads = Array.from({ length: 11 }, (_, i) => Number(wordAt(raw, 1 + i)));
-  const price = wordAt(raw, 7);
-  const time = Number(wordAt(raw, 8));
-  const nonce = wordAt(raw, 4);
-  const intentExpiry = Number(wordAt(raw, 5));
-  const signature = dyn(raw, base, heads[9]!);
-  if (signature.length !== 65) throw new Error("dia signature length invalid");
-  const symbol = new TextDecoder().decode(dyn(raw, base, heads[5]!));
-  const intentType = new TextDecoder().decode(dyn(raw, base, heads[0]!));
-  if (intentType !== "OracleUpdate" || symbol !== "BTC/USD") throw new Error("dia intent type/symbol mismatch");
+  if (raw.length < 12 * 32 || raw.length % 32 || wordAt(raw, 0) !== 32n) throw new Error("invalid DIA tuple");
   if (wordAt(raw, 3) !== 1050n) throw new Error("dia chain mismatch");
-  return { price, time, nonce, intentExpiry, sig: signature.subarray(0, 64) };
+  const symbol = new TextDecoder().decode(dyn(raw, 5));
+  const intentType = new TextDecoder().decode(dyn(raw, 0));
+  if (intentType !== "OracleUpdate" || symbol !== "BTC/USD") throw new Error("dia intent type/symbol mismatch");
+
+  const signature = dyn(raw, 9);
+  if (signature.length !== 65) throw new Error("dia signature length invalid");
+  const parsed = secp256k1.Signature.fromBytes(signature.subarray(0, 64), "compact");
+  const canonical = parsed.hasHighS()
+    ? new secp256k1.Signature(parsed.r, secp256k1.Point.Fn.ORDER - parsed.s)
+    : parsed;
+  return {
+    price: wordAt(raw, 7),
+    time: safeNumber(wordAt(raw, 8)),
+    nonce: wordAt(raw, 4),
+    intentExpiry: safeNumber(wordAt(raw, 5)),
+    sig: canonical.toBytes("compact"),
+  };
 }
 
 /** Local deterministic DIA test signer for unit tests and regtest harnesses. */

@@ -34,7 +34,7 @@ func buildSeriesVaultForAudit(t *testing.T) (compiledContract, operatorConfig, *
 		"kind":            int64Bytes(0),
 		"strike1":         int64Bytes(2_500_000),
 		"strike2":         int64Bytes(0),
-		"expiry":          int64Bytes(recordedDiaPrimary.expiry),
+		"expiry":          int64Bytes(recordedDiaPrimary.Expiry),
 		"longAsset.txid":  append([]byte(nil), longAsset.Txid[:]...),
 		"longAsset.gidx":  int64Bytes(int64(longAsset.Index)),
 		"shortAsset.txid": append([]byte(nil), shortAsset.Txid[:]...),
@@ -127,7 +127,7 @@ func TestAudit_BilateralKinds1To6Extremes(t *testing.T) {
 	writerScript := p2trScript(xOnlyPub(writerPriv))
 	holderScript := p2trScript(xOnlyPub(holderPriv))
 	dia := recordedDiaPrimary
-	st := dia.cents
+	st := dia.Cents
 	const qmax = int64(1_000_000_000)
 	const pmax = int64(1_000_000_000)
 
@@ -157,16 +157,16 @@ func TestAudit_BilateralKinds1To6Extremes(t *testing.T) {
 				"writerScript.program": writerScript[2:], "writerScript.version": int64Bytes(1),
 				"holderScript.program": holderScript[2:], "holderScript.version": int64Bytes(1),
 				"strike": int64Bytes(tc.strike), "limit": int64Bytes(tc.limit), "collateral": int64Bytes(tc.col),
-				"premium": int64Bytes(1000), "expiry": int64Bytes(dia.expiry),
+				"premium": int64Bytes(1000), "expiry": int64Bytes(dia.Expiry),
 				"oraclePk": xOnlyPub(oracleAPriv), "oracleB": xOnlyPub(privKeyFromByte(5)), "oracleC": xOnlyPub(privKeyFromByte(6)),
 				"backupPk": xOnlyPub(privKeyFromByte(7)), "voidAfter": int64Bytes(604_800),
 				"fallbackDelay": int64Bytes(exitSequence(testFallbackDelay)), "finalExitDelay": int64Bytes(exitSequence(testFinalExitDelay)),
 			}
 			vault := compileArtifact(t, loadArtifact(t, "option_vault.artifact.json"), vArgs, cfg)
-			sigA, _ := schnorr.Sign(oracleAPriv, fixDigest(dia.expiry, dia.cents, dia.sampleTime))
+			sigA, _ := schnorr.Sign(oracleAPriv, fixDigest(dia.Expiry, dia.Cents, dia.SampleTime))
 			wit := wire.TxWitness{
-				sigA.Serialize(), mustHex(t, dia.sigHex), int64Bytes(dia.diaKey), int64Bytes(dia.intentExpiry),
-				scriptNumBytes(mustBigInt(dia.nonce)), int64Bytes(dia.sampleTime), scriptNumBytes(mustBigInt(dia.rawPrice)),
+				sigA.Serialize(), mustHex(t, dia.SigHex), int64Bytes(dia.DiaKey), int64Bytes(dia.IntentExpiry),
+				scriptNumBytes(mustBigInt(dia.Nonce)), int64Bytes(dia.SampleTime), scriptNumBytes(mustBigInt(dia.RawPrice)),
 			}
 			op := dummyOutPoint(10, 0)
 			tx := wire.NewMsgTx(3)
@@ -182,14 +182,14 @@ func TestAudit_BilateralKinds1To6Extremes(t *testing.T) {
 				tx.AddTxOut(wire.NewTxOut(w, writerScript))
 			}
 			prev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{op: wire.NewTxOut(tc.col, vault.pkScript)}}
-			if err := execArkadeLeaf(t, vault, "settle", "settle", cfg.operatorKey, tx, 0, prev, wit, withClock(dia.expiry+65)); err != nil {
+			if err := execArkadeLeaf(t, vault, "settle", "settle", cfg.operatorKey, tx, 0, prev, wit, withClock(dia.Expiry+65)); err != nil {
 				t.Fatalf("settle with exact model payout %d failed: %v", ph, err)
 			}
 			if ph > 330 && w > 330 {
 				bad := tx.Copy()
 				bad.TxOut[0].Value = ph + 1
 				bad.TxOut[1].Value = w - 1
-				if err := execArkadeLeaf(t, vault, "settle", "settle", cfg.operatorKey, bad, 0, prev, wit, withClock(dia.expiry+65)); err == nil {
+				if err := execArkadeLeaf(t, vault, "settle", "settle", cfg.operatorKey, bad, 0, prev, wit, withClock(dia.Expiry+65)); err == nil {
 					t.Fatal("holder over-claim by 1 sat accepted")
 				}
 			}
@@ -337,10 +337,10 @@ func TestAudit_SeriesVaultSubdustRemainderSolvencyL2(t *testing.T) {
 		opV:   wire.NewTxOut(vaultVal, vault.pkScript),
 		opTok: wire.NewTxOut(1_000, p2trScript(xOnlyPub(privKeyFromByte(30)))),
 	}}
-	if err := execArkadeLeaf(t, vault, "burn", "burn", cfg.operatorKey, mk(100), 0, prev, nil, withClock(recordedDiaPrimary.expiry-10)); err == nil {
+	if err := execArkadeLeaf(t, vault, "burn", "burn", cfg.operatorKey, mk(100), 0, prev, nil, withClock(recordedDiaPrimary.Expiry-10)); err == nil {
 		t.Fatal("expected 100-sat sub-dust remainder to be rejected")
 	}
-	if err := execArkadeLeaf(t, vault, "burn", "burn", cfg.operatorKey, mk(330), 0, prev, nil, withClock(recordedDiaPrimary.expiry-10)); err != nil {
+	if err := execArkadeLeaf(t, vault, "burn", "burn", cfg.operatorKey, mk(330), 0, prev, nil, withClock(recordedDiaPrimary.Expiry-10)); err != nil {
 		t.Fatalf("330-sat topped-up remainder failed: %v", err)
 	}
 }
@@ -402,7 +402,7 @@ func TestPhase3_ReboardWithTrailingFeeInput(t *testing.T) {
 		"shortAsset.gidx":      int64Bytes(int64(shortAsset.Index)),
 		"vaultScript.program":  vault.pkScript[2:],
 		"vaultScript.version":  int64Bytes(1),
-		"expiry":               int64Bytes(recordedDiaPrimary.expiry),
+		"expiry":               int64Bytes(recordedDiaPrimary.Expiry),
 		"backupPkA":            xOnlyPub(privKeyFromByte(15)),
 		"backupPkB":            xOnlyPub(privKeyFromByte(16)),
 		"keeperPkA":            xOnlyPub(keeperAPriv),

@@ -18,7 +18,7 @@ import {
   DEFAULT_MIN_COIN_RUNWAY_S,
   GENESIS_CONTROL_GIDX,
 } from "../constants.js";
-import { centsOf, diaKeyIndex } from "../dia.js";
+import { centsOf } from "../dia.js";
 import {
   buildCovenantTx,
   type AssetCoin,
@@ -26,6 +26,7 @@ import {
   type Coin,
   type SignedSpend,
 } from "../native.js";
+import { resolveDiaKey } from "../resolve-dia-key.js";
 import { calcArkadeTapSighash } from "../sighash.js";
 import type {
   BoundSeries,
@@ -44,18 +45,6 @@ export type SeriesOracleQuorumSig = {
   /** 64-byte BIP-340 Schnorr signature over `btcUsdFixDigest({ expiry, cents, time })`. */
   sig: Uint8Array;
 };
-
-function resolveDiaKey(fixing: SeriesDiaFixingBase): bigint {
-  if (fixing.diaKey !== undefined) return fixing.diaKey;
-  const idx = diaKeyIndex({
-    price: fixing.price,
-    time: Number(fixing.time),
-    nonce: fixing.nonce,
-    intentExpiry: Number(fixing.intentExpiry),
-    sig: fixing.sig,
-  });
-  return idx >= 0 ? BigInt(idx) : 0n;
-}
 
 /**
  * Guard against spending mint lanes or funding coins that are too close to VTXO batch expiry.
@@ -471,6 +460,7 @@ export function buildSeriesVaultRedeem(input: {
   checkpoint: CSVMultisigTapscript.Type;
 }): BuiltOffchainTx {
   if (input.fixing.sig.length !== 64) throw new Error("dia signature must be 64 bytes");
+  const diaKey = resolveDiaKey(input.fixing);
   const [qA, qB] = input.quorum;
   if (qA.idx === qB.idx) throw new Error(`quorum requires two distinct oracle indices, got duplicate ${qA.idx}`);
   if (qA.sig.length !== 64 || qB.sig.length !== 64) throw new Error("quorum signatures must be 64 bytes");
@@ -535,7 +525,6 @@ export function buildSeriesVaultRedeem(input: {
     ),
   ]);
 
-  const diaKey = resolveDiaKey(input.fixing);
   const fn = input.side === "long" ? "redeemLong" : "redeemShort";
   return buildCovenantTx(
     [

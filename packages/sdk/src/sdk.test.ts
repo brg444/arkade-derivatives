@@ -53,7 +53,7 @@ import {
   formatSeriesSymbol,
   freshMarkDigest,
   fundingIndexDigest,
-  localDiaFeed,
+  hexToBytes,
   mapSeriesTradeToOrderQuote,
   marketId,
   POSITION_MODE_LINEAR_LONG,
@@ -452,12 +452,13 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
   );
 
   // Kind 1 (Inverse Put Spread) quorum redemption works identically through buildSeriesVaultRedeem
+  const [sample] = JSON.parse(readFileSync(new URL("../../contracts/go/dia_samples.json", import.meta.url), "utf8"));
   const putSeries = bindSeries({
     operatorKey: OP_KEY,
     kind: 1,
-    strike1: 5_000_000n,
+    strike1: 6_000_000n,
     strike2: 3_000_000n,
-    expiry: EXPIRY,
+    expiry: BigInt(sample.expiry),
     genesisTxid: GENESIS_TXID,
     oraclePk: ORACLE_A_KEY,
     oracleBPk: ORACLE_B_KEY,
@@ -469,9 +470,9 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
   });
   assert.equal(formatSeriesSymbol({ kind: 1, strike1: 5_000_000n, strike2: 3_000_000n, expiry: EXPIRY }), "PUT-20270326-K50000-F30000");
 
-  const dia = localDiaFeed(privFromByte(0x20), () => 4_000_000n);
-  const sample = dia.sign(4_000_000n, Number(EXPIRY) + 10);
-  const digest = btcUsdFixDigest({ expiry: EXPIRY, cents: 4_000_000n, time: BigInt(sample.time) });
+  const digest = btcUsdFixDigest({
+    expiry: BigInt(sample.expiry), cents: BigInt(sample.cents), time: BigInt(sample.sampleTime),
+  });
   const sigB = schnorr.sign(digest, privFromByte(0x05));
   const sigC = schnorr.sign(digest, privFromByte(0x06));
 
@@ -485,20 +486,21 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
     tokenInputs: [{ tokenSpendIndex: 0, amount: 4_000_000n }],
     burnQty: 4_000_000n,
     fixing: {
-      price: sample.price,
-      time: BigInt(sample.time),
-      nonce: sample.nonce,
+      price: BigInt(sample.rawPrice),
+      time: BigInt(sample.sampleTime),
+      nonce: BigInt(sample.nonce),
       intentExpiry: BigInt(sample.intentExpiry),
       diaKey: 0n,
-      sig: sample.sig,
+      sig: hexToBytes(sample.sigHex),
     },
     quorum: [{ idx: 2, sig: sigC }, { idx: 1, sig: sigB }],
     recipientPkScript: mmDefault.pkScript,
     checkpoint: cp,
   });
-  // Long payoff at $40k for K1=$50k, K2=$30k: 4_000_000 * (50k - 40k) / 40k = 1_000_000 sats (+ 330 carrier)
-  assert.equal(putRedeem.arkTx.getOutput(0).amount, 3_000_000n);
-  assert.equal(putRedeem.arkTx.getOutput(1).amount, 1_000_000n + CARRIER_SATS);
+  // The put pays floor(qty * (strike - spot) / spot) plus the returned carrier.
+  const putPayout = 4_000_000n * (6_000_000n - 5_295_025n) / 5_295_025n;
+  assert.equal(putRedeem.arkTx.getOutput(0).amount, 4_000_000n - putPayout);
+  assert.equal(putRedeem.arkTx.getOutput(1).amount, putPayout + CARRIER_SATS);
 
   // Burn, merge, open cancel, and exit fill helpers build clean balanced transactions
   const merged = buildSeriesVaultMerge({

@@ -52,7 +52,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			"kind":            int64Bytes(kind),
 			"strike1":         int64Bytes(strike1),
 			"strike2":         int64Bytes(strike2),
-			"expiry":          int64Bytes(dia.expiry),
+			"expiry":          int64Bytes(dia.Expiry),
 			"longAsset.txid":  append([]byte(nil), longAsset.Txid[:]...),
 			"longAsset.gidx":  int64Bytes(int64(longAsset.Index)),
 			"shortAsset.txid": append([]byte(nil), shortAsset.Txid[:]...),
@@ -76,7 +76,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			"shortAsset.gidx":     int64Bytes(int64(shortAsset.Index)),
 			"vaultScript.program": vault.pkScript[2:],
 			"vaultScript.version": int64Bytes(1),
-			"expiry":              int64Bytes(dia.expiry),
+			"expiry":              int64Bytes(dia.Expiry),
 			"backupPkA":           xOnlyPub(backupAPriv),
 			"backupPkB":           xOnlyPub(backupBPriv),
 			"keeperPkA":           xOnlyPub(keeperAPriv),
@@ -92,7 +92,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	collateral := int64(50_000)
 	carrier := int64(330)
 	usdOut := uint64(120_000) // $1,200.00
-	deadline := dia.expiry - 3600
+	deadline := dia.Expiry - 3600
 
 	openArgs := map[string][]byte{
 		"userPk":               xOnlyPub(userPriv),
@@ -216,7 +216,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	}
 
 	// 3. Generalized SeriesVault maturity redemption (2-of-3 quorum) for BOTH kind 0 (Call/NCL) AND kind 1 (Put / Put Spread)!
-	digest := fixDigest(dia.expiry, dia.cents, dia.sampleTime)
+	digest := fixDigest(dia.Expiry, dia.Cents, dia.SampleTime)
 	sigA, _ := schnorr.Sign(oracleAPriv, digest)
 	sigB, _ := schnorr.Sign(oracleBPriv, digest)
 	sigC, _ := schnorr.Sign(oracleCPriv, digest)
@@ -227,12 +227,12 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 			int64Bytes(i2),
 			s1.Serialize(),
 			int64Bytes(i1),
-			mustHex(t, dia.sigHex),
-			int64Bytes(dia.diaKey),
-			int64Bytes(dia.intentExpiry),
-			scriptNumBytes(mustBigInt(dia.nonce)),
-			int64Bytes(dia.sampleTime),
-			scriptNumBytes(mustBigInt(dia.rawPrice)),
+			mustHex(t, dia.SigHex),
+			int64Bytes(dia.DiaKey),
+			int64Bytes(dia.IntentExpiry),
+			scriptNumBytes(mustBigInt(dia.Nonce)),
+			int64Bytes(dia.SampleTime),
+			scriptNumBytes(mustBigInt(dia.RawPrice)),
 		}
 	}
 	wit01 := makeQuorumWit(0, sigA, 1, sigB)
@@ -279,10 +279,10 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 				opV:   wire.NewTxOut(tc.qty, v.pkScript),
 				opTok: wire.NewTxOut(carrier, userScript),
 			}}
-			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, wit01, withClock(dia.expiry+65)); err != nil {
+			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, wit01, withClock(dia.Expiry+65)); err != nil {
 				t.Fatalf("redeemLong quorum (0,1) failed: %v", err)
 			}
-			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, witBad, withClock(dia.expiry+65)); err == nil {
+			if err := execArkadeLeaf(t, v, "redeemLong", "redeemLong", cfg.operatorKey, longTx, 0, longPrev, witBad, withClock(dia.Expiry+65)); err == nil {
 				t.Fatal("expected redeemLong to reject mismatched quorum key")
 			}
 
@@ -308,7 +308,7 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 				opV:   wire.NewTxOut(longRem, v.pkScript),
 				opTok: wire.NewTxOut(carrier, mmScript),
 			}}
-			if err := execArkadeLeaf(t, v, "redeemShort", "redeemShort", cfg.operatorKey, shortTx, 0, shortPrev, wit12, withClock(dia.expiry+65)); err != nil {
+			if err := execArkadeLeaf(t, v, "redeemShort", "redeemShort", cfg.operatorKey, shortTx, 0, shortPrev, wit12, withClock(dia.Expiry+65)); err != nil {
 				t.Fatalf("redeemShort quorum (1,2) failed: %v", err)
 			}
 		})

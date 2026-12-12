@@ -323,40 +323,6 @@ func dummyOutPoint(tag byte, vout uint32) wire.OutPoint {
 	return wire.OutPoint{Hash: h, Index: vout}
 }
 
-type recordedDia struct {
-	expiry       int64
-	rawPrice     string
-	cents        int64
-	sampleTime   int64
-	nonce        string
-	intentExpiry int64
-	diaKey       int64
-	sigHex       string
-}
-
-var (
-	recordedDiaPrimary = recordedDia{
-		expiry:       1796310900,
-		rawPrice:     "52950249541040475209728",
-		cents:        5295025,
-		sampleTime:   1796310958,
-		nonce:        "1795165907483585562",
-		intentExpiry: 1796314558,
-		diaKey:       0,
-		sigHex:       "ba3cd638cde7b9f311a5e002a8a83919b5be13a86658572bdde23eb095c1568f65387e4f5995e8d589aacd2892a6ad162ebcb39d129ac03a756545908ea2e020",
-	}
-	recordedDia1 = recordedDia{
-		expiry:       1795593000,
-		rawPrice:     "58728258984125017358336",
-		cents:        5872826,
-		sampleTime:   1795593002,
-		nonce:        "1793790301274586439",
-		intentExpiry: 1795596602,
-		diaKey:       1,
-		sigHex:       "7980c73f7210211fd2887cc55bd0df6e049ccb57771131a81ed1bb655a6b52887fa15bb26be0e35f0de52badce56190ec3df541814e8652d0f9314a088c26280",
-	}
-)
-
 func leUint64(n uint64) []byte {
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], n)

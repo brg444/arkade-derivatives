@@ -372,14 +372,14 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 	markDigest := sha256Cat(
 		[]byte("ARKADE-MARK"),
 		btcSymbolHash,
-		leUint64(uint64(recordedDiaPrimary.cents)),
-		leUint64(uint64(recordedDiaPrimary.sampleTime)),
+		leUint64(uint64(recordedDiaPrimary.Cents)),
+		leUint64(uint64(recordedDiaPrimary.SampleTime)),
 	)
 	sigA, _ := schnorr.Sign(oAPriv, markDigest)
 	sigC, _ := schnorr.Sign(oCPriv, markDigest)
-	diaSig, _ := hex.DecodeString(recordedDiaPrimary.sigHex)
-	rawPriceBig, _ := new(big.Int).SetString(recordedDiaPrimary.rawPrice, 10)
-	nonceBig, _ := new(big.Int).SetString(recordedDiaPrimary.nonce, 10)
+	diaSig, _ := hex.DecodeString(recordedDiaPrimary.SigHex)
+	rawPriceBig, _ := new(big.Int).SetString(recordedDiaPrimary.RawPrice, 10)
+	nonceBig, _ := new(big.Int).SetString(recordedDiaPrimary.Nonce, 10)
 
 	opIn := dummyOutPoint(0x20, 0)
 	const (
@@ -407,22 +407,22 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 			int64Bytes(0),                    // idx1
 			diaSig,                           // diaSig
 			int64Bytes(0),                    // diaKey
-			int64Bytes(recordedDiaPrimary.intentExpiry),
+			int64Bytes(recordedDiaPrimary.IntentExpiry),
 			scriptNumBytes(nonceBig),
-			int64Bytes(recordedDiaPrimary.sampleTime),
+			int64Bytes(recordedDiaPrimary.SampleTime),
 			scriptNumBytes(rawPriceBig),
 			int64Bytes(minTime), // minTime
 		}
 	}
-	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.sampleTime-1), withClock(recordedDiaPrimary.sampleTime+10)); err != nil {
+	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.SampleTime-1), withClock(recordedDiaPrimary.SampleTime+10)); err != nil {
 		t.Fatalf("$60M institutional checkInverseLiquidation failed (H2): %v", err)
 	}
 	// Reject stale mark at exact half-open boundary `time + maxAge`
-	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.sampleTime-1), withClock(recordedDiaPrimary.sampleTime+maxAge)); err == nil {
+	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.SampleTime-1), withClock(recordedDiaPrimary.SampleTime+maxAge)); err == nil {
 		t.Fatal("expected mark at time + maxAge to be rejected")
 	}
 	// Reject non-monotonic mark (`time <= minTime`)
-	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.sampleTime), withClock(recordedDiaPrimary.sampleTime+10)); err == nil {
+	if err := execArkadeLeaf(t, harness, "checkInverseLiquidation", "checkInverseLiquidation", opPriv.PubKey(), liqTx, 0, prevs, mkLiqWit(recordedDiaPrimary.SampleTime), withClock(recordedDiaPrimary.SampleTime+10)); err == nil {
 		t.Fatal("expected mark with time <= minTime to be rejected")
 	}
 
@@ -448,10 +448,10 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 		[]byte("ARKADE-FUND"),
 		marketId,
 		leUint64(42),
-		leUint64(uint64(recordedDiaPrimary.cents)),
+		leUint64(uint64(recordedDiaPrimary.Cents)),
 		leUint64(uint64(nowFundLong)),
 		leUint64(uint64(nowFundShort)),
-		leUint64(uint64(recordedDiaPrimary.sampleTime)),
+		leUint64(uint64(recordedDiaPrimary.SampleTime)),
 	)
 	fSigB, _ := schnorr.Sign(oBPriv, fundDigest)
 	fSigC, _ := schnorr.Sign(oCPriv, fundDigest)
@@ -497,15 +497,15 @@ func TestPrimitivesLibrariesNativeVM(t *testing.T) {
 			int64Bytes(nowFundLong),
 			diaSig,
 			int64Bytes(0),
-			int64Bytes(recordedDiaPrimary.intentExpiry),
+			int64Bytes(recordedDiaPrimary.IntentExpiry),
 			scriptNumBytes(nonceBig),
-			int64Bytes(recordedDiaPrimary.sampleTime),
+			int64Bytes(recordedDiaPrimary.SampleTime),
 			scriptNumBytes(rawPriceBig),
 			int64Bytes(42),        // epoch
 			int64Bytes(minSeq),    // minSeq
 			int64Bytes(prevEpoch), // prevEpoch
 		}
-		return execArkadeLeaf(t, harness, "settleLinearFromSignedState", "settleLinearFromSignedState", opPriv.PubKey(), linTx, 0, prevsLin, linWit, withClock(recordedDiaPrimary.sampleTime+10))
+		return execArkadeLeaf(t, harness, "settleLinearFromSignedState", "settleLinearFromSignedState", opPriv.PubKey(), linTx, 0, prevsLin, linWit, withClock(recordedDiaPrimary.SampleTime+10))
 	}
 
 	// Long (mode 3) and Short (mode 2, L2 + A10) both pass with exact $50.00 (+0.1% at $50k) funding
