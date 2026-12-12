@@ -24,6 +24,10 @@ pnpm example:series-vault
 
 Both examples run offline with synthetic inputs and submit nothing to an Operator.
 
+For a funded exercise, [run the two-wallet regtest](CONTRIBUTING.md#two-wallet-regtest). Alice opens a series, Bob funds the advance, and the keeper renews the vault. After reopening the SDK database, Bob buys Alice’s long tokens and burns both sides to release the Bitcoin.
+
+For a read-only preview, run `pnpm example:mutinynet`. It checks the Mutinynet Operator and a signed DIA observation, prices a synthetic series and rejects a quote for the wrong token. The preview has no funded market or settlement.
+
 ---
 
 ## Packages
@@ -106,8 +110,8 @@ A stateful futures or perpetuals vault can compose `OracleStream`, `StatePacket`
 - **Operator signing mode:** [Native mode](packages/sdk/src/native.ts) defaults to `arkd >= 0.9.27` single-operator-key derivation (`singleOperatorKey: true`, `OP⊕f`), with release-signer checks pinned to `v0.9.27`. Legacy two-key emulator mode changes the Taproot address, so confirm the target Operator's mode before funding.
 - **DIA Lasernet + oracle quorum:** `decodeIntent` ([dia.ts](packages/sdk/src/dia.ts)) canonicalizes high-S ECDSA signatures at registry ingress, while `diaKeyIndex` and settlement builders strictly enforce low-S and reject mismatched `diaKey` values to match `emulator`'s VM verifier. [DiaCsfs](packages/contracts/ark/dia_csfs.ark) verifies a pinned BTC/USD print inside `[expiry, expiry + 60]` paired with one oracle signature for `OptionVault` (primary, or backup after `+6h`) or a 2-of-3 quorum over the same `(expiry, price, time)` for `SeriesVault`. [OracleService](packages/infra/src/oracle/service.ts) selects the deterministic earliest print across gossiped samples and persists split-view conflict locks in [SQLite](packages/infra/src/oracle/conflicts.ts) across restarts.
 - **Series identity & wallet pins:** On Bitcoin mainnet, [verifySeriesDescriptor](packages/sdk/src/series/verify.ts) requires all seven wallet-pinned keys (`3` oracles, `2` guardians, `2` keepers). Before funding, require `ok && !structuralOnly` from [verifySeriesLive](packages/sdk/src/series/audit.ts), which verifies the placeholder burn, mint bindings, and current control holders while relying on indexer completeness. Reconcile `SeriesVault` Bitcoin reserves against circulating supply separately.
-- **Authorized zero-custody renewal:** Either authorized keeper (`keeperPkA || keeperPkB`) can renew `SeriesVault` or `SeriesMint` via `reboard` (`register` and `delete`), while `OP_TUNNEL` keeps custody strictly zero. [SeriesRenewalKeeper](packages/infra/src/keeper/renewal.ts) evaluates `arkProvider.getInfo().fees.intentFee` with `Estimator` before registering, supports an optional trailing keeper-owned Bitcoin VTXO (`ReboardFeeFunding`) to pay non-zero intent fees without modifying contract bytecode, and reconciles replacement outpoints after `BatchFinalized` without re-registering spent coins.
-- **On-chain recovery:** The [SDK](packages/sdk/src/series/contracts.ts) enforces a minimum relative delay of ~30 days (`MIN_EMERGENCY_DELAY_S`), while `SeriesVault` and `SeriesMint` enforce their configured `emergencyDelay` for the 2-of-2 guardian sweep (`backupPkA + backupPkB`). Token holders depend on those guardians for this fallback path. [OptionVault](packages/contracts/ark/option_vault.ark) provides separate writer+holder cooperative (`unilateral`) and writer/holder+backup (`recoverWithWriter` / `recoverWithHolder`) L1 recovery leaves.
+- **Authorized renewal.** Either authorized keeper (`keeperPkA || keeperPkB`) can renew `SeriesVault` or `SeriesMint` via `reboard` (`register` and `delete`), while `OP_TUNNEL` preserves the script, value and assets. [SeriesRenewalKeeper](packages/infra/src/keeper/renewal.ts) evaluates `arkProvider.getInfo().fees.intentFee` with `Estimator` before registering, supports an optional trailing keeper-owned Bitcoin VTXO (`ReboardFeeFunding`) to pay non-zero intent fees without modifying contract bytecode, and checks replacement outpoints after `BatchFinalized`. Supply an [SDK registration repository](docs/architecture.md#renewal-after-a-restart) for recovery across restarts.
+- **Onchain recovery.** The [SDK](packages/sdk/src/series/contracts.ts) enforces a minimum relative delay of ~30 days (`MIN_EMERGENCY_DELAY_S`), while `SeriesVault` and `SeriesMint` enforce their configured `emergencyDelay` for the 2-of-2 guardian sweep (`backupPkA + backupPkB`). Token holders depend on those guardians for this fallback path. [OptionVault](packages/contracts/ark/option_vault.ark) provides separate writer+holder cooperative (`unilateral`) and writer/holder+backup (`recoverWithWriter` / `recoverWithHolder`) L1 recovery leaves.
 
 ---
 
@@ -221,7 +225,7 @@ Run these checks from the repository root (Go suites use Go `1.27.4`):
 | `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`), zero-warning recompilation of all 8 contracts + harness + generated TS |
 | `pnpm build && pnpm typecheck` | TypeScript build and type-check across all four packages |
 | `pnpm check:browser` | Scans `pricing` and `sdk` for `node:*` imports and loads both compiled entry points under `--conditions=browser` |
-| `pnpm test` | 56 `node:test` cases across 24 behavior-focused test files in all four packages |
+| `pnpm test` | Run `node:test` across all four packages, including SDK registration recovery after reopening SQLite |
 | `pnpm example:order-intent` / `pnpm example:series-vault` | Offline end-to-end transaction construction and structural audit walkthroughs |
 | `pnpm test:vm` | Executes compiled leaves in the Go VM (`emulator@v0.2.0`, `-mod=readonly`) |
 | `pnpm test:signer` | Replays Taproot trees, sighashes, bilateral close, and fee-funded renewals against pinned [arkd v0.9.27](scripts/arkd/test.sh) |

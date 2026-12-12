@@ -8,3 +8,5 @@ Start with CONTRIBUTING.md for the toolchain and checks. Keep changes small enou
 - Test contract behavior with the pinned Go VM. Keep experiments with unreleased upstream code outside the four packages.
 - Use synthetic keys and public recorded observations. Keep secrets, real funds and deployment settings out of tests and review materials.
 - Report separately which local checks passed, which Operator flows ran and which claims remain untested.
+
+Check [upstream responsibilities](docs/upstream.md#integration-boundaries) before adding wallet, storage, compiler, signing or renewal infrastructure. Use published Arkade components and keep contract-specific policy here. When a shared interface is missing, supply a minimal reproducible example for its maintainer.

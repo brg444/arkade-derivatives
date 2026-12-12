@@ -38,3 +38,17 @@ The [compiler script](../packages/contracts/scripts/compile.mjs) derives each [a
 | Series issuance | [SeriesGenesisVault](../packages/contracts/ark/series_genesis_vault.ark) binds each control unit to [SeriesMint](../packages/contracts/ark/series_mint.ark). |
 | Series trade | [SeriesOpenIntent](../packages/contracts/ark/series_open_intent.ark) participates in the mint transaction that funds [SeriesVault](../packages/contracts/ark/series_vault.ark). [SeriesExitIntent](../packages/contracts/ark/series_exit_intent.ark) commits the terms of an exit. |
 | Asset exchange | [OrderIntent](../packages/contracts/ark/primitives/order_intent.ark) handles full fills, partial fills, refunds and authorized renewal. |
+
+## Renewal after a restart
+
+Give [createArkadeRenewalSubmitter](../packages/infra/src/keeper/renewal.ts) a dedicated SDK `BatchRegistrationRepository` for each network and Operator. Use a persistent backend with one writer and protect its signed proofs like wallet data. Without this option the keeper only retains status in memory.
+
+The submitter saves the signed registration and deletion proofs before contacting the Operator. The SDK owns the storage schema, input locks and batch handler. The keeper counts finalized legs in `renewed` and reports the subset awaiting evidence in `verificationPending`. A finalized batch alone cannot establish the new spendable balance.
+
+After stopping the old writer, use the SDK’s `collectBatchRegistrations` and pass each outstanding proof ID to [recoverSeriesRenewal](../packages/infra/src/keeper/reconciliation.ts). It reads the original inputs from the indexer, checks the signed outputs and matches the replacement VTXOs against the commitment, script, value, assets and later expiry. It never signs or registers another proof.
+
+- A verified receipt identifies the replacements. An output already spent, swept or unrolled appears in `historicalOutpoints` and must stay out of available inventory. Check the current status of `verifiedNewOutpoints` before spending.
+- An absent receipt or pending verification leaves inventory unresolved. Retry observation. A missing indexer row does not release a lock. Recovery checks one renewal at a time. Trace later movements separately.
+- To abandon a waiting registration, use [cancelPendingSeriesRenewal](../packages/infra/src/keeper/registration.ts) with the original Operator. A successful deletion releases the reservation. Once selected, the keeper waits for a matching batch failure or evidence of settlement. If the Operator loses the registration or a failure event never arrives, recovery can remain blocked. Investigate the original proof with the Operator before reusing any inputs.
+
+The [recovery tests](../packages/infra/src/renewal-receipts.test.ts) simulate a lost response, delayed indexing and ambiguous replacements. The [funded example](../examples/series-trade/renew.mjs) reopens the database between finalization and observation. An interrupted signing session still requires independent Operator evidence.

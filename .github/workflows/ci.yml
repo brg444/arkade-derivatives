@@ -28,6 +28,7 @@ jobs:
       - run: pnpm test
       - run: pnpm example:order-intent
       - run: pnpm example:series-vault
+      - run: node scripts/export-fixtures.mjs
       - run: pnpm test:vm
       - run: pnpm test:signer
       - run: test -z "$(git status --porcelain)"
