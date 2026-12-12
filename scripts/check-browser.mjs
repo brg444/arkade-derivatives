@@ -26,7 +26,7 @@ function checkSource(path) {
   visit(source);
 }
 
-for (const name of ["pricing", "sdk"]) {
+for (const name of ["contracts", "pricing", "sdk"]) {
   const root = "packages/" + name + "/src/";
   for (const file of readdirSync(root, {recursive: true})) {
     if (/\.[cm]?tsx?$/.test(file) && !file.endsWith(".test.ts")) checkSource(root + file);

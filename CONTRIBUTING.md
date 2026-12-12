@@ -17,7 +17,7 @@ Rebuild before running TypeScript tests because node:test runs emitted JavaScrip
 
 The compiler rejects warnings and compares eight artifacts, the VM harness and the generated TypeScript module. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
 
-The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. Native cases also exercise checkpoint signing and renewal proofs. For a local checkout containing the pinned commit, set ARKD_REPO to its absolute path. The script fetches the release when no local checkout is configured and runs in a temporary directory. Test live Operator flows separately.
+The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. The release signer co-signs the native OptionVault.close checkpoint and verifies renewal proofs. The separate Go VM suite checks DIA settlement and asset redemption. For a local checkout containing the pinned commit, set ARKD_REPO to its absolute path. The script fetches the release when no local checkout is configured and runs in a temporary directory. Test live Operator flows separately.
 
 Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
 

@@ -18,5 +18,7 @@ cp -R packages/contracts/artifacts "$tmp/"
 suite="$tmp/arkd/pkg/arkd-signer/derivatives"
 mkdir "$suite"
 cp scripts/arkd/parity_test.go packages/contracts/go/helpers_test.go "$suite/"
-cd "$suite"
-go test -mod=mod -count=1 -v .
+cd "$suite/.."
+# ark-lib supplies the wallet dependencies needed to reconstruct checkpoints.
+go work init . ../ark-lib
+go test -mod=readonly -count=1 -v ./derivatives
