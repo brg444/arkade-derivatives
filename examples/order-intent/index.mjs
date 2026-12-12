@@ -100,6 +100,18 @@ for (const branch of [fill, refund]) {
   assert.equal(bytesToHex(input.txid), partial.arkTx.id);
   assert.equal(input.index, 1);
 }
-console.log("Offline, unsigned, zero fees. The quote and funding inputs are synthetic.");
-console.log("Built a 40,000 sat fill for 80,000 units and two alternatives for the 60,000 sat remainder.");
-console.log("No VM execution or Operator submission.");
+if (process.argv.includes("--fixture")) {
+  const encode = tx => Buffer.from(tx.toPSBT()).toString("base64");
+  const snapshot = built => ({
+    txid: built.arkTx.id, psbt: encode(built.arkTx), checkpoints: built.checkpoints.map(encode),
+  });
+  console.log(JSON.stringify({
+    expected: { vout: remainder.vout, sats: Number(remainder.value), paymentUnits: 80_000,
+      refundLockTime: refund.arkTx.lockTime },
+    partial: snapshot(partial), complete: snapshot(fill), refund: snapshot(refund),
+  }));
+} else {
+  console.log("Offline, unsigned, zero fees. The quote and funding inputs are synthetic.");
+  console.log("Built a 40,000 sat fill for 80,000 units and two alternatives for the 60,000 sat remainder.");
+  console.log("No VM execution or Operator submission.");
+}
