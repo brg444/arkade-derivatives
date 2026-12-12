@@ -14,7 +14,9 @@ The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages 
 
 A [series audit](../packages/sdk/src/series/audit.ts) marked `structuralOnly` checks supplied transactions. Use `verifySeriesLive` with an indexer to check current holdings. Callers must verify the availability, origin and freshness of each funding coin.
 
-Registry decoding canonicalizes ECDSA signatures. The verifier accepts only low-S signatures from the selected feed keys. The [oracle service](../packages/infra/src/oracle/service.ts) signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
+The [registry decoder](../packages/sdk/src/dia.ts) canonicalizes ECDSA signatures at ingestion. The [builder check](../packages/sdk/src/resolve-dia-key.ts) requires a low-S signature matching the selected DIA key. The [contract verifier](../packages/contracts/ark/dia_csfs.ark) checks that signed BTC/USD observation and one Schnorr signature on the fixing. OptionVault settlement uses the primary oracle or, after the backup delay, one permitted backup. SeriesVault redemption also checks a second fixing signature from a different oracle, so each redemption needs one DIA signature and two of the three fixing keys.
+
+The [oracle service](../packages/infra/src/oracle/service.ts) signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
 
 ## Funding and recovery
 
