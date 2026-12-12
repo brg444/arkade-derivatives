@@ -5,7 +5,7 @@ import {
   type IndexerProvider,
 } from "@arkade-os/sdk";
 
-import { indexedRenewal } from "./registration.js";
+import { indexedRenewal, saveRenewalState } from "./registration.js";
 import type { RenewalRoundReceipt } from "./renewal.js";
 
 type IndexerVtxoLike = {
@@ -13,6 +13,12 @@ type IndexerVtxoLike = {
   vout: number;
   script?: string;
   isPreconfirmed?: boolean;
+  isSpent?: boolean;
+  isSwept?: boolean;
+  isUnrolled?: boolean;
+  settledBy?: string;
+  spentBy?: string;
+  arkTxId?: string;
   value: number | bigint;
   assets?: readonly { assetId: string; amount: number | bigint | string }[];
   commitmentTxIds?: readonly string[];
@@ -77,24 +83,26 @@ export async function reconcileRenewal(
   indexer: IndexerProvider,
   candidates: readonly Replacement[],
   commitmentTxid: string,
+  includeHistory = false,
 ) {
   let verifiedNewOutpoints: string[] | undefined;
   let verificationPending = false;
   let verificationWarning: string | undefined;
   try {
     const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
-    const page = await indexer.getVtxos({ scripts, spendableOnly: true });
-    const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
+    const page = await indexer.getVtxos(includeHistory ? { scripts } : { scripts, spendableOnly: true });
+    const outputs = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
     const wantCommit = commitmentTxid.toLowerCase();
     const usedOutpoints = new Set<string>();
     const matched: string[] = [];
+    const historical: string[] = [];
     const missing: string[] = [];
     // Equal-valued legs may be interchangeable. Reject a surplus of
     // plausible successors instead of silently taking the first subset.
     const plausible = new Set<string>();
     for (const c of candidates) {
       const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
-      const matches = spendable.filter((v) => {
+      const matches = outputs.filter((v) => {
         const opKey = `${v.txid}:${v.vout}`;
         if (v.isPreconfirmed || opKey === c.outpointKey) return false;
         if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
@@ -114,7 +122,11 @@ export async function reconcileRenewal(
       }
       const opKey = `${match.txid}:${match.vout}`;
       usedOutpoints.add(opKey);
-      matched.push(opKey);
+      if (match.isSpent || match.isSwept || match.isUnrolled || match.settledBy || match.spentBy || match.arkTxId) {
+        historical.push(opKey);
+      } else {
+        matched.push(opKey);
+      }
     }
     if (plausible.size > candidates.length) {
       verificationPending = true;
@@ -123,6 +135,8 @@ export async function reconcileRenewal(
       verificationPending = true;
       verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
       if (matched.length > 0) verifiedNewOutpoints = matched;
+    } else if (historical.length) {
+      return { historicalOutpoints: historical, verifiedNewOutpoints: matched, verificationPending: false };
     } else {
       verifiedNewOutpoints = matched;
     }
@@ -154,11 +168,11 @@ export async function recoverSeriesRenewal(input: {
     ? { finalized: true, commitmentTxid: record.commitmentTransactionId, verificationPending: true }
     : undefined;
   const { commitmentTxid, expected } = indexed;
-  const verification = await reconcileRenewal(input.indexer, expected, commitmentTxid);
+  const verification = await reconcileRenewal(input.indexer, expected, commitmentTxid, true);
   if (record.state !== "batch_succeeded") {
     // Without a finalization receipt, require both spent inputs and all successors.
     if (verification.verificationPending) return undefined;
-    await input.registrations.saveBatchRegistration({
+    await saveRenewalState(input.registrations, {
       ...record, state: "batch_succeeded", commitmentTransactionId: commitmentTxid,
     });
   }

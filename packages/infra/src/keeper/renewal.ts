@@ -27,7 +27,7 @@ import {
 import { base64 } from "@scure/base";
 
 import { reconcileRenewal } from "./reconciliation.js";
-import { reserveRenewal, UnresolvedRenewal } from "./registration.js";
+import { reserveRenewal, saveRenewalState, UnresolvedRenewal } from "./registration.js";
 import type { AlertWebhook } from "../alerts.js";
 
 export const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400; // 3 days
@@ -122,6 +122,8 @@ export type RenewalRoundReceipt = {
   finalized: true;
   commitmentTxid: string;
   intentId?: string;
+  /** The indexed replacements may already have moved during downtime. */
+  historicalOutpoints?: string[];
   verifiedNewOutpoints?: string[];
   /**
    * True when `Batch.join` finalized with a confirmed `commitmentTxid` but optional post-finalization
@@ -308,19 +310,17 @@ export function createArkadeRenewalSubmitter(opts: {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), roundTimeoutMs);
     let submitting = false;
-    let registered = false;
-    let forfeiting = false;
+    let selected = false;
     try {
       const events = Batch.prime(
         opts.arkProvider.getEventStream(abort.signal, [cosignerPubkeyHex, ...outpoints]),
       );
       submitting = true;
       const intentId = await opts.arkProvider.registerIntent({ proof: signedProof, message });
-      registered = true;
       if (record) {
         record.registrationId = intentId;
         record.state = "waiting_for_batch";
-        await repo!.saveBatchRegistration(record);
+        await saveRenewalState(repo!, record);
       }
 
       const handler = arkade.createArkadeBatchHandler(
@@ -340,13 +340,27 @@ export function createArkadeRenewalSubmitter(opts: {
         events,
         {
           ...handler,
-          onBatchFinalization: async (...args) => {
-            forfeiting = true;
-            if (record) {
-              record.state = "batch_in_progress";
-              await repo!.saveBatchRegistration(record);
+          onBatchStarted: async event => {
+            const result = await handler.onBatchStarted(event);
+            if (!result.skip) {
+              selected = true;
+              if (record) {
+                record.batchId = event.id;
+                record.state = "batch_in_progress";
+                await saveRenewalState(repo!, record);
+              }
             }
-            return handler.onBatchFinalization(...args);
+            return result;
+          },
+          onBatchFailed: async event => {
+            if (record?.batchId && event.id !== record.batchId) return;
+            if (record?.batchId && selected) {
+              await saveRenewalState(repo!, {
+                ...record, state: "batch_failed", cancellationReason: event.reason,
+              });
+              record.state = "batch_failed";
+            }
+            throw new Error(event.reason);
           },
         },
         { abortController: abort },
@@ -355,31 +369,32 @@ export function createArkadeRenewalSubmitter(opts: {
         throw new Error("batch finalized without commitmentTxid");
       }
 
-      forfeiting = true;
+      selected = true;
       if (record) {
         record.state = "batch_succeeded";
         record.commitmentTransactionId = commitmentTxid;
-        await repo!.saveBatchRegistration(record);
+        await saveRenewalState(repo!, record);
       }
       const verification = opts.indexer
         ? await reconcileRenewal(opts.indexer, candidates, commitmentTxid)
         : { verificationPending: true };
       return { finalized: true, commitmentTxid, intentId, ...verification };
     } catch (err) {
-      if (record && !submitting) {
-        record.state = "batch_failed";
-        await repo!.saveBatchRegistration(record);
-      }
-      if (registered && !forfeiting) {
-        const deleted = await opts.arkProvider.deleteIntent({ proof: signedDeleteProof, message: deleteMessage })
-          .then(() => true, () => false);
-        if (record && deleted) {
-          record.state = "cancelled";
-          await repo!.saveBatchRegistration(record);
+      // A transport error can mean the Operator accepted the proof but
+      // the response was lost. Never unlock on a timeout or a missing row.
+      try {
+        if (record && !submitting) {
+          await saveRenewalState(repo!, { ...record, state: "batch_failed" });
+        } else if (submitting && !selected) {
+          await opts.arkProvider.deleteIntent({ proof: signedDeleteProof, message: deleteMessage });
+          if (record) await saveRenewalState(repo!, { ...record, state: "cancelled" });
+        } else if (selected && record?.state !== "batch_failed") {
+          throw err;
         }
-      }
-      if (record && submitting && record.state !== "cancelled") {
-        throw new UnresolvedRenewal("check SDK registration " + record.proofTxId + " before retrying", { cause: err });
+      } catch (cleanupError) {
+        throw new UnresolvedRenewal("check renewal " + proofTx.id + " before retrying", {
+          cause: new AggregateError([err, cleanupError]),
+        });
       }
       throw err;
     } finally {

@@ -1,6 +1,7 @@
 import {
   collectBatchRegistrations,
   Extension,
+  isTerminalBatchRegistrationState,
   Proof,
   Transaction,
   type ArkProvider,
@@ -40,9 +41,11 @@ export async function reserveRenewal(
       // unrelated inputs can still renew. The original input stays locked.
       throw new Error("renewal input already recorded, reconcile the original proof");
     }
+    const proofTxId = Transaction.fromPSBT(base64.decode(registerProof)).id;
+    if (proofTxId !== input.proofTx.id) throw new Error("signed renewal changed proof transaction");
     const now = Date.now();
     const record: BatchRegistration = {
-      proofTxId: input.proofTx.id,
+      proofTxId,
       state: "waiting_to_submit",
       createdAt: now, updatedAt: now,
       ...(input.message.valid_at ? { validFrom: input.message.valid_at * 1000 } : {}),
@@ -57,6 +60,16 @@ export async function reserveRenewal(
   } finally {
     reserving.delete(repo);
   }
+}
+
+// One writer per SDK store. A late cancellation or error must never replace
+// a terminal receipt, even if an earlier in-memory snapshot was still pending.
+export async function saveRenewalState(repo: BatchRegistrationRepository, next: BatchRegistration) {
+  const [current] = await collectBatchRegistrations(repo, { proofTxIds: [next.proofTxId] });
+  if (!current || isTerminalBatchRegistrationState(current.state)) {
+    throw new UnresolvedRenewal("registration is missing or already terminal");
+  }
+  await repo.saveBatchRegistration(next);
 }
 
 const key = (o: Outpoint) => o.txid.toLowerCase() + ":" + o.vout;
@@ -89,7 +102,7 @@ export async function indexedRenewal(
     if (!coin || coin.arkTxId || coin.settledBy !== commitmentTxid) return;
     if (i === entries.length) continue; // optional trailing fee coin
     const output = proof.getOutput(i);
-    if (!output.script || bytesToHex(output.script) !== coin.script || output.amount !== BigInt(coin.value)) {
+    if (!output.script || bytesToHex(output.script) !== coin.script.toLowerCase() || output.amount !== BigInt(coin.value)) {
       throw new Error("indexed input differs from the signed renewal output");
     }
     if (!coin.expiresAt || !Number.isFinite(coin.expiresAt.getTime())) return;
@@ -120,7 +133,7 @@ export async function cancelPendingSeriesRenewal(input: {
     throw new Error("unexpected renewal cleanup message");
   }
   await input.arkProvider.deleteIntent({ proof: record.deleteProof, message });
-  await input.registrations.saveBatchRegistration({
+  await saveRenewalState(input.registrations, {
     ...record, state: "cancelled", cancellationReason: "Operator acknowledged delete proof",
   });
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -319,6 +320,7 @@ for (const lostResponse of [false, true]) {
     let published = false;
     let unrelatedSpend = true;
     let ambiguous = false;
+    let moved = false;
     const arkProvider = {
       getEventStream: async function* () {},
       async registerIntent() {
@@ -328,6 +330,7 @@ for (const lostResponse of [false, true]) {
         if (lostResponse) throw Error("connection lost");
         return "registration";
       },
+      async deleteIntent() { throw Error("no response"); },
     };
     const indexer = {
       async getVtxos({ outpoints }: { outpoints?: unknown[] }) {
@@ -336,7 +339,7 @@ for (const lostResponse of [false, true]) {
           ? { ...coin, settledBy: commitmentTxid, script: bytesToHex(series.vaultPkScript),
               arkTxId: unrelatedSpend ? "ff".repeat(32) : undefined, expiresAt: new Date((nowSec + 86400) * 1000) }
           : {
-              txid: "da".repeat(32), vout: i, value: coin.value, script: bytesToHex(series.vaultPkScript),
+              txid: "da".repeat(32), vout: i, isSpent: moved && i === 0, value: coin.value, script: bytesToHex(series.vaultPkScript),
               expiresAt: new Date((nowSec + 200_000) * 1000), commitmentTxIds: [commitmentTxid],
             }) };
       },
@@ -376,6 +379,10 @@ for (const lostResponse of [false, true]) {
     assert.equal(receipt?.commitmentTxid, commitmentTxid);
     assert.equal(receipt?.verifiedNewOutpoints?.length, 2);
     assert.equal(receipt?.verificationPending, undefined);
+    moved = true;
+    const historical = await recoverSeriesRenewal(query);
+    assert.deepEqual(historical?.historicalOutpoints, ["da".repeat(32) + ":0"]);
+    assert.deepEqual(historical?.verifiedNewOutpoints, ["da".repeat(32) + ":1"]);
     assert.equal((await collectBatchRegistrations(registrations))[0]?.state, "batch_succeeded");
     assert.equal(submissions, 1);
   });
@@ -396,6 +403,7 @@ test("an unresolved leg stays locked while another leg renews, until the Operato
         if (++attempts === 1) throw Error("response lost");
         return "second";
       },
+      async deleteIntent() { throw Error("no response"); },
     } as never,
   });
   const run = (candidates: typeof vaultCandidates) => new SeriesRenewalKeeper({
@@ -419,4 +427,41 @@ test("an unresolved leg stays locked while another leg renews, until the Operato
     },
   });
   assert.equal((await registrations.getLockedVtxoOutpoints()).length, 0);
+});
+
+test("SDK batch selection persists before a matching failure releases inputs", async () => {
+  const { nowSec, vaultCandidates } = renewalFixture();
+  const registrations = new InMemoryBatchRegistrationRepository();
+  let observed = false;
+  let deletes = 0;
+  const submit = createArkadeRenewalSubmitter({
+    network: "regtest", registrations,
+    arkProvider: {
+      async getInfo() {
+        return { vtxoTreeExpiry: 8192n, forfeitPubkey: bytesToHex(schnorr.getPublicKey(privFromByte(1))) };
+      },
+      async registerIntent() { return "chosen"; },
+      async confirmRegistration() {},
+      async deleteIntent() { deletes++; },
+      async *getEventStream() {
+        const intentIdHashes = [createHash("sha256").update("chosen").digest("hex")];
+        yield { type: "batch_started", id: "round", batchExpiry: 8192n, intentIdHashes };
+        yield { type: "batch_failed", id: "other", reason: "unrelated round" };
+        const [row] = await collectBatchRegistrations(registrations);
+        observed = row?.batchId === "round" && row.state === "batch_in_progress";
+        yield { type: "batch_failed", id: "round", reason: "round cancelled" };
+      },
+    } as never,
+  });
+  const keeper = new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+  });
+  const result = await keeper.runCycle({ submit, nowSec, candidates: vaultCandidates.slice(0, 1) });
+  assert.equal(result.failed, 1);
+  assert.ok(observed, keeper.allStatuses()[0]?.lastError ?? "missing batch");
+  assert.equal(deletes, 0);
+  const [failed] = await collectBatchRegistrations(registrations);
+  assert.equal(failed?.state, "batch_failed");
+  assert.equal(failed?.cancellationReason, "round cancelled");
+  assert.deepEqual(await registrations.getLockedVtxoOutpoints(), []);
 });
