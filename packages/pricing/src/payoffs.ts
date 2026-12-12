@@ -205,72 +205,32 @@ function validateSeriesQtyAndPrice(price: bigint, qty: bigint): void {
   }
 }
 
-/**
- * Exact BigInt mirror of `SeriesPayoffs.longPayoff` in `packages/contracts/ark/series_payoffs.ark`.
- * 1 Long token unit = 1 satoshi of Bitcoin notional (`100_000_000n` units = 1 Bitcoin).
- */
-export function seriesLongPayoff(input: SeriesPayoffParams & {
-  price: bigint;
-  qty: bigint;
-}): bigint {
-  const kind: SeriesKind = input.kind ?? 0;
-  validateSeriesPayoffParams({ kind, strike1: input.strike1, strike2: input.strike2 });
-  validateSeriesQtyAndPrice(input.price, input.qty);
-  const { price: st, strike1, strike2, qty } = input;
+type SeriesSettlement = SeriesPayoffParams & { price: bigint; qty: bigint };
 
-  let pay = 0n;
+// Both fractions use the settlement price as denominator. Complement before
+// integer division so a fractional satoshi is never awarded to either side.
+function longNumerator(input: SeriesSettlement): bigint {
+  validateSeriesPayoffParams(input);
+  const { kind = 0, price, strike1, strike2, qty } = input;
+  validateSeriesQtyAndPrice(price, qty);
   if (kind === 0) {
-    if (st > strike1) {
-      const eff = strike2 > 0n && st > strike2 ? strike2 : st;
-      pay = (qty * (eff - strike1)) / st;
-    }
-  } else {
-    const eff = strike2 > 0n && st < strike2 ? strike2 : st;
-    if (eff < strike1) {
-      const diff = strike1 - eff;
-      pay = diff >= st ? qty : (qty * diff) / st;
-    }
+    const capped = strike2 > 0n && price > strike2 ? strike2 : price;
+    return capped > strike1 ? capped - strike1 : 0n;
   }
-  if (pay < 0n || pay > qty) {
-    throw new Error(`series long payoff out of bounds: ${pay}`);
-  }
-  return pay;
+  const floored = price < strike2 ? strike2 : price;
+  if (floored >= strike1) return 0n;
+  const difference = strike1 - floored;
+  return difference >= price ? price : difference;
 }
 
-/**
- * Exact BigInt mirror of `SeriesPayoffs.shortPayoff` in `packages/contracts/ark/series_payoffs.ark`.
- * Uses independent floor division so for any canonical price `st` and any token split:
- *   `sum(seriesLongPayoff(st, qi)) + sum(seriesShortPayoff(st, mj)) <= Q_total`.
- */
-export function seriesShortPayoff(input: SeriesPayoffParams & {
-  price: bigint;
-  qty: bigint;
-}): bigint {
-  const kind: SeriesKind = input.kind ?? 0;
-  validateSeriesPayoffParams({ kind, strike1: input.strike1, strike2: input.strike2 });
-  validateSeriesQtyAndPrice(input.price, input.qty);
-  const { price: st, strike1, strike2, qty } = input;
+/** One long token unit represents one satoshi of Bitcoin notional. */
+export function seriesLongPayoff(input: SeriesSettlement): bigint {
+  return input.qty * longNumerator(input) / input.price;
+}
 
-  let pay = qty;
-  if (kind === 0) {
-    if (st > strike1) {
-      if (strike2 > 0n && st > strike2) {
-        pay = (qty * (st - (strike2 - strike1))) / st;
-      } else {
-        pay = (qty * strike1) / st;
-      }
-    }
-  } else {
-    const eff = strike2 > 0n && st < strike2 ? strike2 : st;
-    if (eff < strike1) {
-      const diff = strike1 - eff;
-      pay = diff >= st ? 0n : (qty * (st - diff)) / st;
-    }
-  }
-  if (pay < 0n || pay > qty) {
-    throw new Error(`series short payoff out of bounds: ${pay}`);
-  }
-  return pay;
+/** Mirror the independent floor in SeriesPayoffs.shortPayoff. */
+export function seriesShortPayoff(input: SeriesSettlement): bigint {
+  return input.qty * (input.price - longNumerator(input)) / input.price;
 }
 
 export type SeriesMaturitySplit = {
