@@ -154,14 +154,15 @@ export function bindOrderIntent(params: OrderIntentParams): BoundOrderIntent {
   };
 }
 
-function validateFunding(order: BoundOrderIntent, coin: AssetCoin, partial: boolean): void {
+function orderFunding(order: BoundOrderIntent, coin: AssetCoin, partial: boolean) {
   const locked = BigInt(coin.value);
   if (order.give.kind === "btc") {
     if (coin.assets?.length) throw new Error("expected pure BTC order coin");
     if (locked <= DUST_SATS || (!order.allowPartial && locked < order.give.amount)) {
       throw new Error("underfunded BTC order coin");
     }
-    return;
+    const availIn = locked > order.give.amount ? order.give.amount : locked;
+    return { locked, availIn, returnedSats: locked - availIn };
   }
   const [entry] = coin.assets ?? [];
   if (!entry || coin.assets?.length !== 1 || entry.assetId.toLowerCase() !== order.give.assetId.toLowerCase()) {
@@ -171,9 +172,11 @@ function validateFunding(order: BoundOrderIntent, coin: AssetCoin, partial: bool
     throw new Error("invalid order asset balance");
   }
   if (partial && locked < CARRIER_SATS) throw new Error("insufficient remainder carrier");
+  // The partial remainder retains the asset carrier until the final fill.
+  return { locked, availIn: entry.amount, returnedSats: partial ? 0n : locked };
 }
 
-function validatePayment(input: Parameters<typeof buildOrderFill>[0], paidOut: bigint): void {
+function paymentSats(input: OrderFill, paidOut: bigint, returnedSats: bigint): bigint {
   const { order, takerSpends, takerWantAssetChange: change } = input;
   if (paidOut > ORDER_MAX_UNITS || paidOut <= (order.want.kind === "btc" ? DUST_SATS : 0n)) {
     throw new Error("order payment out of bounds");
@@ -184,7 +187,7 @@ function validatePayment(input: Parameters<typeof buildOrderFill>[0], paidOut: b
   if (input.takerChangeOutputs?.some(output => output.amount < DUST_SATS)) {
     throw new Error("change output below dust");
   }
-  if (order.want.kind === "btc") return;
+  if (order.want.kind === "btc") return paidOut + returnedSats;
 
   let total = 0n;
   const seen = new Set<number>();
@@ -200,10 +203,25 @@ function validatePayment(input: Parameters<typeof buildOrderFill>[0], paidOut: b
     change.changeOutputIndex >= (input.takerChangeOutputs?.length ?? 0)
   )))) throw new Error("invalid asset change output");
   if (total !== paidOut + (change?.amount ?? 0n)) throw new Error("unbalanced order asset payment");
+  // Excess sats count toward the carrier. The solver must request any change.
+  return returnedSats >= CARRIER_SATS ? returnedSats : CARRIER_SATS;
 }
 
-/** Build `OrderIntent.fill()` (full fill or final remaining balance fill). */
-export function buildOrderFill(input: {
+function assetPayment(input: OrderFill, paidOut: bigint, firstChange: number) {
+  const { want } = input.order;
+  if (want.kind === "btc") return;
+  const ins = (input.takerWantAssetInputs ?? []).map(({ takerSpendIndex, amount }) =>
+    AssetInput.create(1 + takerSpendIndex, amount)
+  );
+  const outs = [AssetOutput.create(0, paidOut)];
+  const change = input.takerWantAssetChange;
+  if (change && change.amount > 0n) {
+    outs.push(AssetOutput.create(firstChange + change.changeOutputIndex, change.amount));
+  }
+  return AssetGroup.create(AssetId.fromString(want.assetId), null, ins, outs, []);
+}
+
+type OrderFill = {
   order: BoundOrderIntent;
   orderCoin: AssetCoin;
   takerSpends: SignedSpend[];
@@ -216,41 +234,19 @@ export function buildOrderFill(input: {
   takerWantAssetChange?: { changeOutputIndex: number; amount: bigint };
   takerReceiveCarrierSats?: bigint;
   checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
-  const { order, orderCoin, takerSpends } = input;
-  validateFunding(order, orderCoin, false);
-  const locked = BigInt(orderCoin.value);
-  let availIn: bigint;
-  let extraUserSats: bigint;
-  if (order.give.kind === "asset") {
-    const giveAssetId = order.give.assetId.toLowerCase();
-    const inAssetEntry = orderCoin.assets?.find((a) => a.assetId.toLowerCase() === giveAssetId);
-    availIn = inAssetEntry?.amount ?? 0n;
-    extraUserSats = locked;
-  } else if (order.allowPartial) {
-    if (locked > order.give.amount) {
-      availIn = order.give.amount;
-      extraUserSats = locked - order.give.amount;
-    } else {
-      availIn = locked;
-      extraUserSats = 0n;
-    }
-  } else {
-    availIn = order.give.amount;
-    extraUserSats = locked - order.give.amount;
-  }
-  if (availIn <= 0n) throw new Error("orderCoin holds zero available input units");
+};
 
+/** Build `OrderIntent.fill()` (full fill or final remaining balance fill). */
+export function buildOrderFill(input: OrderFill): BuiltOffchainTx {
+  const { order, orderCoin, takerSpends } = input;
+  const { locked, availIn, returnedSats } = orderFunding(order, orderCoin, false);
   const minReqOut = order.allowPartial
     ? (order.want.amount * availIn + order.give.amount - 1n) / order.give.amount
     : order.want.amount;
   const paidOut = input.paidOutAmount ?? minReqOut;
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below required (${minReqOut})`);
 
-  validatePayment(input, paidOut);
-  const userOutSats = order.want.kind === "btc"
-    ? paidOut + extraUserSats
-    : (extraUserSats >= CARRIER_SATS ? extraUserSats : CARRIER_SATS);
+  const userOutSats = paymentSats(input, paidOut, returnedSats);
   const takerReceiveSats = order.give.kind === "btc"
     ? availIn
     : (input.takerReceiveCarrierSats ?? CARRIER_SATS);
@@ -279,23 +275,8 @@ export function buildOrderFill(input: {
       ),
     );
   }
-  if (order.want.kind === "asset") {
-    const ins = input.takerWantAssetInputs ?? [];
-    if (ins.length === 0) throw new Error("asset want fill requires takerWantAssetInputs");
-    const outs: asset.AssetOutput[] = [AssetOutput.create(0, paidOut)];
-    if (input.takerWantAssetChange && input.takerWantAssetChange.amount > 0n) {
-      outs.push(AssetOutput.create(2 + input.takerWantAssetChange.changeOutputIndex, input.takerWantAssetChange.amount));
-    }
-    groups.push(
-      AssetGroup.create(
-        AssetId.fromString(order.want.assetId),
-        null,
-        ins.map((x) => AssetInput.create(1 + x.takerSpendIndex, x.amount)),
-        outs,
-        [],
-      ),
-    );
-  }
+  const payment = assetPayment(input, paidOut, 2);
+  if (payment) groups.push(payment);
 
   return buildCovenantTx(
     [{ script: order.script, fn: "fill", coin: orderCoin }, ...takerSpends],
@@ -306,34 +287,10 @@ export function buildOrderFill(input: {
 }
 
 /** Build pro-rata `OrderIntent.partialFill(fillIn)` tunneling the unfilled remainder (`>= minFill`) to `order.orderPkScript`. */
-export function buildOrderPartialFill(input: {
-  order: BoundOrderIntent;
-  orderCoin: AssetCoin;
-  fillIn: bigint;
-  takerSpends: SignedSpend[];
-  takerReceivePkScript: Uint8Array;
-  takerChangeOutputs?: { script: Uint8Array; amount: bigint }[];
-  takerWantAssetInputs?: { takerSpendIndex: number; amount: bigint }[];
-  paidOutAmount?: bigint;
-  takerWantAssetChange?: { changeOutputIndex: number; amount: bigint };
-  takerReceiveCarrierSats?: bigint;
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+export function buildOrderPartialFill(input: OrderFill & { fillIn: bigint }): BuiltOffchainTx {
   const { order, orderCoin, fillIn, takerSpends } = input;
   if (!order.allowPartial) throw new Error("OrderIntent has allowPartial=false");
-  validateFunding(order, orderCoin, true);
-  const locked = BigInt(orderCoin.value);
-  let availIn: bigint;
-  let overfundedBtcSats = 0n;
-  if (order.give.kind === "asset") {
-    const giveAssetId = order.give.assetId.toLowerCase();
-    availIn = orderCoin.assets?.find((a) => a.assetId.toLowerCase() === giveAssetId)?.amount ?? 0n;
-  } else if (locked > order.give.amount) {
-    availIn = order.give.amount;
-    overfundedBtcSats = locked - order.give.amount;
-  } else {
-    availIn = locked;
-  }
+  const { locked, availIn, returnedSats } = orderFunding(order, orderCoin, true);
   const remIn = availIn - fillIn;
   if (fillIn < order.minFill || remIn < order.minFill) {
     throw new Error(`fillIn (${fillIn}) and remainder (${remIn}) must both be >= minFill (${order.minFill})`);
@@ -343,16 +300,13 @@ export function buildOrderPartialFill(input: {
   if (paidOut < minReqOut) throw new Error(`paidOutAmount (${paidOut}) below pro-rata minimum (${minReqOut})`);
 
   const remOutSats = order.give.kind === "btc" ? remIn : locked;
-  validatePayment(input, paidOut);
-  const userOutSats = order.want.kind === "btc"
-    ? paidOut + overfundedBtcSats
-    : (overfundedBtcSats >= CARRIER_SATS ? overfundedBtcSats : CARRIER_SATS);
+  const userOutSats = paymentSats(input, paidOut, returnedSats);
   const takerReceiveSats = order.give.kind === "btc"
     ? fillIn
     : (input.takerReceiveCarrierSats ?? CARRIER_SATS);
 
   const outputs: { script: Uint8Array; amount: bigint }[] = [
-    { script: order.userPkScript, amount: userOutSats }, // vout 0: maker pro-rata payout (+ any overfunded BTC excess)
+    { script: order.userPkScript, amount: userOutSats }, // vout 0: user payment including any excess sats
     { script: order.orderPkScript, amount: remOutSats }, // vout 1: unfilled remainder tunneled to self
     { script: input.takerReceivePkScript, amount: takerReceiveSats }, // vout 2: taker receives fillIn
     ...(input.takerChangeOutputs ?? []),
@@ -376,23 +330,8 @@ export function buildOrderPartialFill(input: {
       ),
     );
   }
-  if (order.want.kind === "asset") {
-    const ins = input.takerWantAssetInputs ?? [];
-    if (ins.length === 0) throw new Error("asset want partialFill requires takerWantAssetInputs");
-    const outs: asset.AssetOutput[] = [AssetOutput.create(0, paidOut)];
-    if (input.takerWantAssetChange && input.takerWantAssetChange.amount > 0n) {
-      outs.push(AssetOutput.create(3 + input.takerWantAssetChange.changeOutputIndex, input.takerWantAssetChange.amount));
-    }
-    groups.push(
-      AssetGroup.create(
-        AssetId.fromString(order.want.assetId),
-        null,
-        ins.map((x) => AssetInput.create(1 + x.takerSpendIndex, x.amount)),
-        outs,
-        [],
-      ),
-    );
-  }
+  const payment = assetPayment(input, paidOut, 3);
+  if (payment) groups.push(payment);
 
   return buildCovenantTx(
     [{ script: order.script, fn: "partialFill", callArgs: { fillIn }, coin: orderCoin }, ...takerSpends],

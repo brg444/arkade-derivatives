@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { getArkPsbtFields, OperatorKeyTweak } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+
+import {
+  bindBilateralOption,
+  bindOrderIntent,
+  bindSeries,
+  bindSeriesExitIntent,
+  bindSeriesGenesisVault,
+  bindSeriesOpenIntent,
+  buildOptionClose,
+  buildOptionIntentCancel,
+  buildOptionSettle,
+  buildOptionSettleDiaBackup,
+  bytesToHex,
+  signOptionClose,
+} from "./index.js";
+import {
+  privFromByte,
+  p2trFromKey,
+  OP_KEY,
+  WRITER_KEY,
+  HOLDER_KEY,
+  ORACLE_A_KEY,
+  ORACLE_B_KEY,
+  ORACLE_C_KEY,
+  BACKUP_A_KEY,
+  BACKUP_B_KEY,
+  PUBLISHER_KEY,
+  PAYOUT_KEY,
+  KEEPER_A_KEY,
+  KEEPER_B_KEY,
+  GENESIS_TXID,
+  USD_ASSET_ID,
+  EXPIRY,
+  DEADLINE,
+  dummyPrevTx,
+  testCheckpoint,
+} from "./test-fixtures.js";
+
+test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts", () => {
+  const goldenPath = new URL("../../contracts/go/golden_native_pkscripts.json", import.meta.url);
+  const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
+
+  const option = bindBilateralOption({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    side: 1,
+    kind: 7,
+    strike: 2_400_000n,
+    limit: 8_000_000n,
+    collateral: 5_000_000n,
+    premium: 3_000_000n,
+    fundingMode: 1,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    payoutAmount: 2_000_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+    writerPk: WRITER_KEY,
+    writerPayoutKey: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    holderPayoutKey: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+
+  const genVault = bindSeriesGenesisVault({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    publisherPk: PUBLISHER_KEY,
+    exitDelay: 2_048n,
+  });
+
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+
+  const openIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    series,
+    payoutPkScript: p2trFromKey(PAYOUT_KEY),
+    collateral: 4_400_000n,
+    payoutAssetId: USD_ASSET_ID,
+    payoutAssetAmount: 1_000_000_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  const exitIntent = bindSeriesExitIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    minBtcOut: 4_400_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  const orderIntent = bindOrderIntent({
+    operatorKey: OP_KEY,
+    singleOperatorKey: true,
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 200_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  assert.equal(bytesToHex(option.vaultPkScript), golden.OptionVault, "OptionVault pkScript mismatch");
+  assert.equal(bytesToHex(option.intentPkScript), golden.OptionIntent, "OptionIntent pkScript mismatch");
+  assert.equal(
+    bytesToHex(genVault.pkScript),
+    golden.SeriesGenesisVault,
+    "SeriesGenesisVault pkScript mismatch",
+  );
+  assert.equal(bytesToHex(series.vaultPkScript), golden.SeriesVault, "SeriesVault pkScript mismatch");
+  assert.equal(bytesToHex(series.mintPkScript), golden.SeriesMint, "SeriesMint pkScript mismatch");
+  assert.equal(
+    bytesToHex(openIntent.intentPkScript),
+    golden.SeriesOpenIntent,
+    "SeriesOpenIntent pkScript mismatch",
+  );
+  assert.equal(
+    bytesToHex(exitIntent.intentPkScript),
+    golden.SeriesExitIntent,
+    "SeriesExitIntent pkScript mismatch",
+  );
+  assert.equal(bytesToHex(orderIntent.orderPkScript), golden.OrderIntent, "OrderIntent pkScript mismatch");
+});
+
+test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lockTime + sequence", async () => {
+  const option = bindBilateralOption({
+    operatorKey: OP_KEY,
+    side: 1,
+    kind: 0,
+    strike: 5_000_000n,
+    limit: 0n,
+    collateral: 5_000_000n,
+    premium: 500_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    writerPk: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+  const cp = testCheckpoint();
+
+  // cancelCltv on OptionIntent must set lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
+  const intentCoin = {
+    txid: "aa".repeat(32),
+    vout: 0,
+    value: 500_000n,
+    prevTx: dummyPrevTx(option.intentPkScript, 500_000n),
+  };
+  const cancelAuto = buildOptionIntentCancel({ option, intentCoin, auto: true, checkpoint: cp });
+  assert.equal(cancelAuto.arkTx.lockTime, Number(DEADLINE));
+  assert.equal(cancelAuto.checkpoints[0]!.lockTime, Number(DEADLINE));
+  assert.equal(cancelAuto.arkTx.getInput(0).sequence, 0xfffffffe);
+  assert.equal(cancelAuto.checkpoints[0]!.getInput(0).sequence, 0xfffffffe);
+
+  // Native OptionIntent spend carries deduplicated OperatorKeyTweak hashes for sibling covenant leaves
+  // (cancel and cancelAuto share identical refundToUser bytecode, so cancelCltv reveals finalize's hash = 1).
+  const tweaks = getArkPsbtFields(cancelAuto.arkTx, 0, OperatorKeyTweak);
+  assert.ok(
+    tweaks.length > 0 && tweaks[0]!.length === 1,
+    "expected arkadetweak hash for sibling finalize covenant path",
+  );
+
+  // Cooperative close signing produces valid BIP-340 signatures over checkpoint-bound ArkadeTapSighash
+  const vaultCoin = {
+    txid: "bb".repeat(32),
+    vout: 0,
+    value: 5_000_000n,
+    prevTx: dummyPrevTx(option.vaultPkScript, 5_000_000n),
+  };
+  const closeOuts = [
+    { script: option.holderPkScript, amount: 2_000_000n },
+    { script: option.writerPkScript, amount: 3_000_000n },
+  ];
+  const settlement = {
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    fixing: {
+      price: 1n,
+      time: EXPIRY,
+      intentExpiry: EXPIRY + 60n,
+      nonce: 1n,
+      sig: new Uint8Array(64),
+      oracleSig: new Uint8Array(64),
+      diaKey: 0n,
+    },
+    payouts: closeOuts,
+    checkpoint: cp,
+  };
+  assert.throws(() => buildOptionSettle(settlement), /DIA signature/);
+  assert.throws(() => buildOptionSettleDiaBackup({ ...settlement, backupIdx: 0 }), /DIA signature/);
+
+  const wSign = await signOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    closeDeadline: DEADLINE,
+    signer: privFromByte(0x02),
+    checkpoint: cp,
+  });
+  const hSign = await signOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    closeDeadline: DEADLINE,
+    signer: privFromByte(0x03),
+    checkpoint: cp,
+  });
+  assert.deepEqual(wSign.sighash, hSign.sighash);
+  assert.equal(schnorr.verify(wSign.signature, wSign.sighash, WRITER_KEY), true);
+  assert.equal(schnorr.verify(hSign.signature, hSign.sighash, HOLDER_KEY), true);
+  const closed = buildOptionClose({
+    vault: { script: option.vaultScript, coin: vaultCoin },
+    outputs: closeOuts,
+    writerSig: wSign.signature,
+    holderSig: hSign.signature,
+    closeDeadline: DEADLINE,
+    checkpoint: cp,
+  });
+  assert.equal(getArkPsbtFields(closed.arkTx, 0, OperatorKeyTweak)[0]!.length >= 4, true);
+});

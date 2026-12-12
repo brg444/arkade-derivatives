@@ -288,6 +288,12 @@ export async function createOracleService(deps: OracleServiceDeps) {
     return store.fixingCount() > beforeCount;
   }
 
+  function finalizeWindow(expiry: number, current: number): boolean {
+    if (!isFinalizeReady(expiry, current)) return false;
+    const chosen = store.getWindowSamples(expiry, lagS).find(verifiedSample);
+    return chosen !== undefined && signAndStoreFixing(expiry, chosen);
+  }
+
   function finalizeDue(): number {
     if (!deps.oracleKey || !oraclePkHex) return 0;
     const current = now();
@@ -295,20 +301,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
     const dueExpiries = store.dueCandidateExpiries(current, lagS, gridS);
     let finalized = 0;
     for (const expiryN of dueExpiries) {
-      if (!isFinalizeReady(expiryN, current)) continue;
-      const chosen = store.getWindowSamples(expiryN, lagS).find(verifiedSample);
-      if (!chosen || !chosen.raw || !chosen.sig || !chosen.nonce || typeof chosen.intentExpiry !== "number") continue;
-      if (
-        signAndStoreFixing(expiryN, {
-          raw: chosen.raw,
-          time: chosen.time,
-          nonce: chosen.nonce,
-          intentExpiry: chosen.intentExpiry,
-          sig: chosen.sig,
-        })
-      ) {
-        finalized += 1;
-      }
+      if (finalizeWindow(expiryN, current)) finalized += 1;
     }
     return finalized;
   }
@@ -473,23 +466,8 @@ export async function createOracleService(deps: OracleServiceDeps) {
           }
         }
 
-        // 3. Finalize strictly from our own deterministic canonical rule (`ORDER BY time ASC, nonce ASC`)
-        //    over the union of cryptographically verified DIA prints once `peerWaitS` has elapsed (A05 fix).
-        if (!isFinalizeReady(expiryN, current)) continue;
-        const chosen = store.getWindowSamples(expiryN, lagS).find(verifiedSample);
-        if (chosen && chosen.raw && chosen.sig && chosen.nonce && typeof chosen.intentExpiry === "number") {
-          if (
-            signAndStoreFixing(expiryN, {
-              raw: chosen.raw,
-              time: chosen.time,
-              nonce: chosen.nonce,
-              intentExpiry: chosen.intentExpiry,
-              sig: chosen.sig,
-            })
-          ) {
-            finalized += 1;
-          }
-        }
+        // Apply the same time and nonce ordering after merging verified peer samples.
+        if (finalizeWindow(expiryN, current)) finalized += 1;
       }
       return finalized;
     })().finally(() => {

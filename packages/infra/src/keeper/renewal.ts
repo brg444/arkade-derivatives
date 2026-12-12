@@ -212,6 +212,68 @@ function assetsExactlyMatch(
   return true;
 }
 
+// A finalized batch cannot be registered again. Report indexer lag to the
+// caller without routing a spent input back into the submission retry loop.
+async function reconcileRenewal(
+  indexer: IndexerProvider | undefined,
+  candidates: readonly RenewalCandidate[],
+  commitmentTxid: string,
+) {
+  let verifiedNewOutpoints: string[] | undefined;
+  let verificationPending = false;
+  let verificationWarning: string | undefined;
+  if (indexer) {
+    try {
+      const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
+      const page = await indexer.getVtxos({ scripts, spendableOnly: true });
+      const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
+      const wantCommit = commitmentTxid.toLowerCase();
+      const usedOutpoints = new Set<string>();
+      const matched: string[] = [];
+      const missing: string[] = [];
+      for (const c of candidates) {
+        const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
+        const match = spendable.find((v) => {
+          const opKey = `${v.txid}:${v.vout}`;
+          if (opKey === c.outpointKey || usedOutpoints.has(opKey)) return false;
+          if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
+          if (BigInt(v.value) !== c.leg.coin.value) return false;
+          if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
+          const commits = extractCommitmentIds(v);
+          if (commits.length === 0 || !commits.includes(wantCommit)) return false;
+          const expirySec = extractBatchExpirySec(v);
+          if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
+          return true;
+        });
+        if (!match) {
+          missing.push(c.outpointKey);
+          continue;
+        }
+        const opKey = `${match.txid}:${match.vout}`;
+        usedOutpoints.add(opKey);
+        matched.push(opKey);
+      }
+      if (missing.length > 0) {
+        verificationPending = true;
+        verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
+        if (matched.length > 0) verifiedNewOutpoints = matched;
+      } else {
+        verifiedNewOutpoints = matched;
+      }
+    } catch (idxErr) {
+      verificationPending = true;
+      verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
+        idxErr instanceof Error ? idxErr.message : String(idxErr)
+      }`;
+    }
+  }
+
+  return {
+    ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
+    ...(verificationPending ? { verificationPending: true, verificationWarning } : {}),
+  };
+}
+
 /**
  * Create a full native `arkd >= 0.9.27` batch-round renewal submitter (audit H1 + C1 + A06 + A07 fixes).
  *
@@ -399,62 +461,8 @@ export function createArkadeRenewalSubmitter(opts: {
         throw new Error("batch finalized without commitmentTxid");
       }
 
-      let verifiedNewOutpoints: string[] | undefined;
-      let verificationPending = false;
-      let verificationWarning: string | undefined;
-      if (opts.indexer) {
-        try {
-          const scripts = [...new Set(candidates.map((c) => bytesToHex(c.leg.script.pkScript)))];
-          const page = await opts.indexer.getVtxos({ scripts, spendableOnly: true });
-          const spendable = (page.vtxos ?? []) as unknown as IndexerVtxoLike[];
-          const wantCommit = commitmentTxid.toLowerCase();
-          const usedOutpoints = new Set<string>();
-          const matched: string[] = [];
-          const missing: string[] = [];
-          for (const c of candidates) {
-            const wantScript = bytesToHex(c.leg.script.pkScript).toLowerCase();
-            const match = spendable.find((v) => {
-              const opKey = `${v.txid}:${v.vout}`;
-              if (opKey === c.outpointKey || usedOutpoints.has(opKey)) return false;
-              if ((v.script?.toLowerCase() ?? "") !== wantScript) return false;
-              if (BigInt(v.value) !== c.leg.coin.value) return false;
-              if (!assetsExactlyMatch(v.assets, c.leg.coin.assets)) return false;
-              const commits = extractCommitmentIds(v);
-              if (commits.length === 0 || !commits.includes(wantCommit)) return false;
-              const expirySec = extractBatchExpirySec(v);
-              if (c.expiresAt > 0 && (expirySec === undefined || expirySec <= c.expiresAt)) return false;
-              return true;
-            });
-            if (!match) {
-              missing.push(c.outpointKey);
-              continue;
-            }
-            const opKey = `${match.txid}:${match.vout}`;
-            usedOutpoints.add(opKey);
-            matched.push(opKey);
-          }
-          if (missing.length > 0) {
-            verificationPending = true;
-            verificationWarning = `post-finalization indexer reconciliation pending for ${missing.join(", ")} (commitment ${commitmentTxid})`;
-            if (matched.length > 0) verifiedNewOutpoints = matched;
-          } else {
-            verifiedNewOutpoints = matched;
-          }
-        } catch (idxErr) {
-          verificationPending = true;
-          verificationWarning = `post-finalization indexer query failed (commitment ${commitmentTxid}): ${
-            idxErr instanceof Error ? idxErr.message : String(idxErr)
-          }`;
-        }
-      }
-
-      return {
-        finalized: true,
-        commitmentTxid,
-        intentId,
-        ...(verifiedNewOutpoints ? { verifiedNewOutpoints } : {}),
-        ...(verificationPending ? { verificationPending: true, verificationWarning } : {}),
-      };
+      const verification = await reconcileRenewal(opts.indexer, candidates, commitmentTxid);
+      return { finalized: true, commitmentTxid, intentId, ...verification };
     } catch (err) {
       if (registered && !forfeiting) {
         await opts.arkProvider
