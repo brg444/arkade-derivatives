@@ -344,3 +344,94 @@ func TestAudit_SeriesVaultSubdustRemainderSolvencyL2(t *testing.T) {
 		t.Fatalf("330-sat topped-up remainder failed: %v", err)
 	}
 }
+
+// Phase-3 regression P3-2: SeriesVault.reboard and SeriesMint.reboard accept a trailing keeper
+// fee-funding input (vin N+1) with optional change output (vout N) paying positive intent fees
+// without altering any contract artifact, while still rejecting any fee deducted from vout 0.
+func TestPhase3_ReboardWithTrailingFeeInput(t *testing.T) {
+	vault, cfg, keeperAPriv, _ := buildSeriesVaultForAudit(t)
+	keeperFeeScript := p2trScript(xOnlyPub(privKeyFromByte(44)))
+	cosigner := "03" + "ee" + fmt.Sprintf("%062x", 8)
+	validCanon, err := canonicalIntent(t, `{"type":"register","onchain_output_indexes":[],"valid_at":0,"expire_at":0,"cosigners_public_keys":["`+cosigner+`"]}`)
+	if err != nil {
+		t.Fatalf("canonical: %v", err)
+	}
+
+	toSpend := dummyOutPoint(70, 0)
+	vaultOp := dummyOutPoint(71, 0)
+	feeOp := dummyOutPoint(72, 0)
+	prev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		toSpend: wire.NewTxOut(0, vault.pkScript),
+		vaultOp: wire.NewTxOut(1_000_000, vault.pkScript),
+		feeOp:   wire.NewTxOut(5_000, keeperFeeScript),
+	}}
+
+	// SeriesVault.reboard with trailing fee input paying 1_000 sats fee (4_000 change)
+	proof := wire.NewMsgTx(2)
+	proof.AddTxIn(wire.NewTxIn(&toSpend, nil, nil))
+	proof.AddTxIn(wire.NewTxIn(&vaultOp, nil, nil))
+	proof.AddTxIn(wire.NewTxIn(&feeOp, nil, nil))
+	proof.AddTxOut(wire.NewTxOut(1_000_000, vault.pkScript)) // exact vault tunnel at vout 0
+	proof.AddTxOut(wire.NewTxOut(4_000, keeperFeeScript))    // keeper fee change at vout 1 -> 1_000 sat fee
+	sighash := mustArkadeSighash(t, proof, prev, 1, vault.leafScripts["reboard"])
+	sig, _ := schnorr.Sign(keeperAPriv, sighash)
+	if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, proof, 1, prev, wire.TxWitness{sig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(validCanon)); err != nil {
+		t.Fatalf("SeriesVault.reboard with trailing fee input failed: %v", err)
+	}
+
+	// Negative check: deducting even 1 sat from vout 0 MUST still fail
+	shortVault := wire.NewMsgTx(2)
+	shortVault.AddTxIn(wire.NewTxIn(&toSpend, nil, nil))
+	shortVault.AddTxIn(wire.NewTxIn(&vaultOp, nil, nil))
+	shortVault.AddTxOut(wire.NewTxOut(999_999, vault.pkScript))
+	shortSig, _ := schnorr.Sign(keeperAPriv, mustArkadeSighash(t, shortVault, prev, 1, vault.leafScripts["reboard"]))
+	if err := execArkadeLeaf(t, vault, "reboard", "reboard", cfg.operatorKey, shortVault, 1, prev, wire.TxWitness{shortSig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(validCanon)); err == nil {
+		t.Fatal("expected fee deduction from SeriesVault vout 0 to be rejected")
+	}
+
+	// SeriesMint.reboard with controlAsset on vin 1 -> vout 0 + trailing pure-BTC fee input at vin 2 -> change at vout 1
+	ctrlAsset := makeAssetId(0xaa, 0)
+	longAsset := makeAssetId(0xaa, 1)
+	shortAsset := makeAssetId(0xaa, 2)
+	mintC := compileArtifact(t, loadArtifact(t, "series_mint.artifact.json"), map[string][]byte{
+		"controlAsset.txid":    append([]byte(nil), ctrlAsset.Txid[:]...),
+		"controlAsset.gidx":    int64Bytes(int64(ctrlAsset.Index)),
+		"longAsset.txid":       append([]byte(nil), longAsset.Txid[:]...),
+		"longAsset.gidx":       int64Bytes(int64(longAsset.Index)),
+		"shortAsset.txid":      append([]byte(nil), shortAsset.Txid[:]...),
+		"shortAsset.gidx":      int64Bytes(int64(shortAsset.Index)),
+		"vaultScript.program":  vault.pkScript[2:],
+		"vaultScript.version":  int64Bytes(1),
+		"expiry":               int64Bytes(recordedDiaPrimary.expiry),
+		"backupPkA":            xOnlyPub(privKeyFromByte(15)),
+		"backupPkB":            xOnlyPub(privKeyFromByte(16)),
+		"keeperPkA":            xOnlyPub(keeperAPriv),
+		"keeperPkB":            xOnlyPub(privKeyFromByte(20)),
+		"emergencyDelay":       int64Bytes(exitSequence(testEmergencyDelay)),
+	}, cfg)
+
+	mintOp := dummyOutPoint(73, 0)
+	mintPrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		toSpend: wire.NewTxOut(0, mintC.pkScript),
+		mintOp:  wire.NewTxOut(330, mintC.pkScript),
+		feeOp:   wire.NewTxOut(5_000, keeperFeeScript),
+	}}
+	ctrlPkt := makeAssetPacketTxOut(t, asset.Packet{
+		{
+			AssetId: &ctrlAsset,
+			Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 1, Amount: 1}},
+			Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 0, Amount: 1}},
+		},
+	})
+	mintProof := wire.NewMsgTx(2)
+	mintProof.AddTxIn(wire.NewTxIn(&toSpend, nil, nil))
+	mintProof.AddTxIn(wire.NewTxIn(&mintOp, nil, nil))
+	mintProof.AddTxIn(wire.NewTxIn(&feeOp, nil, nil))
+	mintProof.AddTxOut(wire.NewTxOut(330, mintC.pkScript))
+	mintProof.AddTxOut(wire.NewTxOut(4_000, keeperFeeScript))
+	mintProof.AddTxOut(ctrlPkt)
+	mintSig, _ := schnorr.Sign(keeperAPriv, mustArkadeSighash(t, mintProof, mintPrev, 1, mintC.leafScripts["reboard"]))
+	if err := execArkadeLeaf(t, mintC, "reboard", "reboard", cfg.operatorKey, mintProof, 1, mintPrev, wire.TxWitness{mintSig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(validCanon)); err != nil {
+		t.Fatalf("SeriesMint.reboard with trailing fee input failed: %v", err)
+	}
+}

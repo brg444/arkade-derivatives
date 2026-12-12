@@ -2,18 +2,26 @@ import {
   bytesToHex,
   signReboardProof,
   type ReboardAuthSpec,
+  type ReboardFeeFunding,
   type ReboardLeg,
 } from "@arkade-os/derivatives-sdk";
 import {
   arkade,
+  ArkAddress,
   Batch,
+  Estimator,
   networks,
+  Proof,
   TreeSignerSession,
+  VtxoScript,
   type ArkProvider,
   type EmulatorProvider,
+  type FeeOutput,
   type IndexerProvider,
-  type Proof,
+  type IntentFeeConfig,
+  type OffchainInput,
   type SignerSession,
+  type Transaction,
 } from "@arkade-os/sdk";
 import { base64 } from "@scure/base";
 
@@ -34,8 +42,60 @@ export type RenewalCandidate = {
   kind: "vault" | "mint_lane";
   outpointKey: string;
   expiresAt: number;
+  /** Optional VTXO creation timestamp (Unix seconds) forwarded to Operator CEL fee schedules. */
+  createdAt?: number;
+  /** Optional swept/recoverable flag forwarded to Operator CEL fee schedules. */
+  isSwept?: boolean;
   leg: ReboardLeg;
 };
+
+/** Optional provider returning a keeper-owned pure-Bitcoin VTXO to fund non-zero Operator renewal fees (`P3-2`). */
+export type RenewalFeeProvider = (input: {
+  candidates: readonly RenewalCandidate[];
+}) => Promise<ReboardFeeFunding | undefined> | ReboardFeeFunding | undefined;
+
+/**
+ * Evaluate the Operator's CEL intent-fee schedule (`arkProvider.getInfo().fees.intentFee`)
+ * over a batch of covenant renewal legs plus any optional trailing keeper fee coin (`P3-2`).
+ */
+export function estimateReboardIntentFee(input: {
+  intentFee?: IntentFeeConfig | null;
+  candidates: readonly RenewalCandidate[];
+  feeFunding?: Pick<ReboardFeeFunding, "coin" | "feeSats" | "changeAddress" | "changePkScript">;
+}): bigint {
+  const estimator = new Estimator(input.intentFee ?? {});
+  const offchainInputs: OffchainInput[] = input.candidates.map((c) => ({
+    amount: c.leg.coin.value,
+    type: c.isSwept ? "recoverable" : "vtxo",
+    weight: 0,
+    ...(c.createdAt !== undefined && c.createdAt > 0 ? { birth: new Date(c.createdAt * 1000) } : {}),
+    ...(c.expiresAt > 0 ? { expiry: new Date(c.expiresAt * 1000) } : {}),
+  }));
+  const offchainOutputs: FeeOutput[] = input.candidates.map((c) => ({
+    amount: c.leg.coin.value,
+    script: bytesToHex(c.leg.script.pkScript),
+  }));
+  if (input.feeFunding) {
+    const fc = input.feeFunding.coin;
+    offchainInputs.push({
+      amount: fc.value,
+      type: fc.isSwept ? "recoverable" : "vtxo",
+      weight: 0,
+      ...(fc.createdAt !== undefined && fc.createdAt > 0 ? { birth: new Date(fc.createdAt * 1000) } : {}),
+      ...(fc.expiresAt !== undefined && fc.expiresAt > 0 ? { expiry: new Date(fc.expiresAt * 1000) } : {}),
+    });
+    const changeSats = fc.value > input.feeFunding.feeSats ? fc.value - input.feeFunding.feeSats : 0n;
+    if (changeSats > 0n) {
+      const changeScript = input.feeFunding.changePkScript
+        ?? (input.feeFunding.changeAddress ? ArkAddress.decode(input.feeFunding.changeAddress).pkScript : undefined);
+      if (changeScript) {
+        offchainOutputs.push({ amount: changeSats, script: bytesToHex(changeScript) });
+      }
+    }
+  }
+  const fee = estimator.evaluate(offchainInputs, [], offchainOutputs, []);
+  return BigInt(Math.max(0, Math.ceil(fee.satoshis)));
+}
 
 export type RenewalLegStatus = {
   outpointKey: string;
@@ -79,6 +139,8 @@ export type RenewalSubmitter = (input: {
   cosignerPubkeyHex: string;
   candidates: readonly RenewalCandidate[];
   emulatorEntries: readonly { vin: number; script: Uint8Array; witness: Uint8Array }[];
+  /** Optional trailing keeper fee-funding VTXO attached to this batch proof (`P3-2`). */
+  feeFunding?: ReboardFeeFunding;
 }) => Promise<RenewalRoundReceipt>;
 
 export type RenewalBatchResult = {
@@ -179,6 +241,7 @@ export function createArkadeRenewalSubmitter(opts: {
 
   return async ({
     proofBase64,
+    proofTx,
     message,
     deleteProofBase64,
     deleteMessage,
@@ -186,8 +249,29 @@ export function createArkadeRenewalSubmitter(opts: {
     cosignerPubkeyHex,
     candidates,
     emulatorEntries,
+    feeFunding,
   }): Promise<RenewalRoundReceipt> => {
-    const outpoints = candidates.map((c) => `${c.leg.coin.txid}:${c.leg.coin.vout}`);
+    // P3-2: fail closed before calling `registerIntent` if the Operator charges a renewal intent fee
+    // exceeding what the proof funds (avoids doomed 0-fee registrations and potential script bans).
+    if (typeof opts.arkProvider.getInfo === "function") {
+      const info = await opts.arkProvider.getInfo();
+      const requiredFeeSats = estimateReboardIntentFee({
+        intentFee: info?.fees?.intentFee,
+        candidates,
+        ...(feeFunding ? { feeFunding } : {}),
+      });
+      const availableFeeSats = BigInt(Proof.fee(proofTx));
+      if (availableFeeSats < requiredFeeSats) {
+        throw new Error(
+          `renewal proof fee (${availableFeeSats} sats) is below operator required intent fee (${requiredFeeSats} sats); configure feeProvider or verify zero-fee operator renewal policy`,
+        );
+      }
+    }
+
+    const outpoints = [
+      ...candidates.map((c) => `${c.leg.coin.txid}:${c.leg.coin.vout}`),
+      ...(feeFunding ? [`${feeFunding.coin.txid}:${feeFunding.coin.vout}`] : []),
+    ];
     const signedProof = opts.emulator
       ? await opts.emulator.submitIntent({ proof: proofBase64, message })
       : proofBase64;
@@ -195,7 +279,7 @@ export function createArkadeRenewalSubmitter(opts: {
       ? await opts.emulator.submitIntent({ proof: deleteProofBase64, message: deleteMessage })
       : deleteProofBase64;
 
-    const coins = candidates.map((c, k) => {
+    const coins: Record<string, unknown>[] = candidates.map((c, k) => {
       const fn = c.leg.script.functionByName("reboard");
       if (!fn?.arkadeScript) throw new Error(`missing reboard function on ${c.outpointKey}`);
       return {
@@ -212,13 +296,69 @@ export function createArkadeRenewalSubmitter(opts: {
       };
     });
 
-    const recipients = candidates.map((c) => ({
-      address: c.leg.script.address(net.hrp, c.leg.script.tweakedPublicKey).encode(),
-      amount: Number(c.leg.coin.value),
-      ...(c.leg.coin.assets?.length
-        ? { assets: c.leg.coin.assets.map((a) => ({ assetId: a.assetId, amount: Number(a.amount) })) }
-        : {}),
-    }));
+    const recipients: { address: string; amount: number; assets?: { assetId: string; amount: number }[] }[] =
+      candidates.map((c) => ({
+        address: c.leg.script.address(net.hrp, c.leg.script.tweakedPublicKey).encode(),
+        amount: Number(c.leg.coin.value),
+        ...(c.leg.coin.assets?.length
+          ? { assets: c.leg.coin.assets.map((a) => ({ assetId: a.assetId, amount: Number(a.amount) })) }
+          : {}),
+      }));
+
+    let selectiveFeeSigner:
+      | {
+          xOnlyPublicKey: () => Promise<Uint8Array>;
+          sign: (tx: Transaction, inputIndexes?: number[]) => Promise<Transaction>;
+        }
+      | undefined;
+    if (feeFunding) {
+      if (!feeFunding.signer) {
+        throw new Error("createArkadeRenewalSubmitter: feeFunding requires a signer to sign fee coin forfeits");
+      }
+      const feeVtxoScript = VtxoScript.decode(feeFunding.coin.tapTree);
+      coins.push({
+        txid: feeFunding.coin.txid,
+        vout: feeFunding.coin.vout,
+        value: Number(feeFunding.coin.value),
+        script: bytesToHex(feeVtxoScript.pkScript),
+        tapTree: feeFunding.coin.tapTree,
+        forfeitTapLeafScript: feeFunding.coin.tapLeafScript,
+        proofTapLeafScript: feeFunding.coin.tapLeafScript,
+        arkadeScriptBytes: new Uint8Array(0),
+        ...(feeFunding.coin.prevTx ? { prevTx: feeFunding.coin.prevTx } : {}),
+      });
+      const changeSats = feeFunding.coin.value - feeFunding.feeSats;
+      if (changeSats > 0n) {
+        if (!feeFunding.changeAddress) {
+          throw new Error(
+            "createArkadeRenewalSubmitter: feeFunding with positive change requires changeAddress for batch validation",
+          );
+        }
+        recipients.push({
+          address: feeFunding.changeAddress,
+          amount: Number(changeSats),
+        });
+      }
+      const feeTxid = feeFunding.coin.txid.toLowerCase();
+      const feeVout = feeFunding.coin.vout;
+      const baseSigner = feeFunding.signer;
+      selectiveFeeSigner = {
+        xOnlyPublicKey: () => baseSigner.xOnlyPublicKey(),
+        sign: async (tx: Transaction, inputIndexes?: number[]) => {
+          // Only sign forfeits spending the keeper's fee coin; leave Arkade Script covenant forfeits untouched.
+          const matching: number[] = [];
+          for (let i = 0; i < tx.inputsLength; i += 1) {
+            if (inputIndexes && !inputIndexes.includes(i)) continue;
+            const inp = tx.getInput(i);
+            if (inp?.txid && bytesToHex(inp.txid).toLowerCase() === feeTxid && inp.index === feeVout) {
+              matching.push(i);
+            }
+          }
+          if (matching.length === 0) return tx;
+          return baseSigner.sign(tx, matching);
+        },
+      };
+    }
 
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), roundTimeoutMs);
@@ -234,7 +374,7 @@ export function createArkadeRenewalSubmitter(opts: {
       const handler = arkade.createArkadeBatchHandler(
         intentId,
         coins as never,
-        undefined,
+        selectiveFeeSigner as never,
         signedProof,
         message,
         signerSession,
@@ -347,6 +487,7 @@ export function createArkadeRenewalSubmitter(opts: {
 export class SeriesRenewalKeeper {
   private readonly auth: ReboardAuthSpec;
   private readonly createSignerSession: () => SignerSession;
+  private readonly feeProvider?: RenewalFeeProvider;
   private readonly renewalWindowS: number;
   private readonly batchSize: number;
   private readonly urgentWindowS: number;
@@ -363,6 +504,8 @@ export class SeriesRenewalKeeper {
     auth: ReboardAuthSpec;
     /** Optional factory for per-batch ephemeral MuSig2 cosigner sessions (defaults to `TreeSignerSession.random`). */
     createSignerSession?: () => SignerSession;
+    /** Optional keeper fee-coin provider for Operators enforcing positive renewal intent fees (`P3-2`). */
+    feeProvider?: RenewalFeeProvider;
     renewalWindowS?: number;
     batchSize?: number;
     urgentWindowS?: number;
@@ -376,6 +519,7 @@ export class SeriesRenewalKeeper {
     if (!opts.auth) throw new Error("SeriesRenewalKeeper requires authorized reboard `auth` signer");
     this.auth = opts.auth;
     this.createSignerSession = opts.createSignerSession ?? (() => TreeSignerSession.random());
+    this.feeProvider = opts.feeProvider;
     this.renewalWindowS = Math.max(60, Math.floor(opts.renewalWindowS ?? DEFAULT_RENEWAL_WINDOW_S));
     this.batchSize = Math.min(
       MAX_REBOARD_BATCH_SIZE,
@@ -458,10 +602,12 @@ export class SeriesRenewalKeeper {
   ): Promise<RenewalRoundReceipt> {
     const signerSession = this.createSignerSession();
     const cosignerPubkeyHex = bytesToHex(await signerSession.getPublicKey());
+    const feeFunding = this.feeProvider ? await this.feeProvider({ candidates: batch }) : undefined;
     const signed = await signReboardProof({
       legs: batch.map((b) => b.leg),
       cosignerPubkeyHex,
       auth: this.auth,
+      ...(feeFunding ? { feeFunding } : {}),
     });
     const receipt = await submit({
       proofBase64: base64.encode(signed.proofTx.toPSBT()),
@@ -474,6 +620,7 @@ export class SeriesRenewalKeeper {
       cosignerPubkeyHex,
       candidates: batch,
       emulatorEntries: signed.emulatorEntries,
+      ...(feeFunding ? { feeFunding } : {}),
     });
     if (!receipt || receipt.finalized !== true || !receipt.commitmentTxid?.trim()) {
       throw new Error("renewal submitter returned without confirmed batch finalization receipt");

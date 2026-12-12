@@ -15,6 +15,8 @@ import {
   Extension,
   getArkPsbtFields,
   OperatorKeyTweak,
+  Proof,
+  SingleKey,
   Transaction,
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
@@ -748,18 +750,49 @@ test("zero-trust verifiers reject adversarial Cases A-D, mainnet unpinned keys, 
     (err) => err instanceof VerificationError && err.code === "mainnet_pin_required",
   );
 
-  // Mainnet passes when all 5 keys are pinned and match
+  // P3-1: Mainnet requires all 7 independent pins (3 oracles, 2 guardians, 2 keepers); omitting or mismatching any fails
+  const all7Pins = {
+    oraclePkHex: bytesToHex(ORACLE_A_KEY),
+    oracleBPkHex: bytesToHex(ORACLE_B_KEY),
+    oracleCPkHex: bytesToHex(ORACLE_C_KEY),
+    backupPkAHex: bytesToHex(BACKUP_A_KEY),
+    backupPkBHex: bytesToHex(BACKUP_B_KEY),
+    keeperPkAHex: bytesToHex(KEEPER_A_KEY),
+    keeperPkBHex: bytesToHex(KEEPER_B_KEY),
+  };
+  for (const field of Object.keys(all7Pins) as Array<keyof typeof all7Pins>) {
+    const omitted = { ...all7Pins };
+    delete omitted[field];
+    assert.throws(
+      () =>
+        verifySeriesDescriptor({
+          wire: wireSeries,
+          expectedNetwork: "bitcoin",
+          operator: { operatorKey: OP_KEY },
+          pins: omitted,
+        }),
+      (err) => err instanceof VerificationError && err.code === "mainnet_pin_required",
+      `mainnet must require pinned ${field}`,
+    );
+    assert.throws(
+      () =>
+        verifySeriesDescriptor({
+          wire: wireSeries,
+          expectedNetwork: "bitcoin",
+          operator: { operatorKey: OP_KEY },
+          pins: { ...all7Pins, [field]: bytesToHex(WRITER_KEY) },
+        }),
+      (err) => err instanceof VerificationError && err.code === "key_pin_mismatch",
+      `mainnet must reject mismatched ${field}`,
+    );
+  }
+
+  // Mainnet passes when all 7 keys are pinned and match
   const verifiedSeries = verifySeriesDescriptor({
     wire: wireSeries,
     expectedNetwork: "bitcoin",
     operator: { operatorKey: OP_KEY },
-    pins: {
-      oraclePkHex: bytesToHex(ORACLE_A_KEY),
-      oracleBPkHex: bytesToHex(ORACLE_B_KEY),
-      oracleCPkHex: bytesToHex(ORACLE_C_KEY),
-      backupPkAHex: bytesToHex(BACKUP_A_KEY),
-      backupPkBHex: bytesToHex(BACKUP_B_KEY),
-    },
+    pins: all7Pins,
   });
 
   const userPayoutHex = bytesToHex(p2trFromKey(PAYOUT_KEY));
@@ -1892,7 +1925,7 @@ test("review regressions A01, A08, A09, A14 & A15: bilateral expiry grid, stale 
   assert.equal(cleanExitFill.arkTx.getOutput(0).amount, 2_000_000n + CARRIER_SATS);
 });
 
-test("phase-2 regressions P5, P6, P8 & Series RFQ mapper: strict quorum ordering, exact sub-hour APR parity, minFill verification, and 32 mapped trades", () => {
+test("phase-2 & phase-3 regressions: strict quorum ordering, exact sub-hour APR parity, minFill verification, 32 mapped trades, trailing keeper fee proofs, and Satora EVM locktime policy", async () => {
   const cp = testCheckpoint();
 
   // P5: verifyQuorum2of3 enforces strict ascending VM order across all 6 permutations;
@@ -2119,7 +2152,7 @@ test("phase-2 regressions P5, P6, P8 & Series RFQ mapper: strict quorum ordering
     quote_id: "56".repeat(32),
     maker_id: "desk-1",
     instrument_id: "BTC-USD",
-    preview: false,
+    preview: false as const,
     give: { kind: "btc" as const, amount: "100000" },
     want: { kind: "asset" as const, asset_id: USD_ASSET_ID, amount: "50000000" },
     allow_partial: true,
@@ -2164,5 +2197,214 @@ test("phase-2 regressions P5, P6, P8 & Series RFQ mapper: strict quorum ordering
         nowSec: baseNow,
       }),
     (err: unknown) => err instanceof VerificationError && err.code === "min_fill_too_high",
+  );
+
+  // Phase-3 P3-2: signReboardProof supports an optional trailing keeper fee VTXO (with or without change)
+  const feeIdentity = SingleKey.fromHex(bytesToHex(privFromByte(0x29)));
+  const feePub = await feeIdentity.xOnlyPublicKey();
+  const feeVtxo = new DefaultVtxo.Script({
+    pubKey: feePub,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const feeAddr = feeVtxo.address("tark", OP_KEY).encode();
+  const feeSeries = bindSeries({
+    operatorKey: OP_KEY,
+    kind: 0,
+    strike1: 5_000_000n,
+    strike2: 0n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const cosignerHex = `02${bytesToHex(xOnlyFromByte(0x33))}`;
+  const feeLeg = {
+    script: feeSeries.vaultScript,
+    coin: {
+      txid: "81".repeat(32),
+      vout: 0,
+      value: 2_000_000n,
+      prevTx: dummyPrevTx(feeSeries.vaultPkScript, 2_000_000n),
+    },
+  };
+  const feeCoin = {
+    txid: "82".repeat(32),
+    vout: 0,
+    value: 5_000n,
+    tapLeafScript: feeVtxo.forfeit(),
+    tapTree: feeVtxo.encode(),
+    prevTx: dummyPrevTx(feeVtxo.pkScript, 5_000n),
+  };
+  const signedWithFee = await signReboardProof({
+    legs: [feeLeg],
+    cosignerPubkeyHex: cosignerHex,
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+    feeFunding: {
+      coin: feeCoin,
+      feeSats: 1_000n,
+      changeAddress: feeAddr,
+      signer: feeIdentity,
+    },
+  });
+  assert.equal(Proof.fee(signedWithFee.proofTx), 1_000);
+  assert.equal(signedWithFee.proofTx.inputsLength, 3); // toSpend + vault leg + keeper fee coin
+  assert.equal(signedWithFee.proofTx.outputsLength, 3); // vault tunnel + keeper change + Extension
+  assert.equal(signedWithFee.proofTx.getOutput(0).amount, 2_000_000n);
+  assert.equal(signedWithFee.proofTx.getOutput(1).amount, 4_000n);
+  assert.equal(bytesToHex(signedWithFee.proofTx.getOutput(1).script!), bytesToHex(feeVtxo.pkScript));
+  assert.equal(signedWithFee.emulatorEntries.length, 1); // only covenant leg at vin 1
+  assert.ok((signedWithFee.proofTx.getInput(2).tapScriptSig?.length ?? 0) === 1, "register fee coin signed");
+  assert.ok((signedWithFee.deleteProofTx.getInput(2).tapScriptSig?.length ?? 0) === 1, "delete fee coin signed");
+
+  // Full consumption (no change output) and sub-dust change rejection
+  const signedFullFee = await signReboardProof({
+    legs: [feeLeg],
+    cosignerPubkeyHex: cosignerHex,
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+    feeFunding: { coin: feeCoin, feeSats: 5_000n, signer: feeIdentity },
+  });
+  assert.equal(Proof.fee(signedFullFee.proofTx), 5_000);
+  assert.equal(signedFullFee.proofTx.outputsLength, 2); // vault tunnel + Extension only
+  await assert.rejects(
+    () =>
+      signReboardProof({
+        legs: [feeLeg],
+        cosignerPubkeyHex: cosignerHex,
+        auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+        feeFunding: { coin: feeCoin, feeSats: 4_800n, changeAddress: feeAddr, signer: feeIdentity },
+      }),
+    /below dust/,
+  );
+
+  // Discriminated preview vs firm WireOrderQuote in mapSeriesTradeToOrderQuote
+  const sampleTrade = quoteSeriesTrade({
+    series: { kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY },
+    side: "buy",
+    tokenSide: "long",
+    qtySats: 10_000_000n,
+    settlementRail: "btc",
+    env: tradeEnv,
+  });
+  assert.equal(sampleTrade.ok, true);
+  if (sampleTrade.ok) {
+    assert.throws(
+      () =>
+        mapSeriesTradeToOrderQuote({
+          network: "mutinynet",
+          instrumentId: "inst-1",
+          makerId: "desk-1",
+          quoteId: null,
+          preview: false,
+          series: feeSeries,
+          trade: sampleTrade.quote,
+          userPk: HOLDER_KEY,
+          operator: { operatorKey: OP_KEY },
+          deadline: baseNow + 120,
+          validUntil: baseNow + 60,
+        }),
+      /requires a non-empty quoteId/,
+    );
+    const prevMapped = mapSeriesTradeToOrderQuote({
+      network: "mutinynet",
+      instrumentId: "inst-1",
+      makerId: "desk-1",
+      quoteId: null,
+      preview: true,
+      series: feeSeries,
+      trade: sampleTrade.quote,
+      userPk: HOLDER_KEY,
+      operator: { operatorKey: OP_KEY },
+      deadline: baseNow + 120,
+      validUntil: baseNow + 60,
+    });
+    assert.equal(prevMapped.wire.preview, true);
+    assert.equal(prevMapped.wire.quote_id, null);
+  }
+
+  // Satora optional requireEvmRefundLocktime enforcement
+  const vhtlcAddrP3 = new DefaultVtxo.Script({
+    pubKey: PAYOUT_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  }).address("tark", OP_KEY).encode();
+  const satoraIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    userPk: HOLDER_KEY,
+    series: feeSeries,
+    payoutPkScript: ArkAddress.decode(vhtlcAddrP3).pkScript,
+    collateral: 4_400_000n,
+    payoutAmount: 2_000_000n,
+    deadline: BigInt(baseNow + 120),
+  });
+  const verifiedSatoraOpen = verifySeriesOpenQuote({
+    deskUrl: "https://desk.example.com",
+    wire: {
+      quote_id: "88".repeat(32),
+      mm_id: "desk-1",
+      series_id: seriesId({ network: "mutinynet", kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY }),
+      preview: false,
+      payout_rail: "btc",
+      loan_amount_cents: "100000",
+      btc_notional_sats: "4400000",
+      payout_amount: "2000000",
+      payout_asset_id: null,
+      payout_pk_script: bytesToHex(ArkAddress.decode(vhtlcAddrP3).pkScript),
+      intent_address: satoraIntent.intentAddress,
+      intent_pk_script: bytesToHex(satoraIntent.intentPkScript),
+      valid_until: baseNow + 60,
+      deadline: baseNow + 120,
+      min_coin_expiry: baseNow + 10_000,
+    },
+    series: {
+      ...feeSeries,
+      network: "mutinynet",
+      seriesId: seriesId({ network: "mutinynet", kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY }),
+      symbol: formatSeriesSymbol({ kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY }),
+      laneCount: 4,
+      oracleKeys: {
+        oraclePkHex: bytesToHex(ORACLE_A_KEY),
+        oracleBPkHex: bytesToHex(ORACLE_B_KEY),
+        oracleCPkHex: bytesToHex(ORACLE_C_KEY),
+      },
+      backupKeys: {
+        backupPkAHex: bytesToHex(BACKUP_A_KEY),
+        backupPkBHex: bytesToHex(BACKUP_B_KEY),
+      },
+      keeperKeys: {
+        keeperPkAHex: bytesToHex(KEEPER_A_KEY),
+        keeperPkBHex: bytesToHex(KEEPER_B_KEY),
+      },
+    },
+    expectedLoanAmountCents: 100_000n,
+    expectedPayoutRail: "btc",
+    expectedPayoutPkScriptHex: bytesToHex(ArkAddress.decode(vhtlcAddrP3).pkScript),
+    maxCollateralSats: 4_500_000n,
+    walletSpotCents: 5_000_000,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec: baseNow,
+  });
+  assert.throws(
+    () =>
+      verifySeriesSatoraSwapBinding({
+        quote: verifiedSatoraOpen,
+        vhtlcAddress: vhtlcAddrP3,
+        createdFundSats: 2_000_000n,
+        swapMinSats: 10_000n,
+        swapMaxSats: 10_000_000n,
+        vhtlcRefundLocktimeSec: baseNow + 3_600,
+        requireEvmRefundLocktime: true,
+        swapCreatedAtSec: baseNow,
+        fundingCoins: [{ valueSats: 4_400_000n + CARRIER_SATS, expiresAtSec: baseNow + 10_000 }],
+        nowSec: baseNow,
+      }),
+    (err: unknown) => err instanceof VerificationError && err.code === "satora_evm_locktime_required",
   );
 });

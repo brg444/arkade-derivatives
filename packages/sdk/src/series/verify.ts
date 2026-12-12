@@ -104,8 +104,9 @@ export type VerifiedSeries = BoundSeries & {
 /**
  * Zero-trust verification of a desk-advertised series descriptor:
  * re-derives `seriesId`, `symbol`, `assetIds`, `SeriesVault`, and `SeriesMint` locally from scratch.
- * On Bitcoin mainnet (`bitcoin`/`mainnet`), refuses any series unless ALL 5 guardian/oracle keys
- * (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`) are explicitly pinned and match.
+ * On Bitcoin mainnet (`bitcoin`/`mainnet`), refuses any series unless ALL 7 oracle, guardian, and
+ * keeper keys (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`, `keeperPkA`, `keeperPkB`)
+ * are explicitly pinned and match (P3-1).
  */
 export function verifySeriesDescriptor(input: {
   wire: WireSeriesDescriptor;
@@ -154,14 +155,14 @@ export function verifySeriesDescriptor(input: {
   };
 
   const pins = input.pins ?? {};
+  // P3-1: Bitcoin mainnet requires all 7 independent pins (3 oracles, 2 guardians, 2 hot keepers)
+  // so wallets never admit a series whose renewal authority lacks independent confirmation.
   const requiredMainnetPins: Array<[keyof SeriesKeyPins, string]> = [
     ["oraclePkHex", wireKeys.oraclePkHex],
     ["oracleBPkHex", wireKeys.oracleBPkHex],
     ["oracleCPkHex", wireKeys.oracleCPkHex],
     ["backupPkAHex", wireKeys.backupPkAHex],
     ["backupPkBHex", wireKeys.backupPkBHex],
-  ];
-  const optionalPins: Array<[keyof SeriesKeyPins, string]> = [
     ["keeperPkAHex", wireKeys.keeperPkAHex],
     ["keeperPkBHex", wireKeys.keeperPkBHex],
   ];
@@ -171,15 +172,6 @@ export function verifySeriesDescriptor(input: {
     if (mainnet && !pinned) {
       throw new VerificationError("mainnet_pin_required", `mainnet series requires pinned ${field}`);
     }
-    if (pinned) {
-      const parsedPin = parseXOnlyPubkey(pinned);
-      if (!parsedPin || bytesToHex(parsedPin) !== actual) {
-        throw new VerificationError("key_pin_mismatch", `series ${field} does not match pinned key`);
-      }
-    }
-  }
-  for (const [field, actual] of optionalPins) {
-    const pinned = pins[field]?.trim().toLowerCase();
     if (pinned) {
       const parsedPin = parseXOnlyPubkey(pinned);
       if (!parsedPin || bytesToHex(parsedPin) !== actual) {
@@ -742,6 +734,8 @@ export function verifySeriesSatoraSwapBinding(input: {
   swapMaxSats: bigint;
   vhtlcRefundLocktimeSec: number;
   evmRefundLocktimeSec?: number;
+  /** When true, rejects omitted `evmRefundLocktimeSec` on cross-chain EVM swaps. */
+  requireEvmRefundLocktime?: boolean;
   swapCreatedAtSec: number;
   fundingCoins: readonly FundingCoinSummary[];
   nowSec: number;
@@ -782,6 +776,9 @@ export function verifySeriesSatoraSwapBinding(input: {
   }
   if (quote.deadline + SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S >= input.vhtlcRefundLocktimeSec) {
     throw new VerificationError("satora_locktime_short", "Satora VHTLC refund locktime does not safely outlast intent deadline");
+  }
+  if (input.requireEvmRefundLocktime && input.evmRefundLocktimeSec === undefined) {
+    throw new VerificationError("satora_evm_locktime_required", "cross-chain Satora swap requires evmRefundLocktimeSec");
   }
   if (input.evmRefundLocktimeSec !== undefined && input.vhtlcRefundLocktimeSec <= input.evmRefundLocktimeSec) {
     throw new VerificationError("satora_evm_locktime", "Satora VHTLC refund locktime must exceed EVM HTLC refund locktime");

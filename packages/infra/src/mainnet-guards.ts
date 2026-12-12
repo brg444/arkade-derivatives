@@ -39,7 +39,8 @@ export type MainnetDeskConfigInput = {
 /**
  * Fail-closed startup invariants for derivative desks.
  * On Bitcoin mainnet, refuses to boot unless carry pricing, independent backup DIA oracles (B & C),
- * distinct L1 guardian keys (A & B), and pairwise-distinct role keys are configured.
+ * distinct L1 guardian keys (A & B), distinct hot keeper keys (A & B when tokenized series are enabled),
+ * and pairwise-distinct role keys are configured.
  */
 export function assertDeskStartupConfig(input: MainnetDeskConfigInput): void {
   if (!Number.isInteger(input.voidAfterSeconds) || BigInt(input.voidAfterSeconds) < MIN_VOID_AFTER_S) {
@@ -62,9 +63,11 @@ export function assertDeskStartupConfig(input: MainnetDeskConfigInput): void {
   if (oraclePk && backupAPk === oraclePk) throw new Error("BACKUP_A_PUBKEY must not match ORACLE_PUBKEY");
   if (backupBPk && backupBPk === backupAPk) throw new Error("BACKUP_B_PUBKEY must not match BACKUP_A_PUBKEY");
 
+  let keeperAPk: string | null = null;
+  let keeperBPk: string | null = null;
   if (input.keeperAPubkey || input.keeperBPubkey) {
-    const keeperAPk = cleanHex64("KEEPER_A_PUBKEY", input.keeperAPubkey);
-    const keeperBPk = cleanHex64("KEEPER_B_PUBKEY", input.keeperBPubkey);
+    keeperAPk = cleanHex64("KEEPER_A_PUBKEY", input.keeperAPubkey);
+    keeperBPk = cleanHex64("KEEPER_B_PUBKEY", input.keeperBPubkey);
     if (keeperAPk === keeperBPk) throw new Error("KEEPER_A_PUBKEY must not match KEEPER_B_PUBKEY");
     if (keeperAPk === backupAPk || keeperBPk === backupAPk || (backupBPk && (keeperAPk === backupBPk || keeperBPk === backupBPk))) {
       throw new Error("hot keeper keys must not alias cold L1 backup keys");
@@ -95,6 +98,9 @@ export function assertDeskStartupConfig(input: MainnetDeskConfigInput): void {
   }
   if (!oraclePk) throw new Error("ORACLE_PUBKEY is required on Bitcoin mainnet");
   if (!backupBPk) throw new Error("BACKUP_B_PUBKEY is required on Bitcoin mainnet");
+  if (input.seriesEnabled && (!keeperAPk || !keeperBPk)) {
+    throw new Error("KEEPER_A_PUBKEY and KEEPER_B_PUBKEY are required on Bitcoin mainnet when tokenized series are enabled");
+  }
 
   const oracleBPk = cleanHex64("ORACLE_B_PUBKEY", input.oracleBPubkey);
   const oracleCPk = cleanHex64("ORACLE_C_PUBKEY", input.oracleCPubkey);
@@ -115,6 +121,8 @@ export function assertDeskStartupConfig(input: MainnetDeskConfigInput): void {
     ["BACKUP_A_PUBKEY", backupAPk],
     ["BACKUP_B_PUBKEY", backupBPk],
   ];
+  if (keeperAPk) labeled.push(["KEEPER_A_PUBKEY", keeperAPk]);
+  if (keeperBPk) labeled.push(["KEEPER_B_PUBKEY", keeperBPk]);
   if (emulatorPk) labeled.push(["EMULATOR_PUBKEY", emulatorPk]);
 
   const seen = new Map<string, string>();

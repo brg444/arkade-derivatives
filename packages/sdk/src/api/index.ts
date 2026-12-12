@@ -70,21 +70,36 @@ export type WireQuoteRequest = {
   preview?: boolean;
 };
 
-export type WireOrderQuote = {
-  quote_id: string | null;
+export type WireOrderQuoteBase = {
   maker_id: string;
   instrument_id: string;
-  preview: boolean;
   give: WireOrderRail;
   want: WireOrderRail;
   allow_partial: boolean;
   min_fill: string;
-  order_address?: string;
-  order_pk_script?: string;
-  deadline?: number;
   valid_until: number;
   exit_delay?: number;
 };
+
+/** Indicative preview order quote (`preview: true`); execution fields are optional. */
+export type WirePreviewOrderQuote = WireOrderQuoteBase & {
+  preview: true;
+  quote_id: string | null;
+  order_address?: string;
+  order_pk_script?: string;
+  deadline?: number;
+};
+
+/** Firm executable order quote (`preview: false`); requires quote ID, Taproot escrow address/script, and deadline. */
+export type WireFirmOrderQuote = WireOrderQuoteBase & {
+  preview: false;
+  quote_id: string;
+  order_address: string;
+  order_pk_script: string;
+  deadline: number;
+};
+
+export type WireOrderQuote = WirePreviewOrderQuote | WireFirmOrderQuote;
 
 export type VerifiedOrderQuote = {
   venueUrl: string;
@@ -353,21 +368,37 @@ export function mapSeriesTradeToOrderQuote(input: {
     exitDelay,
   });
 
-  const wire: WireOrderQuote = {
-    quote_id: input.quoteId,
+  const isPreview = input.preview ?? false;
+  if (!isPreview && (!input.quoteId || !input.quoteId.trim())) {
+    throw new Error("mapSeriesTradeToOrderQuote requires a non-empty quoteId when preview is false");
+  }
+  const baseWire: WireOrderQuoteBase = {
     maker_id: input.makerId,
     instrument_id: input.instrumentId,
-    preview: input.preview ?? false,
     give: toWireOrderRail(give),
     want: toWireOrderRail(want),
     allow_partial: order.allowPartial,
     min_fill: order.minFill.toString(),
-    order_address: order.orderAddress,
-    order_pk_script: bytesToHex(order.orderPkScript),
-    deadline: input.deadline,
     valid_until: input.validUntil,
     exit_delay: Number(exitDelay),
   };
+  const wire: WireOrderQuote = isPreview
+    ? {
+        ...baseWire,
+        preview: true,
+        quote_id: input.quoteId,
+        order_address: order.orderAddress,
+        order_pk_script: bytesToHex(order.orderPkScript),
+        deadline: input.deadline,
+      }
+    : {
+        ...baseWire,
+        preview: false,
+        quote_id: input.quoteId!,
+        order_address: order.orderAddress,
+        order_pk_script: bytesToHex(order.orderPkScript),
+        deadline: input.deadline,
+      };
 
   return { give, want, order, wire };
 }

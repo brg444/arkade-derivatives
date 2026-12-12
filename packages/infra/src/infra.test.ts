@@ -16,7 +16,7 @@ import {
   localDiaFeed,
   TESTNET_UNUSED_ORACLE_B_PUBKEY,
 } from "@arkade-os/derivatives-sdk";
-import { Batch, Transaction } from "@arkade-os/sdk";
+import { Batch, DefaultVtxo, Proof, SingleKey, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -24,6 +24,7 @@ import {
   createAlertWebhook,
   createArkadeRenewalSubmitter,
   createOracleService,
+  estimateReboardIntentFee,
   fetchSeriesQuorumFixing,
   networkProfile,
   OracleStore,
@@ -94,7 +95,7 @@ test("assertDeskStartupConfig enforces pairwise-distinct mainnet keys and HTTPS 
       }),
     /NUMS placeholder/,
   );
-  // Hot keeper keys must be distinct and never alias cold backup keys
+  // Hot keeper keys must be distinct and never alias cold backup keys or other mainnet role keys (P3-1)
   assert.throws(
     () =>
       assertDeskStartupConfig({
@@ -103,6 +104,32 @@ test("assertDeskStartupConfig enforces pairwise-distinct mainnet keys and HTTPS 
         keeperBPubkey: xOnlyHex(0x17),
       }),
     /cold L1 backup keys/,
+  );
+  assert.throws(
+    () =>
+      assertDeskStartupConfig({
+        ...validMainnet,
+        seriesEnabled: true,
+      }),
+    /KEEPER_A_PUBKEY and KEEPER_B_PUBKEY are required on Bitcoin mainnet/,
+  );
+  assert.throws(
+    () =>
+      assertDeskStartupConfig({
+        ...validMainnet,
+        seriesEnabled: true,
+        keeperAPubkey: validMainnet.deskPubkey,
+        keeperBPubkey: xOnlyHex(0x18),
+      }),
+    /pairwise-distinct/,
+  );
+  assert.doesNotThrow(() =>
+    assertDeskStartupConfig({
+      ...validMainnet,
+      seriesEnabled: true,
+      keeperAPubkey: xOnlyHex(0x17),
+      keeperBPubkey: xOnlyHex(0x18),
+    }),
   );
 });
 
@@ -812,6 +839,93 @@ test("review regressions A03, A04, A06 & A07: mainnet profile binding, duplicate
     });
     assert.equal(receiptOk?.verificationPending, undefined);
     assert.deepEqual(receiptOk?.verifiedNewOutpoints, [`${"d1".repeat(32)}:0`, `${"d2".repeat(32)}:1`]);
+
+    // Phase-3 P3-2: fail closed before registerIntent when Operator enforces positive renewal fees,
+    //               and succeed when keeper supplies a trailing pure-Bitcoin fee VTXO via feeProvider
+    const feePolicyProvider = {
+      getInfo: async () => ({
+        fees: {
+          intentFee: { offchainInput: "1000.0" },
+        },
+      }),
+      getEventStream: async function* () {},
+      registerIntent: async () => {
+        regAttempts += 1;
+        return "intent-fee-1";
+      },
+      deleteIntent: async () => {},
+    };
+    const feeSubmitter = createArkadeRenewalSubmitter({
+      arkProvider: feePolicyProvider as never,
+    });
+
+    // Without feeProvider, 0-fee proof is rejected BEFORE registerIntent is ever called
+    regAttempts = 0;
+    const unpaidKeeper = new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+      batchSize: 1,
+    });
+    const unpaidRes = await unpaidKeeper.runCycle({
+      candidates: [vaultCandidates[0]!],
+      nowSec,
+      submit: feeSubmitter,
+    });
+    assert.equal(regAttempts, 0, "must fail closed before calling registerIntent when intentFee > 0");
+    assert.equal(unpaidRes.renewed, 0);
+    assert.equal(unpaidRes.failed, 1);
+    assert.match(
+      unpaidKeeper.getStatus(vaultCandidates[0]!.outpointKey)?.lastError ?? "",
+      /below operator required intent fee \(1000 sats\)/,
+    );
+
+    // With feeProvider supplying a trailing DefaultVtxo coin paying exact 2_000 sats (1 vault + 1 fee input),
+    // fee estimation, Proof.fee, and submitter all succeed cleanly
+    const feeSigner = SingleKey.fromHex(bytesToHex(privFromByte(0x2a)));
+    const feeVtxo = new DefaultVtxo.Script({
+      pubKey: await feeSigner.xOnlyPublicKey(),
+      serverPubKey: schnorr.getPublicKey(privFromByte(0x01)),
+      csvTimelock: { type: "seconds", value: 2_048n },
+    });
+    const feeChangeAddr = feeVtxo.address("tark", schnorr.getPublicKey(privFromByte(0x01))).encode();
+    const feeCoin = {
+      txid: "f1".repeat(32),
+      vout: 0,
+      value: 10_000n,
+      tapLeafScript: feeVtxo.forfeit(),
+      tapTree: feeVtxo.encode(),
+      prevTx: dummyTx(feeVtxo.pkScript, 10_000n),
+    };
+    const estWithFeeCoin = estimateReboardIntentFee({
+      intentFee: { offchainInput: "1000.0" },
+      candidates: [vaultCandidates[0]!],
+      feeFunding: { coin: feeCoin, feeSats: 2_000n, changeAddress: feeChangeAddr },
+    });
+    assert.equal(estWithFeeCoin, 2_000n);
+
+    regAttempts = 0;
+    let observedProofFee = -1;
+    const paidKeeper = new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+      batchSize: 1,
+      feeProvider: () => ({
+        coin: feeCoin,
+        feeSats: estWithFeeCoin,
+        changeAddress: feeChangeAddr,
+        signer: feeSigner,
+      }),
+    });
+    const paidRes = await paidKeeper.runCycle({
+      candidates: [vaultCandidates[0]!],
+      nowSec,
+      submit: async (req) => {
+        observedProofFee = Proof.fee(req.proofTx);
+        return feeSubmitter(req);
+      },
+    });
+    assert.equal(observedProofFee, 2_000);
+    assert.equal(regAttempts, 1);
+    assert.equal(paidRes.renewed, 1);
+    assert.equal(paidRes.failed, 0);
   } finally {
     (Batch as unknown as { join: unknown }).join = origJoin;
   }

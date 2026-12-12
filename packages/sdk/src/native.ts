@@ -2,8 +2,10 @@ import {
   ALL_CONTRACT_ARTIFACTS,
   type DerivativeContractName,
 } from "@arkade-os/derivatives-contracts";
+import { DUST_SATS } from "@arkade-os/derivatives-pricing";
 import {
   arkade,
+  ArkAddress,
   assertSubmittedArkTxid,
   asset,
   buildOffchainTx,
@@ -355,6 +357,74 @@ export type ReboardAuthSpec =
   | { kind: "user"; signer: ReboardSigner }
   | { kind: "single"; signer: ReboardSigner };
 
+/**
+ * Optional keeper-owned pure-Bitcoin VTXO appended at `vin = legs.length + 1` of a v2 renewal
+ * proof to fund non-zero Operator intent fees (`P3-2`) without modifying any tunneled covenant
+ * output (`vout 0..legs.length - 1`) or requiring any contract change.
+ */
+export type ReboardFeeFunding = {
+  coin: {
+    txid: string;
+    vout: number;
+    value: bigint;
+    tapLeafScript: ArkTxInput["tapLeafScript"];
+    tapTree: Uint8Array;
+    prevTx?: Uint8Array;
+    operatorKeyTweaks?: Uint8Array[];
+    /** Optional VTXO metadata forwarded to `Estimator` CEL fee expressions. */
+    expiresAt?: number;
+    createdAt?: number;
+    isSwept?: boolean;
+  };
+  /** Exact fee in satoshis left as `sum(inputs) - sum(outputs)` on the renewal intent proof (`> 0n`). */
+  feeSats: bigint;
+  /** Optional Arkade address for keeper fee change (decoded to `changePkScript` automatically and used by batch validation). */
+  changeAddress?: string;
+  /** Optional raw change scriptPubKey when `coin.value > feeSats` (derived from `changeAddress` when omitted). */
+  changePkScript?: Uint8Array;
+  /** Optional identity signer used to sign the trailing fee VTXO input on proofs and forfeits. */
+  signer?: Pick<Identity, "sign" | "xOnlyPublicKey">;
+};
+
+function resolveFeeFunding(feeFunding: ReboardFeeFunding): {
+  feeSats: bigint;
+  changeSats: bigint;
+  changePkScript?: Uint8Array;
+} {
+  if (feeFunding.feeSats <= 0n) {
+    throw new Error(`reboard feeFunding.feeSats must be positive, got ${feeFunding.feeSats}`);
+  }
+  if (feeFunding.coin.value < feeFunding.feeSats) {
+    throw new Error(
+      `reboard feeFunding coin value (${feeFunding.coin.value} sats) is below feeSats (${feeFunding.feeSats} sats)`,
+    );
+  }
+  const changeSats = feeFunding.coin.value - feeFunding.feeSats;
+  if (changeSats === 0n) {
+    return { feeSats: feeFunding.feeSats, changeSats: 0n };
+  }
+  if (changeSats < DUST_SATS) {
+    throw new Error(
+      `reboard feeFunding change (${changeSats} sats) is below dust (${DUST_SATS} sats); set feeSats=${feeFunding.coin.value} or select a larger fee coin`,
+    );
+  }
+  const decodedFromAddr = feeFunding.changeAddress
+    ? ArkAddress.decode(feeFunding.changeAddress).pkScript
+    : undefined;
+  if (
+    decodedFromAddr
+    && feeFunding.changePkScript
+    && bytesToHex(decodedFromAddr) !== bytesToHex(feeFunding.changePkScript)
+  ) {
+    throw new Error("reboard feeFunding changeAddress does not match changePkScript");
+  }
+  const changePkScript = feeFunding.changePkScript ?? decodedFromAddr;
+  if (!changePkScript || changePkScript.length === 0) {
+    throw new Error("reboard feeFunding with positive change requires changeAddress or changePkScript");
+  }
+  return { feeSats: feeFunding.feeSats, changeSats, changePkScript };
+}
+
 async function runReboardSigner(signer: ReboardSigner, sighash: Uint8Array, legIndex: number): Promise<Uint8Array> {
   if (signer instanceof Uint8Array) {
     if (signer.length !== 32) throw new Error("reboard secret key must be 32 bytes");
@@ -366,14 +436,16 @@ async function runReboardSigner(signer: ReboardSigner, sighash: Uint8Array, legI
 function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.DeleteMessage>(input: {
   legs: readonly ReboardLeg[];
   message: M;
+  feeFunding?: ReboardFeeFunding;
 }): {
   proofTx: Proof;
   message: M;
   emulatorEntries: { vin: number; script: Uint8Array; witness: Uint8Array }[];
 } {
   if (input.legs.length === 0) throw new Error("buildReboardProof requires at least 1 leg");
+  const resolvedFee = input.feeFunding ? resolveFeeFunding(input.feeFunding) : undefined;
 
-  const proofInputs = input.legs.map((leg) => {
+  const proofInputs: Record<string, unknown>[] = input.legs.map((leg) => {
     const fn = leg.script.functionByName("reboard");
     if (!fn?.arkadeScript) throw new Error(`${leg.script.program.name ?? "contract"}.reboard not found`);
     const tweaks = leg.script.operatorKeyTweaks(fn);
@@ -388,6 +460,20 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
       ...(leg.coin.prevTx ? { prevTx: leg.coin.prevTx } : {}),
     };
   });
+  if (input.feeFunding) {
+    proofInputs.push({
+      txid: input.feeFunding.coin.txid,
+      vout: input.feeFunding.coin.vout,
+      value: Number(input.feeFunding.coin.value),
+      forfeitTapLeafScript: input.feeFunding.coin.tapLeafScript,
+      proofTapLeafScript: input.feeFunding.coin.tapLeafScript,
+      tapTree: input.feeFunding.coin.tapTree,
+      ...(input.feeFunding.coin.operatorKeyTweaks && input.feeFunding.coin.operatorKeyTweaks.length > 0
+        ? { operatorKeyTweaks: input.feeFunding.coin.operatorKeyTweaks }
+        : {}),
+      ...(input.feeFunding.coin.prevTx ? { prevTx: input.feeFunding.coin.prevTx } : {}),
+    });
+  }
 
   const emulatorEntries = input.legs.map((leg, k) => {
     const fn = leg.script.functionByName("reboard")!;
@@ -429,6 +515,9 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
 
   const outputs = [
     ...input.legs.map((leg) => ({ script: leg.script.pkScript, amount: leg.coin.value })),
+    ...(resolvedFee && resolvedFee.changeSats > 0n
+      ? [{ script: resolvedFee.changePkScript!, amount: resolvedFee.changeSats }]
+      : []),
     Extension.create(packets).txOut(),
   ];
 
@@ -440,11 +529,12 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
  * Build a native BIP-322 v2 `register` intent proof renewing one or more `OptionVault`,
  * `SeriesVault`, and/or `SeriesMint` VTXOs in a single-cosigner Arkade batch.
  * Automatically attaches `operatorKeyTweaks` (`arkadetweak`), `PrevArkTxField`, `AssetPacket`,
- * and `EmulatorPacket` for every leg.
+ * and `EmulatorPacket` for every leg, plus an optional trailing pure-Bitcoin fee coin (`P3-2`).
  */
 export function buildReboardProof(input: {
   legs: readonly ReboardLeg[];
   cosignerPubkeyHex: string;
+  feeFunding?: ReboardFeeFunding;
   validAt?: number;
   expireAt?: number;
 }): {
@@ -459,18 +549,24 @@ export function buildReboardProof(input: {
     expire_at: input.expireAt ?? 0,
     cosigners_public_keys: [input.cosignerPubkeyHex],
   };
-  return buildReboardProofWithMessage({ legs: input.legs, message });
+  return buildReboardProofWithMessage({
+    legs: input.legs,
+    message,
+    ...(input.feeFunding ? { feeFunding: input.feeFunding } : {}),
+  });
 }
 
 /**
  * Build AND sign both the BIP-322 v2 `register` intent proof and its companion `delete` cleanup
- * proof for authorized `reboard` covenants (audit C1 fix). Computes exact witness-masked
- * `ArkadeTapSighash` over every leg and embeds the signed witnesses into `EmulatorPacket`.
+ * proof for authorized `reboard` covenants (audit C1 + P3-2 fixes). Computes exact witness-masked
+ * `ArkadeTapSighash` over every leg, embeds signed witnesses into `EmulatorPacket`, and signs
+ * any trailing `feeFunding` VTXO input (`vin = legs.length + 1`) when `feeFunding.signer` is given.
  */
 export async function signReboardProof(input: {
   legs: readonly ReboardLeg[];
   cosignerPubkeyHex: string;
   auth: ReboardAuthSpec;
+  feeFunding?: ReboardFeeFunding;
   validAt?: number;
   expireAt?: number;
 }): Promise<{
@@ -496,6 +592,7 @@ export async function signReboardProof(input: {
     const unsigned = buildReboardProofWithMessage({
       legs: input.legs.map((l) => ({ script: l.script, coin: l.coin })),
       message,
+      ...(input.feeFunding ? { feeFunding: input.feeFunding } : {}),
     });
     const signedLegs: ReboardLeg[] = [];
     for (let k = 0; k < input.legs.length; k += 1) {
@@ -512,7 +609,16 @@ export async function signReboardProof(input: {
               : { renewerSig: sig };
       signedLegs.push({ ...leg, callArgs });
     }
-    return buildReboardProofWithMessage({ legs: signedLegs, message });
+    const built = buildReboardProofWithMessage({
+      legs: signedLegs,
+      message,
+      ...(input.feeFunding ? { feeFunding: input.feeFunding } : {}),
+    });
+    if (input.feeFunding?.signer) {
+      const signedFeeProof = await input.feeFunding.signer.sign(built.proofTx, [input.legs.length + 1]);
+      return { ...built, proofTx: signedFeeProof as Proof };
+    }
+    return built;
   }
 
   const [reg, del] = await Promise.all([

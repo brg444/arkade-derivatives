@@ -21,7 +21,7 @@ type goldenVectorFile struct {
 	OrderIntent        string `json:"OrderIntent"`
 }
 
-// TestGoldenNativeTaprootParity compiles all 7 native arkd v0.2 contracts from a fixed
+// TestGoldenNativeTaprootParity compiles all 8 native arkd v0.2 contracts from a fixed
 // deterministic fixture and verifies byte-for-byte Taproot pkScript parity against the
 // shared golden JSON also asserted by `@arkade-os/derivatives-sdk`.
 func TestGoldenNativeTaprootParity(t *testing.T) {

@@ -19,8 +19,10 @@ export type SeriesGenesisAuditResult = {
   ok: boolean;
   /**
    * True when `liveControlHolders` was NOT supplied (offline structural check only).
-   * Wallets and market makers MUST require `ok && !structuralOnly` (via `verifySeriesLive`)
-   * before accepting a series.
+   * Wallets and market makers MUST require `ok && !structuralOnly` obtained via `verifySeriesLive`
+   * against a trusted live indexer before accepting a series. Passing a holder array directly to
+   * `verifySeriesGenesis` clears this flag without certifying snapshot provenance, freshness, or
+   * completeness, and neither helper reconciles `SeriesVault` Bitcoin balances against token supply.
    */
   structuralOnly: boolean;
   errors: string[];
