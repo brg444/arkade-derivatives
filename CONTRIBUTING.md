@@ -9,18 +9,21 @@ pnpm build
 pnpm typecheck
 pnpm check:browser
 pnpm test
+pnpm example:order-intent
+pnpm example:series-vault
 pnpm test:vm
 pnpm test:signer
+test -z "$(git status --porcelain)"
 ```
 
-Rebuild before running TypeScript tests because node:test runs emitted JavaScript. The infra tests open local loopback ports. The browser check scans production imports and loads both compiled entry points under browser conditions in Node.
+Build before running the browser check, examples, tests or signer replay because they use emitted JavaScript in dist. Run the final status check in a clean checkout. The infra tests open local loopback ports. The browser check scans production imports and loads both compiled entry points under browser conditions in Node.
 
 The compiler rejects warnings and compares eight artifacts, the VM harness and the generated TypeScript module. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
 
-The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. The release signer co-signs the native OptionVault.close checkpoint and verifies renewal proofs. The separate Go VM suite checks DIA settlement and asset redemption. For a local checkout containing the pinned commit, set ARKD_REPO to its absolute path. The script fetches the release when no local checkout is configured and runs in a temporary directory. Test live Operator flows separately.
+The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. The release signer co-signs the native OptionVault.close checkpoint and verifies renewal proofs. The separate Go VM suite checks DIA settlement and asset redemption. The [signer script](scripts/arkd/test.sh) fetches the release from GitHub and runs Go tests with `-mod=readonly` in a temporary directory. To use a local clone containing the pinned commit, set `ARKD_REPO` to its absolute path. A cold Go cache still requires network access. Test live Operator flows separately.
 
 Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
 
 In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.
 
-For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -count=1 -run TestPrimitivesOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
+For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -mod=readonly -count=1 -run TestPrimitivesOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.

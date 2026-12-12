@@ -14,7 +14,7 @@ The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages 
 
 A [series audit](../packages/sdk/src/series/audit.ts) marked `structuralOnly` checks supplied transactions. Use `verifySeriesLive` with an indexer to check current holdings. Callers must verify the availability, origin and freshness of each funding coin.
 
-Registry decoding canonicalizes ECDSA signatures. The verifier accepts only low-S signatures from the selected feed keys. The oracle signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
+Registry decoding canonicalizes ECDSA signatures. The verifier accepts only low-S signatures from the selected feed keys. The [oracle service](../packages/infra/src/oracle/service.ts) signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
 
 ## Funding and recovery
 
@@ -22,6 +22,17 @@ For partial orders, both the fill and the remainder must meet `minFill`. An orde
 
 A tokenized series starts with a control unit for each mint lane. The [publisher binding](../packages/sdk/src/series/tx.ts) sends each unit to SeriesMint. The [genesis checks](../packages/sdk/src/series/audit.ts) require the placeholder burn and distinct lane spends. A live audit trusts indexer completeness and checks the current control holders. It cannot establish Bitcoin reserves against outstanding tokens, guardian availability or future renewals.
 
-Check [wallet policy](../packages/sdk/src/series/verify.ts) against locally pinned keys, payout scripts, asset identifiers, units and timing before funding. The generic trade path prices calls and inverse puts, while the loan adapter only accepts call series. At redemption the two independently calculated [payoffs](../packages/pricing/src/payoffs.ts) round down independently. A residual balance below dust needs a carrier top-up, so reconcile the actual recipient and vault outputs.
+Check [wallet policy](../packages/sdk/src/series/verify.ts) against locally pinned keys, payout scripts, asset identifiers, units and timing before funding. The generic trade path prices calls and inverse puts, while the [loan adapter](../packages/pricing/src/series-pricing.ts) only accepts call series. At redemption the long and short [payoffs](../packages/pricing/src/payoffs.ts) round down independently. A residual balance below dust needs a carrier top-up, so reconcile the actual recipient and vault outputs.
 
 The [keeper](../packages/infra/src/keeper/renewal.ts) registers signed proofs, joins a batch and can cancel registration before finalization begins. A finalized commitment with missing indexer evidence needs reconciliation. Never register the spent coins again. Test the Operator fee schedule, batch expiry, cancellation and recovery on a disposable network before relying on any of these paths.
+
+## Compiled contracts
+
+The [compiler script](../packages/contracts/scripts/compile.mjs) derives each [artifact](../packages/contracts/artifacts) from the source filename, replacing `.ark` with `.artifact.json`. The Go harness is a separate test program.
+
+| Flow | Entry points in spend order |
+| --- | --- |
+| Bilateral | [OptionIntent](../packages/contracts/ark/option_intent.ark) funds [OptionVault](../packages/contracts/ark/option_vault.ark) for close, settlement or recovery. |
+| Series issuance | [SeriesGenesisVault](../packages/contracts/ark/series_genesis_vault.ark) binds each control unit to [SeriesMint](../packages/contracts/ark/series_mint.ark). |
+| Series trade | [SeriesOpenIntent](../packages/contracts/ark/series_open_intent.ark) participates in the mint transaction that funds [SeriesVault](../packages/contracts/ark/series_vault.ark). [SeriesExitIntent](../packages/contracts/ark/series_exit_intent.ark) commits the terms of an exit. |
+| Asset exchange | [OrderIntent](../packages/contracts/ark/primitives/order_intent.ark) handles full fills, partial fills, refunds and authorized renewal. |

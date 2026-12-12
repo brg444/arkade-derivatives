@@ -80,6 +80,7 @@ const partial = buildOrderPartialFill({
   fillIn: 40_000n, ...payment("22", 80_000n),
 });
 assertPayment(partial.arkTx, 80_000n);
+assert.deepEqual(partial.arkTx.getOutput(2).script, solver.pkScript);
 assert.equal(partial.arkTx.getOutput(2).amount, 40_000n);
 assert.deepEqual(partial.arkTx.getOutput(1).script, order.orderPkScript);
 const remainder = coin(partial.arkTx, 1);
@@ -88,6 +89,7 @@ assert.equal(remainder.value, 60_000n);
 // Either complete the trade or refund the same output after its deadline.
 const fill = buildOrderFill({ order, checkpoint, orderCoin: remainder, ...payment("33", 120_000n) });
 assertPayment(fill.arkTx, 120_000n);
+assert.deepEqual(fill.arkTx.getOutput(1).script, solver.pkScript);
 assert.equal(fill.arkTx.getOutput(1).amount, remainder.value);
 const refund = buildOrderCancel({ order, checkpoint, orderCoin: remainder, auto: true });
 assert.equal(refund.arkTx.lockTime, Number(order.deadline));
@@ -98,4 +100,6 @@ for (const branch of [fill, refund]) {
   assert.equal(bytesToHex(input.txid), partial.arkTx.id);
   assert.equal(input.index, 1);
 }
-console.log("Verified 40,000 sats for 80,000 units. The remaining 60,000 sats can fill for 120,000 units or refund at expiry.");
+console.log("Offline, unsigned, zero fees. The quote and funding inputs are synthetic.");
+console.log("Built a 40,000 sat fill for 80,000 units and two alternatives for the 60,000 sat remainder.");
+console.log("No VM execution or Operator submission.");

@@ -25,6 +25,9 @@ const genesisTx = new Transaction({ version: 3 });
 genesisTx.addInput({ txid: "77".repeat(32), index: 0 });
 for (const output of outputs) genesisTx.addOutput(output);
 
+// Kind 0 is a call. The strike and cap are USD cents per BTC, expiry is Unix seconds.
+// Redemption requires a DIA print and two signatures from the three fixing keys.
+// The guardian and keeper key pairs serve separate recovery and renewal roles.
 const series = bindSeries({
   operatorKey, genesisTxid: genesisTx.id, kind: 0, strike1: 2_400_000n, strike2: 8_000_000n,
   expiry: 1_806_048_000n, oraclePk: key(3), oracleBPk: key(4), oracleCPk: key(5),
@@ -65,5 +68,5 @@ const audit = verifySeriesGenesis(evidence);
 assert.ok(audit.ok, audit.errors.join(", "));
 assert.equal(audit.structuralOnly, true);
 assert.equal(verifySeriesGenesis({ ...evidence, placeholderBurnTx: undefined }).ok, false);
-console.log("Verified publisher signature, placeholder burn and mint binding. structuralOnly=true");
-console.log("Before funding, use verifySeriesLive with a complete indexer and check collateral separately.");
+console.log("Offline publisher signature check against the SDK digest. Burn and mint binding are structuralOnly=true");
+console.log("No VM execution or Operator submission. Before funding, use verifySeriesLive with a complete indexer and check collateral separately.");
