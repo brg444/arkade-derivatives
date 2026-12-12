@@ -102,7 +102,8 @@ async function compileAll() {
 
   // Also compile the Go VM test-only primitives harness to guarantee zero-warning compilation of all 5 libraries.
   const harnessSrcPath = path.join(goDir, "primitives_harness.ark");
-  if (existsSync(harnessSrcPath)) {
+  if (!existsSync(harnessSrcPath)) throw new Error("Missing VM primitives harness");
+  {
     const harnessFiles = { ...files, "primitives_harness.ark": readFileSync(harnessSrcPath, "utf8") };
     const cleanHarness = await compileStrict("primitives_harness.ark", harnessFiles);
     const harnessOutPath = path.join(goDir, "primitives_harness.artifact.json");

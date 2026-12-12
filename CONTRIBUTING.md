@@ -1,0 +1,24 @@
+# Contributing
+
+Use Node 22.21.1, pnpm 10.33.3 and Go 1.27.4. From the repository root, run the following checks in order.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm check:contracts
+pnpm build
+pnpm typecheck
+pnpm check:browser
+pnpm test
+pnpm test:vm
+pnpm test:signer
+```
+
+Rebuild before running TypeScript tests because node:test runs emitted JavaScript. The infra tests open local loopback ports. The browser check scans production imports and loads both compiled entry points under browser conditions in Node.
+
+The compiler rejects warnings and compares eight artifacts, the VM harness and the generated TypeScript module. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
+
+The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. Native cases also exercise checkpoint signing and renewal proofs. For a local checkout containing the pinned commit, set ARKD_REPO to its absolute path. The script fetches the release when no local checkout is configured and runs in a temporary directory. Test live Operator flows separately.
+
+Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
+
+In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.

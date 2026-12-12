@@ -9,11 +9,13 @@
   },
   "scripts": {
     "compile:contracts": "pnpm --filter @arkade-os/derivatives-contracts compile",
-    "check:contracts": "pnpm --filter @arkade-os/derivatives-contracts check",
+    "check:contracts": "node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "test:vm": "cd packages/contracts/go && go test -count=1 -v ./..."
+    "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
+    "check:browser": "node --conditions=browser scripts/check-browser.mjs",
+    "test:signer": "bash scripts/arkd/test.sh"
   },
   "devDependencies": {
     "@types/node": "22.19.1",

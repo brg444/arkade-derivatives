@@ -1,0 +1,13 @@
+{
+  "packages/contracts/artifacts/option_intent.artifact.json": "d7638dc2683d3fc298ca0fa97ca4812e4f0da2b99779ed8085e2c83d1eea1204",
+  "packages/contracts/artifacts/option_vault.artifact.json": "df7bd4ddd9f038aefc538131547a590cf6d9b51add5a2475b43a8cc985f3a85b",
+  "packages/contracts/artifacts/order_intent.artifact.json": "07f82434d6fbdf679699e97dee876bf4e7b81bcb31a650865da8a39352cab46e",
+  "packages/contracts/artifacts/series_exit_intent.artifact.json": "219b2e5209fb30d2d7ce9fc1fa19cc6addf29e73803bc95501e601366158072a",
+  "packages/contracts/artifacts/series_genesis_vault.artifact.json": "cfb2238d308cefdffad03385fdb4a9b5af197b786db79c958ee0e4f2779e7f2a",
+  "packages/contracts/artifacts/series_mint.artifact.json": "d5d7d82678ff2b4fc3f8cf3905c9f50023a2c1ec21a948a2b79b789467e23224",
+  "packages/contracts/artifacts/series_open_intent.artifact.json": "6316da8f1c418e7316063b18f67c19081fc3fa7688e4847f4a681af8bd40fa2b",
+  "packages/contracts/artifacts/series_vault.artifact.json": "cce3f7b6153eb37f20e1b5c5fa00a360d366b0b7749b144786d9362913c2b4d6",
+  "packages/contracts/go/primitives_harness.artifact.json": "0c0ac6d60361e2f3fb9a9abcc1d170abe527a6dea90128a02ba4d110d8195055",
+  "packages/contracts/src/artifacts.generated.ts": "7007a643d334df3b825a346b0d94914107396923d31e14ca939cc283a4b9df09",
+  "packages/contracts/go/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
+}
