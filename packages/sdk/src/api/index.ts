@@ -149,10 +149,20 @@ export type WireFixingRecord = {
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const ASSET_ID_RE = /^[0-9a-f]{68}$/;
 
+function parseOrderAmount(value: unknown, label: string): bigint {
+  if (typeof value !== "string" || !/^[1-9][0-9]{0,15}$/.test(value)) {
+    throw new VerificationError("invalid_" + label, label + " must be a positive decimal amount");
+  }
+  return BigInt(value);
+}
+
 function parseWireRail(rail: WireOrderRail, label: string): OrderRailSpec {
-  const amount = BigInt(rail.amount);
+  if (rail?.kind !== "btc" && rail?.kind !== "asset") {
+    throw new VerificationError("invalid_" + label, label + " has an unknown payment kind");
+  }
+  const amount = parseOrderAmount(rail.amount, label + "_amount");
   if (rail.kind === "btc") return { kind: "btc", amount };
-  const assetId = rail.asset_id.trim().toLowerCase();
+  const assetId = typeof rail.asset_id === "string" ? rail.asset_id.toLowerCase() : "";
   if (!ASSET_ID_RE.test(assetId)) {
     throw new VerificationError(`invalid_${label}_asset`, `${label}.asset_id is malformed`);
   }
@@ -194,8 +204,11 @@ export function verifyOrderQuote(input: {
   nowSec: number;
 }): VerifiedOrderQuote {
   const { wire } = input;
-  if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+  if (wire?.preview !== false || typeof wire.quote_id !== "string" || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
     throw new VerificationError("invalid_quote_id", "expected firm order quote with 64-hex quote_id");
+  }
+  if (typeof wire.allow_partial !== "boolean" || typeof wire.maker_id !== "string" || !wire.maker_id.trim()) {
+    throw new VerificationError("invalid_quote", "missing maker or invalid partial fill policy");
   }
   if (wire.instrument_id !== input.expectedInstrumentId) {
     throw new VerificationError("instrument_mismatch", "quote instrument_id mismatch");
@@ -224,7 +237,7 @@ export function verifyOrderQuote(input: {
     throw new VerificationError("allow_partial_mismatch", "quote allow_partial does not match caller request");
   }
 
-  const minFill = BigInt(wire.min_fill);
+  const minFill = parseOrderAmount(wire.min_fill, "min_fill");
   if (minFill <= 0n || minFill > give.amount) {
     throw new VerificationError("invalid_min_fill", `min_fill out of bounds: ${minFill}`);
   }
@@ -244,9 +257,11 @@ export function verifyOrderQuote(input: {
   if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
     throw new VerificationError("quote_expired", `order quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
   }
-  const deadline = wire.deadline ?? wire.valid_until;
+  const deadline = wire.deadline;
   const maxWindow = input.maxDeadlineS ?? MAX_INTENT_DEADLINE_S;
-  if (!Number.isSafeInteger(deadline) || deadline <= input.nowSec || deadline > input.nowSec + maxWindow) {
+  if (!Number.isSafeInteger(input.nowSec) || !Number.isSafeInteger(maxWindow) ||
+      !Number.isSafeInteger(deadline) || deadline < 500_000_000 || deadline > 0xffff_ffff ||
+      deadline <= input.nowSec || deadline > input.nowSec + maxWindow) {
     throw new VerificationError("invalid_deadline", `order deadline ${deadline} outside (now, now + ${maxWindow}s]`);
   }
 
@@ -260,24 +275,29 @@ export function verifyOrderQuote(input: {
     }
   }
 
-  const bound = bindOrderIntent({
-    ...input.operator,
-    hrp: input.operator.hrp ?? hrpForNetwork(input.network),
-    userPk: hexToBytes(input.userPkHex),
-    ...(input.userPayoutKeyHex ? { userPayoutKey: hexToBytes(input.userPayoutKeyHex) } : {}),
-    give,
-    want,
-    allowPartial: wire.allow_partial,
-    minFill,
-    deadline: BigInt(deadline),
-    exitDelay: expectedExitDelay,
-  });
+  let bound: BoundOrderIntent;
+  try {
+    bound = bindOrderIntent({
+      ...input.operator,
+      hrp: input.operator.hrp ?? hrpForNetwork(input.network),
+      userPk: hexToBytes(input.userPkHex),
+      ...(input.userPayoutKeyHex ? { userPayoutKey: hexToBytes(input.userPayoutKeyHex) } : {}),
+      give,
+      want,
+      allowPartial: wire.allow_partial,
+      minFill,
+      deadline: BigInt(deadline),
+      exitDelay: expectedExitDelay,
+    });
+  } catch (error) {
+    throw new VerificationError("invalid_order", error instanceof Error ? error.message : "invalid order");
+  }
 
   const derivedPkScriptHex = bytesToHex(bound.orderPkScript);
   if (!wire.order_address || wire.order_address !== bound.orderAddress) {
     throw new VerificationError("order_address_mismatch", "venue order_address failed local Taproot verification");
   }
-  if (!wire.order_pk_script || wire.order_pk_script.toLowerCase() !== derivedPkScriptHex) {
+  if (typeof wire.order_pk_script !== "string" || wire.order_pk_script.toLowerCase() !== derivedPkScriptHex) {
     throw new VerificationError("order_script_mismatch", "venue order_pk_script failed local Taproot verification");
   }
 

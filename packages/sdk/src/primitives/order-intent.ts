@@ -176,6 +176,12 @@ function validatePayment(input: Parameters<typeof buildOrderFill>[0], paidOut: b
   if (paidOut > ORDER_MAX_UNITS || paidOut <= (order.want.kind === "btc" ? DUST_SATS : 0n)) {
     throw new Error("order payment out of bounds");
   }
+  if (order.give.kind === "asset" && (input.takerReceiveCarrierSats ?? CARRIER_SATS) < CARRIER_SATS) {
+    throw new Error("insufficient asset receive carrier");
+  }
+  if (input.takerChangeOutputs?.some(output => output.amount < DUST_SATS)) {
+    throw new Error("change output below dust");
+  }
   if (order.want.kind === "btc") return;
 
   let total = 0n;
@@ -401,7 +407,12 @@ export function buildOrderCancel(input: {
   auto?: boolean;
   checkpoint: CSVMultisigTapscript.Type;
 }): BuiltOffchainTx {
+  // Refund even a misfunded order. The covenant returns every asset unchanged.
   const assets = input.orderCoin.assets ?? [];
+  if (BigInt(input.orderCoin.value) <= 0n || assets.some(a => a.amount <= 0n) ||
+      new Set(assets.map(a => a.assetId.toLowerCase())).size !== assets.length) {
+    throw new Error("invalid refund balance");
+  }
   const packets: ExtensionPacket[] = assets.length > 0
     ? [
         Packet.create(

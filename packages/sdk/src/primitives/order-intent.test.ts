@@ -5,7 +5,7 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
   bindOrderIntent, buildOrderCancel, buildOrderFill, buildOrderPartialFill,
-  bytesToHex, CARRIER_SATS, ORDER_MAX_UNITS, type OrderRailSpec,
+  bytesToHex, CARRIER_SATS, ORDER_MAX_UNITS, type OrderRailSpec, VerificationError, verifyOrderQuote,
 } from "../index.js";
 
 const key = (n: number) => schnorr.getPublicKey(new Uint8Array(32).fill(n));
@@ -233,4 +233,67 @@ test("overfunded BTC goes back to the user and the remainder must clear minFill"
     /minFill/,
   );
 
+});
+
+test("firm quotes require decimal amounts, typed rails and an explicit timestamp deadline", () => {
+  const give = { kind: "btc" as const, amount: 100_000n };
+  const want = { kind: "asset" as const, assetId, amount: 200_000n };
+  const order = bindOrderIntent({ ...params, give, want });
+  const wire = {
+    preview: false as const, maker_id: "test", instrument_id: "example", quote_id: "aa".repeat(32),
+    give: { kind: "btc" as const, amount: "100000" },
+    want: { kind: "asset" as const, asset_id: assetId, amount: "200000" },
+    allow_partial: false, min_fill: "100000", deadline: Number(deadline), valid_until: Number(deadline),
+    order_pk_script: bytesToHex(order.orderPkScript), order_address: order.orderAddress,
+  };
+  const check = (fields: Record<string, unknown>) => verifyOrderQuote({
+    venueUrl: "https://example.invalid", network: "mutinynet", wire: { ...wire, ...fields },
+    nowSec: Number(deadline) - 60, userPkHex: bytesToHex(userPk), operator: { operatorKey },
+    expectedInstrumentId: "example", expectedGive: give, expectedWant: want, minAcceptableWantAmount: want.amount,
+  });
+  assert.equal(check({}).orderAddress, order.orderAddress);
+  for (const invalid of [
+    { deadline: undefined }, { preview: undefined }, { allow_partial: 0 }, { min_fill: "0x186a0" },
+    { give: { ...wire.give, amount: 100000 } }, { want: { ...wire.want, kind: "other" } },
+    { want: { ...wire.want, asset_id: null } }, { order_pk_script: 1 }, { allow_partial: true, min_fill: "1" },
+  ]) assert.throws(() => check(invalid), VerificationError);
+});
+
+test("Bitcoin excess counts toward the asset carrier and any surplus needs explicit change", () => {
+  const order = bindOrderIntent({ ...params, allowPartial: true,
+    give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId, amount: 200_000n } });
+  for (const excess of [1n, 329n, 330n, 331n]) {
+    const carrier = excess > CARRIER_SATS ? excess : CARRIER_SATS;
+    for (const partial of [false, true]) {
+      const input = {
+        order, checkpoint, orderCoin: coin("11", order.orderPkScript, 100_000n + excess),
+        fillIn: 40_000n, takerSpends: [spend(660n)], takerReceivePkScript: solver.pkScript,
+        takerWantAssetInputs: [{ takerSpendIndex: 0, amount: partial ? 80_000n : 200_000n }],
+        takerChangeOutputs: [{ script: solver.pkScript, amount: 660n + excess - carrier }],
+      };
+      const build = partial ? buildOrderPartialFill : buildOrderFill;
+      const tx = build(input).arkTx;
+      assert.equal(tx.getOutput(0).amount, carrier);
+      assert.equal(tx.getOutput(partial ? 3 : 2).amount, 660n + excess - carrier);
+      assert.throws(() => build({ ...input, takerChangeOutputs: [] }), /unbalanced/);
+      assert.throws(() => build({ ...input, takerChangeOutputs: [{ script: solver.pkScript, amount: 1n }] }), /dust/);
+    }
+  }
+});
+
+test("an incorrectly funded asset order refunds the actual assets unchanged", () => {
+  const order = bindOrderIntent({ ...params, give: { kind: "asset", assetId, amount: 1n },
+    want: { kind: "btc", amount: 1000n } });
+  const other = asset.AssetId.create("cd".repeat(32), 0).toString();
+  const balance = coin("11", order.orderPkScript, CARRIER_SATS);
+  const refund = (amount: bigint) => buildOrderCancel({ order, checkpoint,
+    orderCoin: { ...balance, assets: [{ assetId: other, amount }] } });
+  const group = Extension.fromTx(refund(7n).arkTx).getAssetPacket()!.groups[0]!;
+  assert.equal(group.assetId!.toString(), other);
+  assert.equal(group.outputs[0]!.amount, 7n);
+  assert.throws(() => refund(0n), /refund balance/);
+  assert.throws(() => buildOrderFill({ order, checkpoint,
+    orderCoin: { ...balance, assets: [{ assetId, amount: 1n }] },
+    takerReceiveCarrierSats: 1n, takerSpends: [spend(1001n)], takerReceivePkScript: solver.pkScript,
+  }), /receive carrier/);
 });
