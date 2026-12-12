@@ -1,6 +1,6 @@
 # Arkade Derivatives
 
-Product-neutral Bitcoin financial contracts, pricing, zero-trust client verification, and oracle/renewal infrastructure built on Arkade Script (`pragma arkade ^0.2.0`, targeting native `arkd >= 0.9.27`). A writer and a holder can lock Bitcoin in a bilateral vault, or an issuer can pool Bitcoin and mint fungible long and short tokens that trade independently against Bitcoin or an Arkade asset.
+Product-neutral Bitcoin financial contracts, pricing, independent client-side verification, and oracle/renewal infrastructure built on Arkade Script (`pragma arkade ^0.2.0`, targeting native `arkd >= 0.9.27`). A writer and a holder can lock Bitcoin in a bilateral vault, or an issuer can pool Bitcoin and mint fungible long and short tokens that trade independently against Bitcoin or an Arkade asset.
 
 > **Review status:** Deterministic compilation, Go VM execution, browser-safety checks, and `arkd v0.9.27` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Selected Operator flows also ran on an isolated `arkd v0.9.27` regtest deployment prior to the final TypeScript refactors. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
 
