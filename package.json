@@ -13,6 +13,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:regtest": "bash scripts/regtest/run.sh",
+    "example:mutinynet": "node examples/series-trade/mutinynet.mjs",
     "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
     "check:browser": "node --conditions=browser scripts/check-browser.mjs",
     "test:signer": "bash scripts/arkd/test.sh",
@@ -20,6 +22,8 @@
     "example:series-vault": "node examples/series-vault/index.mjs"
   },
   "devDependencies": {
+    "@arkade-os/derivatives-infra": "workspace:*",
+    "@arkade-os/derivatives-pricing": "workspace:*",
     "@arkade-os/derivatives-sdk": "workspace:*",
     "@arkade-os/sdk": "0.5.22",
     "@noble/curves": "2.4.0",

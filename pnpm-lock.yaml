@@ -8,6 +8,12 @@ importers:
 
   .:
     devDependencies:
+      '@arkade-os/derivatives-infra':
+        specifier: workspace:*
+        version: link:packages/infra
+      '@arkade-os/derivatives-pricing':
+        specifier: workspace:*
+        version: link:packages/pricing
       '@arkade-os/derivatives-sdk':
         specifier: workspace:*
         version: link:packages/sdk
