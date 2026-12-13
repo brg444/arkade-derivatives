@@ -24,7 +24,7 @@ pnpm example:series-vault
 
 Both examples run offline with synthetic inputs and submit nothing to an Operator.
 
-For a funded exercise, [run the two-wallet regtest](CONTRIBUTING.md#two-wallet-regtest). Alice opens a series, Bob funds the advance, and the keeper renews the vault. After reopening the SDK database, Bob buys Alice’s long tokens and burns both sides to release the Bitcoin.
+For a funded exercise, [run the two-wallet regtest](CONTRIBUTING.md#two-wallet-regtest). The keeper renews a mint lane. Alice uses that lane to open a series, Bob funds the advance, and the keeper renews the vault. After reopening the SDK database, Bob buys Alice’s long tokens and burns both sides to release the Bitcoin.
 
 For a read-only preview, run `pnpm example:mutinynet`. It checks the Mutinynet Operator and a signed DIA observation, prices a synthetic series and rejects a quote for the wrong token. The separate [funded Mutinynet test](CONTRIBUTING.md#funded-mutinynet-test) uses dedicated test coins for issuance, renewal, transfer and redemption.
 

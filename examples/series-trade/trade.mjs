@@ -1,7 +1,7 @@
 // Exercise the same lifecycle on local regtest or with dedicated Mutinynet test coins.
 import assert from "node:assert/strict";
 import { splitTestCoins, testRun } from "./funding.mjs";
-import { renewVault } from "./renew.mjs";
+import { renewLeg } from "./renew.mjs";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -157,7 +157,13 @@ const { built } = await signSeriesGenesisBind({
   mintPkScript: series.mintPkScript, mintProgramKey: series.mintProgramKey, publisherSigner: publisher, checkpoint,
 });
 const bindId = await bob.send(built);
-const mintLaneCoin = await at(series.mintPkScript, bindId, 0);
+const renewal = { series, operator, indexer, keeper, network, dir: run.dir };
+let mintLaneCoin = await at(series.mintPkScript, bindId, 0);
+// On regtest also exercise the replacement as the input to a real mint.
+if (local) {
+  const renewed = await renewLeg({ ...renewal, kind: "mint_lane", coin: mintLaneCoin });
+  mintLaneCoin = await find(series.mintPkScript, v => v.txid + ":" + v.vout === renewed);
+}
 const audit = await verifySeriesLive({
   genesisTxid, placeholderBurnTxid, bindTxids: [bindId],
   genesisVaultPkScript: genesisVault.pkScript, mintPkScript: series.mintPkScript,
@@ -193,7 +199,7 @@ token(long, longAssetId);
 token(short, shortAssetId);
 console.log("Verified both token balances and advance", openId);
 
-const replacement = await renewVault({ series, operator, indexer, keeper, firstVault, network, dir: run.dir });
+const replacement = await renewLeg({ ...renewal, kind: "vault", coin: firstVault });
 const vaultCoin = await find(series.vaultPkScript, v => v.txid + ":" + v.vout === replacement);
 assert.equal(vaultCoin.value, qty);
 assert.ok(vaultCoin.expiresAt > firstVault.expiresAt);
@@ -240,7 +246,13 @@ for (const [owner, coins] of [
   returned += amount;
   console.log("Verified test wallet return", id, amount);
 }
-const lane = await at(series.mintPkScript, openId, 0);
+const originalLane = await at(series.mintPkScript, openId, 0);
+const mintReplacement = await renewLeg({ ...renewal, kind: "mint_lane", coin: originalLane });
+const lane = await find(series.mintPkScript, v => v.txid + ":" + v.vout === mintReplacement);
+assert.ok(lane.expiresAt > originalLane.expiresAt);
+const [holder] = await getLiveControlHolders(controlAssetId);
+assert.equal(holder.txid + ":" + holder.vout, mintReplacement);
+assert.equal(holder.amount, 1n);
 assert.equal(lane.value, 330n);
 assert.equal(lane.assets.length, 1);
 assert.equal(lane.assets[0].assetId, controlAssetId);

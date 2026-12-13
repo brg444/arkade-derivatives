@@ -47,7 +47,7 @@ colima start --profile "$profile" --cpu 4 --memory 5 --disk 32 --activate=false
 DOCKER_CONTEXT="colima-$profile" pnpm test:regtest
 ```
 
-[The example](examples/series-trade/trade.mjs) uses two independent signing identities in one process. It checks the placeholder burn and current control holder before funding. It opens a position, renews the vault, reopens the SDK database, fills an order and burns 100,000 pairs. The final 100,660 sats include two 330 sat carriers. Keys are ephemeral. The local profile uses zero fees, an 8,192 second batch expiry and a one-hour minimum runway for this exercise. Separate tests cover positive fees and oracle settlement.
+[The example](examples/series-trade/trade.mjs) uses two independent signing identities in one process. It checks the placeholder burn and current control holder before funding. It opens a position with a renewed mint lane, renews the vault, fills an order and burns 100,000 pairs. It renews the remaining control carrier and checks the sole holder. The example reopens the SDK database before verifying each renewal and uses ephemeral keys. The burn releases 100,660 sats including two 330 sat carriers. The local profile uses zero fees, an 8,192 second batch expiry and a one-hour minimum runway for this exercise. Separate tests cover positive fees and oracle settlement.
 
 To rerun, use the same `DOCKER_CONTEXT` command. To remove only this disposable VM and its data after inspection, run `colima delete --profile "$profile"` and confirm the profile name.
 
@@ -63,7 +63,7 @@ pnpm test:mutinynet
 
 The published SDK wallet selects up to eight pure Bitcoin test VTXOs, smallest first, with more than 24 hours and ten minutes remaining and at most three days to expiry. The [funding example](examples/series-trade/funding.mjs) caps inputs at 20,000 sats. It needs 13,962 sats plus either zero change or at least 330 sats. It stops if that selection fails or the pinned Operator settings change. The tested renewal incurs zero fees under the current conditional schedule.
 
-The run opens 10,000 units on each side, renews the vault, reopens SQLite, fills the order and burns the matched pair. The two signing identities share one process. The test checks that 13,632 sats return to the source wallet, with 330 sats remaining on the control asset’s mint lane. The public Operator did not advertise a version during the test. This exercise leaves oracle settlement at maturity, paid renewal and external wallet approval untested.
+The run opens 10,000 units on each side, renews the vault, reopens SQLite, fills the order and burns the matched pair. After returning the Bitcoin, it renews the mint lane and verifies that the sole holder still has one control unit and a later expiry. The two signing identities share one process. The test checks that 13,632 sats return to the source wallet, with 330 sats remaining on the control asset’s mint lane. The public Operator did not advertise a version during the test. This exercise leaves oracle settlement at maturity, paid renewal and external wallet approval untested.
 
 If the process stops, preserve the run directory and original test key. The salt identifies the derived keys, the log records transaction IDs and deadlines, and the database holds signed registration proofs. Inspect the original outputs and [reconcile any renewal](docs/architecture.md#renewal-after-a-restart) before spending again. A new run creates a separate issuance. There is no automatic refund or replay after interruption.
 

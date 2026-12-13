@@ -1,3 +1,7 @@
+import { asset, CosignerPublicKey, CSVMultisigTapscript, Extension, setArkPsbtField, TreeSignerSession } from "@arkade-os/sdk";
+import { base64 } from "@scure/base";
+import { keyAggregate } from "@scure/btc-signer/musig2.js";
+import { tapLeafHash } from "@scure/btc-signer/payment.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -503,4 +507,119 @@ test("a lost Operator confirmation response keeps both selected inputs locked ac
   assert.equal(attempts, 1);
   assert.equal(deletes, 0);
   assert.equal((await registrations.getLockedVtxoOutpoints()).length, 2);
+});
+
+for (const amount of [1n, 2n]) {
+  test(`the SDK signs a mint replacement only with one control unit (offered ${amount})`, async () => {
+    const { nowSec, series, dummyTx, vaultCandidates } = renewalFixture();
+    const session = TreeSignerSession.random();
+    const key = await session.getPublicKey();
+    const assetId = series.assetIds.controlAssetId;
+    const forfeit = schnorr.getPublicKey(privFromByte(1));
+    const sweep = CSVMultisigTapscript.encode({
+      timelock: { type: "seconds", value: 8192n }, pubkeys: [forfeit],
+    });
+    // Single-signer, single-leaf batch. Exercise the SDK graph and asset checks
+    // with actual PSBTs and a real signing session, stopping after the nonce.
+    const xOnly = keyAggregate([key]).aggPublicKey.toBytes(true).slice(1);
+    const tweak = schnorr.utils.taggedHash("TapTweak", xOnly, tapLeafHash(sweep.script));
+    const output = keyAggregate([key], [tweak], [true]).aggPublicKey.toBytes(true).slice(1);
+    const commitment = new Transaction({ version: 3 });
+    commitment.addInput({ txid: "00".repeat(32), index: 0 });
+    commitment.addOutput({ amount: 330n, script: Uint8Array.of(0x51, 32, ...output) });
+    const leaf = new Transaction({ version: 3 });
+    leaf.addInput({ txid: commitment.id, index: 0 });
+    setArkPsbtField(leaf, 0, CosignerPublicKey, { index: 0, key });
+    leaf.addOutput({ script: series.mintPkScript, amount: 330n });
+    leaf.addOutput(Extension.create([asset.Packet.create([asset.AssetGroup.create(
+      asset.AssetId.fromString(assetId), null, [asset.AssetInput.create(0, amount)],
+      [asset.AssetOutput.create(0, amount)], [],
+    )])]).txOut());
+    let sent = 0;
+    const keeper = new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+      createSignerSession: () => session,
+    });
+    const original = vaultCandidates[0]!;
+    const coin = { ...original.leg.coin, value: 330n, assets: [{ assetId, amount: 1n }],
+      prevTx: dummyTx(series.mintPkScript, 330n) };
+    const registrations = new InMemoryBatchRegistrationRepository();
+    const submit = createArkadeRenewalSubmitter({
+      network: "regtest", registrations,
+      arkProvider: {
+        async getInfo() { return { vtxoTreeExpiry: 8192n, forfeitPubkey: bytesToHex(forfeit) }; },
+        async registerIntent() { return "mint"; },
+        async confirmRegistration() {},
+        async submitTreeNonces() { sent++; },
+        async *getEventStream() {
+          const id = "mint-batch";
+          yield { id, type: "batch_started", batchExpiry: 8192n,
+            intentIdHashes: [createHash("sha256").update("mint").digest("hex")] };
+          yield { id, type: "tree_tx", batchIndex: 0, chunk: {
+            txid: leaf.id, tx: base64.encode(leaf.toPSBT()), children: {},
+          } };
+          yield { id, type: "tree_signing_started", cosignersPublicKeys: [bytesToHex(key)],
+            unsignedCommitmentTx: base64.encode(commitment.toPSBT()) };
+          yield { id, type: "batch_failed", reason: "end of test" };
+        },
+      } as never,
+    });
+    let reason = "";
+    await keeper.runCycle({ nowSec,
+      candidates: [{ ...original, kind: "mint_lane", leg: { script: series.mintScript, coin } }],
+      submit: async req => {
+        try { return await submit(req); }
+        catch (e) {
+          const cause = (e as Error).cause;
+          reason = String(cause instanceof AggregateError ? cause.errors[0] : e);
+          throw e;
+        }
+      },
+    });
+    assert.match(reason, amount === 1n ? /end of test/ : /invalid asset output amount/);
+    assert.equal(sent, amount === 1n ? 1 : 0);
+    assert.equal((await registrations.getLockedVtxoOutpoints()).length, amount === 1n ? 0 : 1);
+  });
+}
+
+test("a finalized but unverified leg alerts near expiry without resubmission", async () => {
+  const { nowSec, vaultCandidates } = renewalFixture();
+  const alerts: string[] = [];
+  const keeper = new SeriesRenewalKeeper({
+    auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+    urgentWindowS: 60,
+    alertWebhook: { enabled: true, async send(alert) { alerts.push(alert.kind); return true; } },
+  });
+  let calls = 0;
+  const cycle = (now: number) => keeper.runCycle({
+    candidates: vaultCandidates.slice(0, 1), nowSec: now,
+    submit: async () => {
+      calls++;
+      return { finalized: true, commitmentTxid: "cc".repeat(32), verificationPending: true };
+    },
+  });
+  await cycle(nowSec);
+  assert.equal((await cycle(nowSec + 3550)).urgentAlerts, 1);
+  assert.deepEqual(alerts, ["renewal_verification_pending"]);
+  assert.equal(calls, 1);
+});
+
+test("a missing or foreign control unit fails before mint signing", async () => {
+  const { nowSec, series, vaultCandidates } = renewalFixture();
+  for (const assets of [[], [{ assetId: "aa".repeat(32) + "0000", amount: 1n }]]) {
+    let sessions = 0;
+    const keeper = new SeriesRenewalKeeper({
+      auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
+      createSignerSession() { sessions++; return TreeSignerSession.random(); },
+    });
+    const original = vaultCandidates[0]!;
+    const coin = { ...original.leg.coin, value: 330n, assets };
+    const result = await keeper.runCycle({ nowSec,
+      candidates: [{ ...original, kind: "mint_lane", leg: { script: series.mintScript, coin } }],
+      submit: async () => { throw Error("unexpected submission"); },
+    });
+    assert.equal(result.failed, 1);
+    assert.equal(sessions, 0);
+    assert.match(keeper.allStatuses()[0]!.lastError!, /mint control/);
+  }
 });

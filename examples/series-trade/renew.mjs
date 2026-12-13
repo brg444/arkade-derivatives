@@ -22,11 +22,13 @@ function open(path) {
 
 // Close the store after finalization and before querying the indexer. Reopen
 // it and use only the recorded proof and indexed coins to resume.
-export async function renewVault({ series, operator, indexer, keeper, firstVault, network, dir }) {
+export async function renewLeg({ series, operator, indexer, keeper, kind, coin, network, dir }) {
+  assert.ok(kind === "vault" || kind === "mint_lane");
+  const script = kind === "vault" ? series.vaultScript : series.mintScript;
   const candidates = [{
-    seriesId: series.assetIds.controlAssetId, symbol: network + "-call", kind: "vault",
-    outpointKey: firstVault.txid + ":" + firstVault.vout, expiresAt: firstVault.expiresAt,
-    leg: { script: series.vaultScript, coin: firstVault },
+    seriesId: series.assetIds.controlAssetId, symbol: network + "-call", kind,
+    outpointKey: coin.txid + ":" + coin.vout, expiresAt: coin.expiresAt,
+    leg: { script, coin },
   }];
   const folder = dir ?? mkdtempSync(join(tmpdir(), "derivatives-regtest-"));
   const path = join(folder, "registrations.sqlite");
@@ -46,7 +48,9 @@ export async function renewVault({ series, operator, indexer, keeper, firstVault
     store.db.close();
     store = open(path);
     const { registrations } = store;
-    const records = await collectBatchRegistrations(registrations);
+    const records = await collectBatchRegistrations(registrations, {
+      containingInputs: [{ txid: coin.txid, vout: coin.vout }],
+    });
     assert.equal(records.length, 1);
     const { proofTxId, commitmentTransactionId } = records[0];
     for (let i = 0; i < 30; i++) {
@@ -54,7 +58,7 @@ export async function renewVault({ series, operator, indexer, keeper, firstVault
       if (receipt?.verifiedNewOutpoints?.length === 1 && !receipt.verificationPending) {
         const { vtxos } = await indexer.getVtxos({ outpoints: records[0].proofInputs });
         assert.equal(vtxos[0].settledBy, commitmentTransactionId);
-        console.log("Reopened the SDK database and verified the replacement", commitmentTransactionId);
+        console.log("Reopened the SDK database and verified", kind, commitmentTransactionId, receipt.verifiedNewOutpoints[0]);
         return receipt.verifiedNewOutpoints[0];
       }
       await wait(1000);

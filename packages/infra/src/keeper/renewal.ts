@@ -1,4 +1,5 @@
 import {
+  assetIdArg,
   bytesToHex,
   signReboardProof,
   type ReboardAuthSpec,
@@ -21,6 +22,7 @@ import {
   type IndexerProvider,
   type IntentFeeConfig,
   type OffchainInput,
+  type Recipient,
   type SignerSession,
   type Transaction,
 } from "@arkade-os/sdk";
@@ -239,12 +241,12 @@ export function createArkadeRenewalSubmitter(opts: {
       };
     });
 
-    const recipients: { address: string; amount: number; assets?: { assetId: string; amount: number }[] }[] =
+    const recipients: Recipient[] =
       candidates.map((c) => ({
         address: c.leg.script.address(net.hrp, c.leg.script.tweakedPublicKey).encode(),
         amount: Number(c.leg.coin.value),
         ...(c.leg.coin.assets?.length
-          ? { assets: c.leg.coin.assets.map((a) => ({ assetId: a.assetId, amount: Number(a.amount) })) }
+          ? { assets: c.leg.coin.assets }
           : {}),
       }));
 
@@ -354,7 +356,7 @@ export function createArkadeRenewalSubmitter(opts: {
         provider,
         opts.emulator,
         net,
-        recipients as never,
+        recipients,
       );
 
       const commitmentTxid = await Batch.join(
@@ -540,6 +542,21 @@ export class SeriesRenewalKeeper {
     batch: readonly RenewalCandidate[],
     submit: RenewalSubmitter,
   ): Promise<RenewalRoundReceipt> {
+    for (const { kind, leg } of batch) {
+      const args = leg.script.args;
+      const txid = args["controlAsset.txid"];
+      if (kind !== "mint_lane" && txid === undefined) continue;
+      const assets = leg.coin.assets;
+      if (kind !== "mint_lane" || !(txid instanceof Uint8Array) ||
+          assets?.length !== 1 || assets[0]?.amount !== 1n) {
+        throw Error("expected one mint control unit");
+      }
+      const expected = assetIdArg("controlAsset", assets[0].assetId);
+      if (bytesToHex(txid) !== bytesToHex(expected["controlAsset.txid"] as Uint8Array) ||
+          args["controlAsset.gidx"] !== expected["controlAsset.gidx"]) {
+        throw Error("mint control asset mismatch");
+      }
+    }
     const signerSession = this.createSignerSession();
     const cosignerPubkeyHex = bytesToHex(await signerSession.getPublicKey());
     const feeFunding = this.feeProvider ? await this.feeProvider({ candidates: batch }) : undefined;
@@ -620,17 +637,21 @@ export class SeriesRenewalKeeper {
     let urgentAlerts = 0;
 
     for (const c of input.candidates) {
-      if (this.statusByOutpoint.get(c.outpointKey)?.lastCommitmentTxid) continue;
+      const prev = this.statusByOutpoint.get(c.outpointKey);
+      if (prev?.lastCommitmentTxid && !prev.verificationPending) continue;
       const remaining = c.expiresAt - nowSec;
       if (remaining <= this.urgentWindowS) {
+        const kind = prev?.verificationPending ? "renewal_verification_pending" : "urgent_expiry";
         urgentAlerts += 1;
         void this.alertWebhook?.send({
-          id: `urgent_expiry:${c.kind}:${c.outpointKey}`,
+          id: `${kind}:${c.kind}:${c.outpointKey}`,
           severity: "critical",
-          kind: "urgent_expiry",
+          kind,
           source: this.source,
           network: this.network,
-          message: `Urgent ${c.kind} expiry on ${c.symbol} (${c.outpointKey}): ${remaining}s remaining`,
+          message: prev?.verificationPending
+            ? `Check replacement for ${c.symbol} (${c.outpointKey}) in ${prev.lastCommitmentTxid}`
+            : `Urgent ${c.kind} expiry on ${c.symbol} (${c.outpointKey}): ${remaining}s remaining`,
           occurredAt: nowSec,
           details: {
             seriesId: c.seriesId,
@@ -643,7 +664,7 @@ export class SeriesRenewalKeeper {
         });
       }
 
-      const prev = this.statusByOutpoint.get(c.outpointKey);
+      if (prev?.lastCommitmentTxid) continue;
       if (remaining <= this.renewalWindowS && (prev?.nextRetryAt ?? 0) <= nowSec) {
         if (c.kind === "vault") dueVaults.push(c);
         else dueLanes.push(c);
