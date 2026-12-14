@@ -15,12 +15,11 @@
     "!dist/test-fixtures.*"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test dist/*.test.js dist/**/*.test.js"
   },
   "dependencies": {
-    "@arkade-os/derivatives-contracts": "workspace:*",
     "@arkade-os/derivatives-pricing": "workspace:*",
     "@arkade-os/derivatives-sdk": "workspace:*",
     "@arkade-os/sdk": "0.5.22",

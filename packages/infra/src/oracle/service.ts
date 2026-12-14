@@ -17,7 +17,7 @@ import {
 import { SingleKey } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
-import type { AlertWebhook } from "../alerts.js";
+import type { AlertSink } from "../alerts.js";
 import { openConflictLog } from "./conflicts.js";
 import { parseOracleFixing } from "./quorum.js";
 import {
@@ -73,13 +73,11 @@ export type OracleServiceDeps = {
    * oracle signs the deterministic canonical earliest print (`ORDER BY time ASC, nonce ASC`).
    */
   peerOracles?: readonly PeerOracleSpec[];
-  /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing a fixing (default 0; enforces staggered gossip/equivocation checks, A05 fix). */
+  /** Extra wait seconds after `expiry + lagS + FIXING_GRACE_S` before finalizing a fixing (default 0; supports staggered gossip/equivocation checks). */
   peerWaitS?: number;
-  /** Deprecated no-op kept for config compatibility; single-peer blind adoption is disabled (H2 fix). */
-  peerAdoptDelayS?: number;
   peerTimeoutMs?: number;
   onEquivocationAlert?: (alert: EquivocationAlert) => void;
-  alertWebhook?: AlertWebhook;
+  onAlert?: AlertSink;
   now?: () => number;
 };
 
@@ -428,7 +426,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
 
         const validFixings = responses.filter((f): f is NonNullable<typeof f> => f != null);
         if (validFixings.length > 1) {
-          // Group by the contract-committed `(expiry, cents, time)` fixing tuple (A04 fix):
+          // Group by the contract-committed `(expiry, cents, time)` fixing tuple:
           // distinct valid DIA nonces/signers for the exact same `(expiry, cents, time)` are NOT
           // equivocation because `SeriesVault.verifyQuorumFixing` commits strictly to `(expiry, st, time)`.
           const fixingKeyOf = (f: (typeof validFixings)[number]) => `${f.expiry}:${f.cents}:${f.time}`;
@@ -452,7 +450,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
             };
             equivocationAlerts.record(alert);
             deps.onEquivocationAlert?.(alert);
-            void deps.alertWebhook?.send({
+            void deps.onAlert?.({
               id: `oracle_equivocation:${expiryN}`,
               severity: "critical",
               kind: "oracle_equivocation",

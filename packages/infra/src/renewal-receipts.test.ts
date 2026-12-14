@@ -588,7 +588,7 @@ test("a finalized but unverified leg alerts near expiry without resubmission", a
   const keeper = new SeriesRenewalKeeper({
     auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(11) },
     urgentWindowS: 60,
-    alertWebhook: { enabled: true, async send(alert) { alerts.push(alert.kind); return true; } },
+    onAlert: (alert) => { alerts.push(alert.kind); },
   });
   let calls = 0;
   const cycle = (now: number) => keeper.runCycle({

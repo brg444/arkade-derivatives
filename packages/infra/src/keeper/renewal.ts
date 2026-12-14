@@ -30,7 +30,7 @@ import { base64 } from "@scure/base";
 
 import { reconcileRenewal } from "./reconciliation.js";
 import { reserveRenewal, saveRenewalState, UnresolvedRenewal } from "./registration.js";
-import type { AlertWebhook } from "../alerts.js";
+import type { AlertSink } from "../alerts.js";
 
 export const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400; // 3 days
 export const DEFAULT_REBOARD_BATCH_SIZE = 4;
@@ -437,7 +437,7 @@ export class SeriesRenewalKeeper {
   private readonly failureMaxCooldownS: number;
   private readonly network: string;
   private readonly source: string;
-  private readonly alertWebhook?: AlertWebhook;
+  private readonly onAlert?: AlertSink;
   private readonly statusByOutpoint = new Map<string, RenewalLegStatus>();
 
   constructor(opts: {
@@ -455,7 +455,7 @@ export class SeriesRenewalKeeper {
     failureMaxCooldownS?: number;
     network?: string;
     source?: string;
-    alertWebhook?: AlertWebhook;
+    onAlert?: AlertSink;
   }) {
     if (!opts.auth) throw new Error("SeriesRenewalKeeper requires authorized reboard `auth` signer");
     this.auth = opts.auth;
@@ -475,7 +475,7 @@ export class SeriesRenewalKeeper {
     );
     this.network = opts.network ?? "mutinynet";
     this.source = opts.source ?? "renewal-keeper";
-    this.alertWebhook = opts.alertWebhook;
+    this.onAlert = opts.onAlert;
   }
 
   getStatus(outpointKey: string): RenewalLegStatus | undefined {
@@ -516,7 +516,7 @@ export class SeriesRenewalKeeper {
       nextRetryAt: nowSec + backoff,
     });
     if (isConvictionOrBanError(msg)) {
-      void this.alertWebhook?.send({
+      void this.onAlert?.({
         id: `renewal_conviction:${item.outpointKey}:${failureCount}`,
         severity: "critical",
         kind: "renewal_conviction",
@@ -643,7 +643,7 @@ export class SeriesRenewalKeeper {
       if (remaining <= this.urgentWindowS) {
         const kind = prev?.verificationPending ? "renewal_verification_pending" : "urgent_expiry";
         urgentAlerts += 1;
-        void this.alertWebhook?.send({
+        void this.onAlert?.({
           id: `${kind}:${c.kind}:${c.outpointKey}`,
           severity: "critical",
           kind,

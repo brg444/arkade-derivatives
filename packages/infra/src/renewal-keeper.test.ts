@@ -5,7 +5,7 @@ import { bindSeries, bytesToHex, CARRIER_SATS } from "@arkade-os/derivatives-sdk
 import { Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
-import { createAlertWebhook, SeriesRenewalKeeper, type OperationalAlert } from "./index.js";
+import { SeriesRenewalKeeper, type OperationalAlert } from "./index.js";
 import { privFromByte } from "./test-fixtures.js";
 
 test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg on failure, and alerts urgent expiries", async () => {
@@ -34,21 +34,15 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
   };
 
   const alerts: OperationalAlert[] = [];
-  const alertWebhook = createAlertWebhook({
-    url: "https://alerts.example.com/hook",
-    now: () => nowSec,
-    fetchFn: (async (_u, init) => {
-      alerts.push((JSON.parse(String(init?.body)) as { alert: OperationalAlert }).alert);
-      return new Response("ok", { status: 200 });
-    }) as typeof fetch,
-  });
 
   const keeper = new SeriesRenewalKeeper({
     auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
     batchSize: 2,
     renewalWindowS: 3 * 86_400,
     urgentWindowS: 6 * 3_600,
-    alertWebhook,
+    onAlert: (alert) => {
+      alerts.push(alert);
+    },
   });
 
   const poisonedTxid = "99".repeat(32);
@@ -111,7 +105,7 @@ test("SeriesRenewalKeeper separates vault and lane batches, falls back per-leg o
     candidates,
     nowSec,
     submit: async ({ proofTx, deleteProofTx, signerSession, cosignerPubkeyHex }) => {
-      // H1: per-batch SignerSession retains active cosigner key matching message cosigner pubkey
+      // per-batch SignerSession retains active cosigner key matching message cosigner pubkey
       assert.equal(bytesToHex(await signerSession.getPublicKey()), cosignerPubkeyHex);
       assert.equal(deleteProofTx.inputsLength, proofTx.inputsLength);
       // Proof input 0 is BIP-322 synthetic to_spend; real legs sit at 1..N

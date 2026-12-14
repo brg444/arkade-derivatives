@@ -124,7 +124,7 @@ export type SeriesQuorumFixing = {
 /**
  * Select an ordered 2-of-3 quorum pair `(oracleIdx1 < oracleIdx2)` from verified per-oracle
  * fixings that agree on the exact same `(expiry, cents, time)` fixing tuple committed by
- * `SeriesVault.verifyQuorumFixing` (A04 fix: distinct valid DIA nonces/signers for the exact
+ * `SeriesVault.verifyQuorumFixing` (distinct valid DIA nonces/signers for the exact
  * same `(expiry, cents, time)` produce valid contract quorums).
  */
 export function selectSeriesQuorumFixing(

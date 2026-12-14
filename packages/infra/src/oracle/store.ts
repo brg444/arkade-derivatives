@@ -158,7 +158,7 @@ export class OracleStore {
     `);
 
     // Migrate legacy `PRIMARY KEY (time, raw_key)` tables in place so distinct nonces/signatures
-    // sharing `(time, raw_key)` are retained rather than silently dropped on arrival order (A04 fix).
+    // sharing `(time, raw_key)` are retained rather than silently dropped on arrival order.
     const sampleCols = this.db.prepare(`PRAGMA table_info(samples)`).all() as unknown as { name: string }[];
     const colNames = new Set(sampleCols.map((c) => c.name));
     if (!colNames.has("nonce_key") || !colNames.has("sig_key")) {

@@ -43,7 +43,6 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
     oracleKey: privB,
     diaKeys: [dia.key],
     peerOracles: [{ url: oracleA.url, pubkeyHex: pkA }],
-    peerAdoptDelayS: 0,
     peerWaitS: 15,
     finalizeEveryMs: 0,
     now: () => now,
@@ -56,7 +55,6 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
       { url: oracleA.url, pubkeyHex: pkA },
       { url: oracleB.url, pubkeyHex: pkB },
     ],
-    peerAdoptDelayS: 10,
     peerWaitS: 45,
     finalizeEveryMs: 0,
     now: () => now,
@@ -159,7 +157,6 @@ test("3-oracle peer agreement converges honestly and halts on split-view equivoc
       { url: rogueUrl, pubkeyHex: pkA },
       { url: honestB.url, pubkeyHex: pkB },
     ],
-    peerAdoptDelayS: 10,
     peerWaitS: 45,
     finalizeEveryMs: 0,
     onEquivocationAlert: (a) => alerts.push(a),
@@ -281,7 +278,7 @@ test("rogue primary cannot force non-canonical print, fixings survive > 30 days,
     now = expiry + 30 * 86_400;
     oracleC.finalizeDue();
     const lateFetch = await fetch(`${oracleC.url}/api/fixing?expiry=${expiry}`);
-    assert.equal(lateFetch.status, 200, "signed fixings must never be pruned after 7 days (M1)");
+    assert.equal(lateFetch.status, 200, "signed fixings must never be pruned after 7 days");
   } finally {
     await oracleB.close();
     await oracleC.close();

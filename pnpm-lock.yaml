@@ -41,9 +41,6 @@ importers:
 
   packages/infra:
     dependencies:
-      '@arkade-os/derivatives-contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@arkade-os/derivatives-pricing':
         specifier: workspace:*
         version: link:../pricing

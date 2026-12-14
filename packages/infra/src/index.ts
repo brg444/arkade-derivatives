@@ -1,5 +1,4 @@
 export * from "./network.js";
-export * from "./mainnet-guards.js";
 export * from "./alerts.js";
 export * from "./deribit-feed.js";
 export * from "./oracle/dia-rpc.js";
