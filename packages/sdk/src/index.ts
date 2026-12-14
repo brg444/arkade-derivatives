@@ -10,6 +10,7 @@ export * from "./series/contracts.js";
 export * from "./series/audit.js";
 export * from "./series/tx.js";
 export * from "./series/verify.js";
+export * from "./series/approval.js";
 export * from "./primitives/oracle.js";
 export * from "./primitives/state-packet.js";
 export * from "./primitives/order-intent.js";

@@ -8,7 +8,7 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "ark", "artifacts"],
+  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark", "artifacts"],
   "scripts": {
     "compile": "node scripts/compile.mjs",
     "check": "node scripts/compile.mjs --check",
