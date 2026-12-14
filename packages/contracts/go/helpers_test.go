@@ -56,6 +56,7 @@ type artifactLeaf struct {
 type compiledContract struct {
 	arkadeScripts map[string][]byte
 	leafScripts   map[string][]byte
+	controlBlocks map[string][]byte
 	pkScript      []byte
 	tapKey        *btcec.PublicKey
 }
@@ -220,6 +221,8 @@ func compileArtifact(t *testing.T, art artifactFile, args map[string][]byte, cfg
 	}
 	leafScripts := make(map[string][]byte)
 	var closures []scriptlib.Closure
+	var leafNames []string
+	var tapLeaves []txscript.TapLeaf
 	for _, fn := range art.Functions {
 		for _, leaf := range fn.Leaves {
 			scr, err := encodeScriptAsm(leaf.Asm, args, cfg, arkScripts)
@@ -232,6 +235,8 @@ func compileArtifact(t *testing.T, art artifactFile, args map[string][]byte, cfg
 				t.Fatalf("decode closure %s.%s: %v", art.ContractName, leaf.Name, err)
 			}
 			closures = append(closures, closure)
+			leafNames = append(leafNames, leaf.Name)
+			tapLeaves = append(tapLeaves, txscript.NewBaseTapLeaf(scr))
 		}
 	}
 	vtxo := &scriptlib.TapscriptsVtxoScript{Closures: closures}
@@ -239,9 +244,21 @@ func compileArtifact(t *testing.T, art artifactFile, args map[string][]byte, cfg
 	if err != nil {
 		t.Fatalf("build tap tree for %s: %v", art.ContractName, err)
 	}
+	assembled := txscript.AssembleTaprootScriptTree(tapLeaves...)
+	unspendable := scriptlib.UnspendableKey()
+	controlBlocks := make(map[string][]byte, len(leafNames))
+	for i, name := range leafNames {
+		cb := assembled.LeafMerkleProofs[i].ToControlBlock(unspendable)
+		cbBytes, err := cb.ToBytes()
+		if err != nil {
+			t.Fatalf("control block %s.%s: %v", art.ContractName, name, err)
+		}
+		controlBlocks[name] = cbBytes
+	}
 	return compiledContract{
 		arkadeScripts: arkScripts,
 		leafScripts:   leafScripts,
+		controlBlocks: controlBlocks,
 		pkScript:      p2trScript(schnorr.SerializePubKey(tapKey)),
 		tapKey:        tapKey,
 	}
@@ -315,6 +332,41 @@ func execArkadeLeaf(
 		return err
 	}
 	return parsed.Execute(tx, prevOuts, inputIdx, opts...)
+}
+
+func execTapscriptLeaf(
+	t *testing.T,
+	bound compiledContract,
+	leafName string,
+	tx *wire.MsgTx,
+	inputIdx int,
+	prevOuts map[wire.OutPoint]*wire.TxOut,
+	stackWitness wire.TxWitness,
+) error {
+	t.Helper()
+	leafScr, ok := bound.leafScripts[leafName]
+	if !ok {
+		t.Fatalf("missing leaf script %s", leafName)
+	}
+	cb, ok := bound.controlBlocks[leafName]
+	if !ok {
+		t.Fatalf("missing control block %s", leafName)
+	}
+	runTx := tx.Copy()
+	wit := make(wire.TxWitness, 0, len(stackWitness)+2)
+	wit = append(wit, stackWitness...)
+	wit = append(wit, leafScr, cb)
+	runTx.TxIn[inputIdx].Witness = wit
+
+	fetcher := txscript.NewMultiPrevOutFetcher(prevOuts)
+	sigHashes := txscript.NewTxSigHashes(runTx, fetcher)
+	prevOut := prevOuts[runTx.TxIn[inputIdx].PreviousOutPoint]
+	flags := txscript.StandardVerifyFlags | txscript.ScriptVerifyTaproot | txscript.ScriptVerifyCheckSequenceVerify | txscript.ScriptVerifyCheckLockTimeVerify
+	vm, err := txscript.NewEngine(prevOut.PkScript, runTx, inputIdx, flags, nil, sigHashes, prevOut.Value, fetcher)
+	if err != nil {
+		return err
+	}
+	return vm.Execute()
 }
 
 func dummyOutPoint(tag byte, vout uint32) wire.OutPoint {

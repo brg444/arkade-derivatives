@@ -5,8 +5,10 @@ import (
 
 	"github.com/arkade-os/arkd/pkg/ark-lib/asset"
 	"github.com/arkade-os/emulator/pkg/arkade"
+	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/chainhash/v2"
+	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -386,5 +388,282 @@ func TestSeriesAtomicOpenBorrowerCarrierExitBurnMergeReboardAndQuorumRedeem(t *t
 	}
 	if err := execArkadeLeaf(t, mint0, "reboard", "reboard", cfg.operatorKey, goodRebTx, 1, rebPrev, wire.TxWitness{keeperASig.Serialize(), int64Bytes(0)}, arkade.WithIntentMessage(deleteProof)); err != nil {
 		t.Fatalf("SeriesMint.reboard valid keeperA delete proof failed: %v", err)
+	}
+}
+
+// Phase 4 VM verification: negative DIA/quorum cases (wrong DIA signer, duplicate/reversed oracle indices,
+// early/late DIA sample timestamps, premature wall clock), SeriesOpenIntent cancel + cancelCltv locktime,
+// and SeriesVault + SeriesMint 2-of-2 guardian emergencySweep CSV delay and multisig enforcement.
+func TestSeriesMaturityNegativeCancelCltvAndEmergencySweep(t *testing.T) {
+	opPriv := privKeyFromByte(11)
+	oracleAPriv := privKeyFromByte(12)
+	oracleBPriv := privKeyFromByte(13)
+	oracleCPriv := privKeyFromByte(14)
+	backupAPriv := privKeyFromByte(15)
+	backupBPriv := privKeyFromByte(16)
+	keeperAPriv := privKeyFromByte(19)
+	keeperBPriv := privKeyFromByte(20)
+	userPriv := privKeyFromByte(17)
+	strangerPriv := privKeyFromByte(21)
+
+	cfg := operatorConfig{
+		operatorKey:       opPriv.PubKey(),
+		operatorExitDelay: testOperatorExitDelay,
+	}
+	userScript := p2trScript(xOnlyPub(userPriv))
+	sweepScript := p2trScript(xOnlyPub(backupAPriv))
+
+	ctrlAsset := makeAssetId(0xaa, 0)
+	longAsset := makeAssetId(0xaa, 1)
+	shortAsset := makeAssetId(0xaa, 2)
+	vaultArt := loadArtifact(t, "series_vault.artifact.json")
+	mintArt := loadArtifact(t, "series_mint.artifact.json")
+	openArt := loadArtifact(t, "series_open_intent.artifact.json")
+
+	bindAtExpiry := func(expiry int64) (compiledContract, compiledContract) {
+		vArgs := map[string][]byte{
+			"kind":            int64Bytes(0),
+			"strike1":         int64Bytes(2_500_000),
+			"strike2":         int64Bytes(0),
+			"expiry":          int64Bytes(expiry),
+			"longAsset.txid":  append([]byte(nil), longAsset.Txid[:]...),
+			"longAsset.gidx":  int64Bytes(int64(longAsset.Index)),
+			"shortAsset.txid": append([]byte(nil), shortAsset.Txid[:]...),
+			"shortAsset.gidx": int64Bytes(int64(shortAsset.Index)),
+			"oraclePk":        xOnlyPub(oracleAPriv),
+			"oracleB":         xOnlyPub(oracleBPriv),
+			"oracleC":         xOnlyPub(oracleCPriv),
+			"backupPkA":       xOnlyPub(backupAPriv),
+			"backupPkB":       xOnlyPub(backupBPriv),
+			"keeperPkA":       xOnlyPub(keeperAPriv),
+			"keeperPkB":       xOnlyPub(keeperBPriv),
+			"emergencyDelay":  int64Bytes(exitSequence(testEmergencyDelay)),
+		}
+		vault := compileArtifact(t, vaultArt, vArgs, cfg)
+		mArgs := map[string][]byte{
+			"controlAsset.txid":   append([]byte(nil), ctrlAsset.Txid[:]...),
+			"controlAsset.gidx":   int64Bytes(int64(ctrlAsset.Index)),
+			"longAsset.txid":      append([]byte(nil), longAsset.Txid[:]...),
+			"longAsset.gidx":      int64Bytes(int64(longAsset.Index)),
+			"shortAsset.txid":     append([]byte(nil), shortAsset.Txid[:]...),
+			"shortAsset.gidx":     int64Bytes(int64(shortAsset.Index)),
+			"vaultScript.program": vault.pkScript[2:],
+			"vaultScript.version": int64Bytes(1),
+			"expiry":              int64Bytes(expiry),
+			"backupPkA":           xOnlyPub(backupAPriv),
+			"backupPkB":           xOnlyPub(backupBPriv),
+			"keeperPkA":           xOnlyPub(keeperAPriv),
+			"keeperPkB":           xOnlyPub(keeperBPriv),
+			"emergencyDelay":      int64Bytes(exitSequence(testEmergencyDelay)),
+		}
+		mint := compileArtifact(t, mintArt, mArgs, cfg)
+		return vault, mint
+	}
+
+	dia := recordedDiaPrimary // diaKey=0, expiry=1796310900, sampleTime=1796310958, cents=5295025
+	qty := int64(100_000)
+	wantLong := int64(52_785)
+	carrier := int64(330)
+
+	makeRedeemTx := func(v compiledContract) (*wire.MsgTx, *mockPrevOuts) {
+		opV := dummyOutPoint(50, 0)
+		opTok := dummyOutPoint(51, 0)
+		longPkt := asset.Packet{{
+			AssetId: &longAsset,
+			Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 1, Amount: uint64(qty)}},
+		}}
+		tx := wire.NewMsgTx(3)
+		tx.AddTxIn(wire.NewTxIn(&opV, nil, nil))
+		tx.AddTxIn(wire.NewTxIn(&opTok, nil, nil))
+		tx.AddTxOut(wire.NewTxOut(qty-wantLong, v.pkScript))
+		tx.AddTxOut(wire.NewTxOut(wantLong+carrier, userScript))
+		tx.AddTxOut(makeAssetPacketTxOut(t, longPkt))
+		prev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+			opV:   wire.NewTxOut(qty, v.pkScript),
+			opTok: wire.NewTxOut(carrier, userScript),
+		}}
+		return tx, prev
+	}
+
+	makeWit := func(expiry int64, diaKey int64, i1 int64, p1 *btcec.PrivateKey, i2 int64, p2 *btcec.PrivateKey) wire.TxWitness {
+		digest := fixDigest(expiry, dia.Cents, dia.SampleTime)
+		s1, _ := schnorr.Sign(p1, digest)
+		s2, _ := schnorr.Sign(p2, digest)
+		return wire.TxWitness{
+			s2.Serialize(),
+			int64Bytes(i2),
+			s1.Serialize(),
+			int64Bytes(i1),
+			mustHex(t, dia.SigHex),
+			int64Bytes(diaKey),
+			int64Bytes(dia.IntentExpiry),
+			scriptNumBytes(mustBigInt(dia.Nonce)),
+			int64Bytes(dia.SampleTime),
+			scriptNumBytes(mustBigInt(dia.RawPrice)),
+		}
+	}
+
+	// 1. Negative DIA & quorum checks on SeriesVault.redeemLong
+	vault, mint := bindAtExpiry(dia.Expiry)
+	tx, prev := makeRedeemTx(vault)
+	validWit := makeWit(dia.Expiry, dia.DiaKey, 0, oracleAPriv, 1, oracleBPriv)
+
+	// Exact boundary: wall clock at expiry + 59 MUST FAIL, at expiry + 60 MUST PASS.
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, validWit, withClock(dia.Expiry+59)); err == nil {
+		t.Fatal("expected redeemLong to reject Operator clock at expiry+59 (before fixing window close)")
+	}
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, validWit, withClock(dia.Expiry+60)); err != nil {
+		t.Fatalf("expected redeemLong to pass at exact expiry+60: %v", err)
+	}
+	// Wrong DIA signer index (sig is from diaKey=0, claim diaKey=1 or out-of-range diaKey=2).
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, makeWit(dia.Expiry, 1, 0, oracleAPriv, 1, oracleBPriv), withClock(dia.Expiry+65)); err == nil {
+		t.Fatal("expected redeemLong to reject wrong DIA signer index (1 instead of 0)")
+	}
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, makeWit(dia.Expiry, 2, 0, oracleAPriv, 1, oracleBPriv), withClock(dia.Expiry+65)); err == nil {
+		t.Fatal("expected redeemLong to reject out-of-range DIA signer index (2)")
+	}
+	// Duplicate oracle index (0, 0) and reversed order (1, 0).
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, makeWit(dia.Expiry, 0, 0, oracleAPriv, 0, oracleAPriv), withClock(dia.Expiry+65)); err == nil {
+		t.Fatal("expected redeemLong to reject duplicate oracle quorum signer (0,0)")
+	}
+	if err := execArkadeLeaf(t, vault, "redeemLong", "redeemLong", cfg.operatorKey, tx, 0, prev, makeWit(dia.Expiry, 0, 1, oracleBPriv, 0, oracleAPriv), withClock(dia.Expiry+65)); err == nil {
+		t.Fatal("expected redeemLong to reject unordered oracle quorum indices (1,0)")
+	}
+	// Early DIA print (sampleTime < expiry) and late DIA print (sampleTime > expiry + 60).
+	earlyVault, _ := bindAtExpiry(dia.SampleTime + 60)
+	earlyTx, earlyPrev := makeRedeemTx(earlyVault)
+	if err := execArkadeLeaf(t, earlyVault, "redeemLong", "redeemLong", cfg.operatorKey, earlyTx, 0, earlyPrev, makeWit(dia.SampleTime+60, 0, 0, oracleAPriv, 1, oracleBPriv), withClock(dia.SampleTime+125)); err == nil {
+		t.Fatal("expected redeemLong to reject early DIA print (sampleTime < expiry)")
+	}
+	lateVault, _ := bindAtExpiry(dia.SampleTime - 61)
+	lateTx, latePrev := makeRedeemTx(lateVault)
+	if err := execArkadeLeaf(t, lateVault, "redeemLong", "redeemLong", cfg.operatorKey, lateTx, 0, latePrev, makeWit(dia.SampleTime-61, 0, 0, oracleAPriv, 1, oracleBPriv), withClock(dia.SampleTime+10)); err == nil {
+		t.Fatal("expected redeemLong to reject late DIA print (sampleTime > expiry + 60)")
+	}
+
+	// 2. SeriesOpenIntent cancel (wall clock) & cancelCltv (CLTV Tapscript + tweaked operator signature)
+	deadline := dia.Expiry - 3600
+	openIntent := compileArtifact(t, openArt, map[string][]byte{
+		"userPk":               xOnlyPub(userPriv),
+		"userScript.program":   userScript[2:],
+		"userScript.version":   int64Bytes(1),
+		"mintScript.program":   mint.pkScript[2:],
+		"mintScript.version":   int64Bytes(1),
+		"vaultScript.program":  vault.pkScript[2:],
+		"vaultScript.version":  int64Bytes(1),
+		"payoutScript.program": userScript[2:],
+		"payoutScript.version": int64Bytes(1),
+		"longAsset.txid":       append([]byte(nil), longAsset.Txid[:]...),
+		"longAsset.gidx":       int64Bytes(int64(longAsset.Index)),
+		"shortAsset.txid":      append([]byte(nil), shortAsset.Txid[:]...),
+		"shortAsset.gidx":      int64Bytes(int64(shortAsset.Index)),
+		"collateral":           int64Bytes(50_000),
+		"payoutAmount":         int64Bytes(20_000),
+		"payoutAsset.txid":     make([]byte, 32),
+		"payoutAsset.gidx":     int64Bytes(0),
+		"payoutAssetAmount":    int64Bytes(0),
+		"deadline":             int64Bytes(deadline),
+	}, cfg)
+
+	opOpen := dummyOutPoint(60, 0)
+	cancelTx := wire.NewMsgTx(3)
+	cancelTx.LockTime = uint32(deadline)
+	cancelIn := wire.NewTxIn(&opOpen, nil, nil)
+	cancelIn.Sequence = 0xfffffffe
+	cancelTx.AddTxIn(cancelIn)
+	cancelTx.AddTxOut(wire.NewTxOut(50_000+carrier, userScript))
+	cancelPrevMap := map[wire.OutPoint]*wire.TxOut{
+		opOpen: wire.NewTxOut(50_000+carrier, openIntent.pkScript),
+	}
+	cancelPrev := &mockPrevOuts{outputs: cancelPrevMap}
+
+	if err := execArkadeLeaf(t, openIntent, "cancel", "cancel", cfg.operatorKey, cancelTx, 0, cancelPrev, nil, withClock(deadline-1)); err == nil {
+		t.Fatal("expected SeriesOpenIntent.cancel to fail before deadline")
+	}
+	if err := execArkadeLeaf(t, openIntent, "cancel", "cancel", cfg.operatorKey, cancelTx, 0, cancelPrev, nil, withClock(deadline)); err != nil {
+		t.Fatalf("expected SeriesOpenIntent.cancel to pass at deadline: %v", err)
+	}
+	skimCancel := cancelTx.Copy()
+	skimCancel.TxOut[0].Value = 50_000 // attempts to skim borrower's 330-sat carrier
+	if err := execArkadeLeaf(t, openIntent, "cancel", "cancel", cfg.operatorKey, skimCancel, 0, cancelPrev, nil, withClock(deadline)); err == nil {
+		t.Fatal("expected SeriesOpenIntent.cancel to reject skimming borrower carrier sats")
+	}
+
+	// Verify cancelCltv Tapscript leaf in btcd/txscript (CLTV locktime + tweaked operator key).
+	tweakedOpPriv := arkade.ComputeArkadeScriptPrivateKey(opPriv, arkade.ArkadeScriptHash(openIntent.arkadeScripts["cancelAuto"]))
+	signTapLeaf := func(txToSign *wire.MsgTx, leaf []byte, priv *btcec.PrivateKey, prevs map[wire.OutPoint]*wire.TxOut) []byte {
+		fetcher := txscript.NewMultiPrevOutFetcher(prevs)
+		sigHashes := txscript.NewTxSigHashes(txToSign, fetcher)
+		h, err := txscript.CalcTapscriptSignaturehash(sigHashes, txscript.SigHashDefault, txToSign, 0, fetcher, txscript.NewBaseTapLeaf(leaf))
+		if err != nil {
+			t.Fatalf("tapscript sighash: %v", err)
+		}
+		sig, err := schnorr.Sign(priv, h)
+		if err != nil {
+			t.Fatalf("schnorr sign: %v", err)
+		}
+		return sig.Serialize()
+	}
+
+	earlyCltvTx := cancelTx.Copy()
+	earlyCltvTx.LockTime = uint32(deadline - 1)
+	if err := execTapscriptLeaf(t, openIntent, "cancelCltv", earlyCltvTx, 0, cancelPrevMap, wire.TxWitness{signTapLeaf(earlyCltvTx, openIntent.leafScripts["cancelCltv"], tweakedOpPriv, cancelPrevMap)}); err == nil {
+		t.Fatal("expected cancelCltv tapscript to reject nLockTime < deadline")
+	}
+	disabledCltvTx := cancelTx.Copy()
+	disabledCltvTx.TxIn[0].Sequence = wire.MaxTxInSequenceNum
+	if err := execTapscriptLeaf(t, openIntent, "cancelCltv", disabledCltvTx, 0, cancelPrevMap, wire.TxWitness{signTapLeaf(disabledCltvTx, openIntent.leafScripts["cancelCltv"], tweakedOpPriv, cancelPrevMap)}); err == nil {
+		t.Fatal("expected cancelCltv tapscript to reject final sequence (CLTV disabled)")
+	}
+	if err := execTapscriptLeaf(t, openIntent, "cancelCltv", cancelTx, 0, cancelPrevMap, wire.TxWitness{signTapLeaf(cancelTx, openIntent.leafScripts["cancelCltv"], tweakedOpPriv, cancelPrevMap)}); err != nil {
+		t.Fatalf("expected cancelCltv tapscript to pass at deadline with tweaked operator sig: %v", err)
+	}
+
+	// 3. Emergency 2-of-2 guardian recovery (`emergencySweep`) on BOTH SeriesVault AND SeriesMint!
+	for _, tc := range []struct {
+		name     string
+		contract compiledContract
+		amount   int64
+	}{
+		{"SeriesVault", vault, qty},
+		{"SeriesMint", mint, carrier},
+	} {
+		t.Run("emergencySweep_"+tc.name, func(t *testing.T) {
+			opSweep := dummyOutPoint(70, 0)
+			sweepTx := wire.NewMsgTx(3)
+			in := wire.NewTxIn(&opSweep, nil, nil)
+			in.Sequence = uint32(exitSequence(testEmergencyDelay))
+			sweepTx.AddTxIn(in)
+			sweepTx.AddTxOut(wire.NewTxOut(tc.amount, sweepScript))
+			prevMap := map[wire.OutPoint]*wire.TxOut{
+				opSweep: wire.NewTxOut(tc.amount, tc.contract.pkScript),
+			}
+			leaf := tc.contract.leafScripts["emergencySweep"]
+
+			// Before CSV delay (1 unit short of emergencyDelay) -> MUST FAIL!
+			earlySweep := sweepTx.Copy()
+			earlySweep.TxIn[0].Sequence = uint32(exitSequence(testEmergencyDelay) - 1)
+			earlySigA := signTapLeaf(earlySweep, leaf, backupAPriv, prevMap)
+			earlySigB := signTapLeaf(earlySweep, leaf, backupBPriv, prevMap)
+			if err := execTapscriptLeaf(t, tc.contract, "emergencySweep", earlySweep, 0, prevMap, wire.TxWitness{earlySigB, earlySigA}); err == nil {
+				t.Fatalf("%s emergencySweep must reject sequence below emergencyDelay", tc.name)
+			}
+
+			// Valid CSV delay, wrong second guardian key -> MUST FAIL!
+			sigA := signTapLeaf(sweepTx, leaf, backupAPriv, prevMap)
+			sigB := signTapLeaf(sweepTx, leaf, backupBPriv, prevMap)
+			sigStranger := signTapLeaf(sweepTx, leaf, strangerPriv, prevMap)
+			if err := execTapscriptLeaf(t, tc.contract, "emergencySweep", sweepTx, 0, prevMap, wire.TxWitness{sigStranger, sigA}); err == nil {
+				t.Fatalf("%s emergencySweep must reject stranger signature", tc.name)
+			}
+			if err := execTapscriptLeaf(t, tc.contract, "emergencySweep", sweepTx, 0, prevMap, wire.TxWitness{{}, sigA}); err == nil {
+				t.Fatalf("%s emergencySweep must reject single guardian signature", tc.name)
+			}
+
+			// Valid CSV delay + both guardian signatures (witness order: [sigB, sigA] for CHECKSIGADD [backupPkA, backupPkB]) -> MUST PASS!
+			if err := execTapscriptLeaf(t, tc.contract, "emergencySweep", sweepTx, 0, prevMap, wire.TxWitness{sigB, sigA}); err != nil {
+				t.Fatalf("%s emergencySweep with exact delay and 2-of-2 guardians failed: %v", tc.name, err)
+			}
+		})
 	}
 }
