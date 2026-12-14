@@ -167,4 +167,26 @@ test("verifySeriesDescriptor enforces all 7 mainnet key pins, explicit program v
       }),
     (err) => err instanceof VerificationError && err.code === "mint_script_mismatch",
   );
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: { ...wireSeries, program_version: NATIVE_SERIES_PROGRAM_VERSION, emergency_delay: 5_000_000 },
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+        expectedEmergencyDelay: verifiedSeries.emergencyDelay,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "emergency_delay_mismatch",
+  );
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: { ...wireSeries, strike1: "not-a-number" },
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+      }),
+    (err) => err instanceof VerificationError && err.code === "invalid_series_terms",
+  );
 });

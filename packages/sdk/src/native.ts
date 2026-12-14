@@ -46,7 +46,7 @@ const programCache = new Map<DerivativeContractName, arkade.Program>();
 export function loadDerivativeProgram(name: DerivativeContractName): arkade.Program {
   let prog = programCache.get(name);
   if (!prog) {
-    const raw: unknown = ALL_CONTRACT_ARTIFACTS[name];
+    const raw = ALL_CONTRACT_ARTIFACTS[name];
     if (!arkade.isCompilerArtifact(raw)) {
       throw new Error(`invalid compiler artifact for ${name}`);
     }
@@ -118,6 +118,10 @@ export type BuiltOffchainTx = {
 
 function isCovenant(spend: Spend): spend is CovenantSpend {
   return "script" in spend;
+}
+
+function toProgramScript(script: DerivativeProgramScript | arkade.ArkadeContract): DerivativeProgramScript {
+  return "vtxoScript" in script ? script.vtxoScript : script;
 }
 
 function safeSatsNumber(value: number | bigint, label: string): number {
@@ -192,7 +196,7 @@ export function buildCovenantTx(
       return;
     }
 
-    const script = "vtxoScript" in spend.script ? spend.script.vtxoScript : spend.script;
+    const script = toProgramScript(spend.script);
     const fn = script.functionByName(spend.fn);
     if (!fn) throw new Error(`${script.program.name ?? "contract"}.${spend.fn} not found`);
     if (!fn.arkadeScript) throw new Error(`${spend.fn} is not an Arkade Script covenant path`);
@@ -227,9 +231,12 @@ export function buildCovenantTx(
       setArkPsbtField(checkpoints[vin]!, 0, ConditionWitness, condition);
     }
   });
+  // Match upstream ArkadeTransactionBuilder packet order: AssetPacket -> EmulatorPacket -> extra packets (e.g. packet 33).
+  const assetPackets = packets.filter((p) => p.type() === asset.Packet.PACKET_TYPE);
+  const extraPackets = packets.filter((p) => p.type() !== asset.Packet.PACKET_TYPE);
   const allPackets: ExtensionPacket[] = entries.length > 0
-    ? [...packets, EmulatorPacket.create(entries)]
-    : [...packets];
+    ? [...assetPackets, EmulatorPacket.create(entries), ...extraPackets]
+    : [...assetPackets, ...extraPackets];
   if (allPackets.length > 0) {
     attachExtension(arkTx, allPackets);
   }
@@ -291,7 +298,7 @@ export async function submitNativeOffchain(
 }
 
 export type ReboardLeg = {
-  script: DerivativeProgramScript;
+  script: DerivativeProgramScript | arkade.ArkadeContract;
   coin: {
     txid: string;
     vout: number;
@@ -309,8 +316,7 @@ export type ReboardSigner = Uint8Array | ((sighash: Uint8Array, legIndex: number
 export type ReboardAuthSpec =
   | { kind: "keeper"; keeperIdx: 0 | 1; signer: ReboardSigner }
   | { kind: "party"; partyIdx: 0 | 1 | 2; signer: ReboardSigner }
-  | { kind: "user"; signer: ReboardSigner }
-  | { kind: "single"; signer: ReboardSigner };
+  | { kind: "user"; signer: ReboardSigner };
 
 /**
  * Optional keeper-owned pure-Bitcoin VTXO appended at `vin = legs.length + 1` of a v2 renewal
@@ -401,16 +407,17 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
   const resolvedFee = input.feeFunding ? resolveFeeFunding(input.feeFunding) : undefined;
 
   const proofInputs: Record<string, unknown>[] = input.legs.map((leg) => {
-    const fn = leg.script.functionByName("reboard");
-    if (!fn?.arkadeScript) throw new Error(`${leg.script.program.name ?? "contract"}.reboard not found`);
-    const tweaks = leg.script.operatorKeyTweaks(fn);
+    const script = toProgramScript(leg.script);
+    const fn = script.functionByName("reboard");
+    if (!fn?.arkadeScript) throw new Error(`${script.program.name ?? "contract"}.reboard not found`);
+    const tweaks = script.operatorKeyTweaks(fn);
     return {
       txid: leg.coin.txid,
       vout: leg.coin.vout,
       value: safeSatsNumber(leg.coin.value, "reboard leg value"),
       forfeitTapLeafScript: fn.tapLeafScript,
       proofTapLeafScript: fn.tapLeafScript,
-      tapTree: leg.script.encode(),
+      tapTree: script.encode(),
       ...(tweaks.length > 0 ? { operatorKeyTweaks: tweaks } : {}),
       ...(leg.coin.prevTx ? { prevTx: leg.coin.prevTx } : {}),
     };
@@ -431,11 +438,12 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
   }
 
   const emulatorEntries = input.legs.map((leg, k) => {
-    const fn = leg.script.functionByName("reboard")!;
+    const script = toProgramScript(leg.script);
+    const fn = script.functionByName("reboard")!;
     const callArgs = leg.callArgs ?? {};
     const witnessRefs = fn.def.arkadeScript?.witness ?? [];
     const stack = witnessRefs.length > 0 && Object.keys(callArgs).length > 0
-      ? witnessRefs.map((ref) => arkade.witnessRefToBytes(ref, callArgs, leg.script.args))
+      ? witnessRefs.map((ref) => arkade.witnessRefToBytes(ref, callArgs, script.args))
       : [];
     return { vin: k + 1, script: fn.arkadeScript!, witness: encodeWitness(stack) };
   });
@@ -469,7 +477,7 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
   packets.push(EmulatorPacket.create(emulatorEntries));
 
   const outputs = [
-    ...input.legs.map((leg) => ({ script: leg.script.pkScript, amount: leg.coin.value })),
+    ...input.legs.map((leg) => ({ script: toProgramScript(leg.script).pkScript, amount: leg.coin.value })),
     ...(resolvedFee && resolvedFee.changeSats > 0n
       ? [{ script: resolvedFee.changePkScript!, amount: resolvedFee.changeSats }]
       : []),
@@ -559,9 +567,7 @@ export async function signReboardProof(input: {
           ? { keeperIdx: BigInt(input.auth.keeperIdx), keeperSig: sig }
           : input.auth.kind === "party"
             ? { partyIdx: BigInt(input.auth.partyIdx), partySig: sig }
-            : input.auth.kind === "user"
-              ? { userSig: sig }
-              : { renewerSig: sig };
+            : { userSig: sig };
       signedLegs.push({ ...leg, callArgs });
     }
     const built = buildReboardProofWithMessage({

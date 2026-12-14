@@ -11,6 +11,7 @@ import {
   bytesToHex,
   CARRIER_SATS,
   verifySeriesGenesis,
+  verifySeriesLive,
 } from "./index.js";
 import {
   p2trFromKey,
@@ -28,7 +29,7 @@ import {
   testCheckpoint,
 } from "./test-fixtures.js";
 
-test("genesis audit requires burn, distinct lane spends and live control holders", () => {
+test("genesis audit requires burn, distinct lane spends and live control holders", async () => {
   const cp = testCheckpoint();
   const genVault = bindSeriesGenesisVault({ operatorKey: OP_KEY, publisherPk: PUBLISHER_KEY });
   const pubScript = p2trFromKey(PUBLISHER_KEY);
@@ -182,4 +183,20 @@ test("genesis audit requires burn, distinct lane spends and live control holders
   });
   assert.equal(evilRes.ok, false);
   assert.ok(evilRes.errors.some((e) => e.includes("reference group 0")));
+
+  // verifySeriesLive rejects a lying indexer returning a tx whose txid differs from the requested id
+  const fakeGenesisId = "ab".repeat(32);
+  const mismatchedAudit = await verifySeriesLive({
+    genesisTxid: fakeGenesisId,
+    placeholderBurnTxid: placeholderBurnTx.id,
+    bindTxids: [b0.tx.id],
+    genesisVaultPkScript: genVault.pkScript,
+    mintPkScript: series.mintPkScript,
+    indexer: {
+      getVirtualTx: async (id) => (id === fakeGenesisId ? genesisTx : id === placeholderBurnTx.id ? placeholderBurnTx : b0.tx),
+      getLiveControlHolders: async () => [],
+    },
+  });
+  assert.equal(mismatchedAudit.ok, false);
+  assert.ok(mismatchedAudit.errors.some((e) => e.includes("mismatched genesis txid")));
 });

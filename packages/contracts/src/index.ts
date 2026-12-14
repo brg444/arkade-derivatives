@@ -8,24 +8,30 @@ import seriesOpenIntentArtifact from "../artifacts/series_open_intent.artifact.j
 import seriesVaultArtifact from "../artifacts/series_vault.artifact.json" with { type: "json" };
 
 export type CompilerArtifactParam = { name: string; type: string };
+export type CompilerArtifactStruct = { name: string; fields: CompilerArtifactParam[] };
+export type CompilerArtifactWitnessElement = {
+  name: string;
+  type: string;
+  encoding?: string;
+  injected?: boolean;
+};
 export type CompilerArtifactLeaf = {
   name: string;
+  witness?: CompilerArtifactWitnessElement[];
   asm: string[];
-  inputs?: CompilerArtifactParam[];
-  signers?: unknown[];
 };
 export type CompilerArtifactFunction = {
   name: string;
-  arkade?: { asm: string[]; inputs: CompilerArtifactParam[] };
+  arkade?: { inputs: CompilerArtifactParam[]; asm: string[] };
   leaves: CompilerArtifactLeaf[];
 };
 export type CompilerArtifact = {
   formatVersion: number;
   contractName: string;
   constructorInputs: CompilerArtifactParam[];
-  structs?: Record<string, unknown>;
+  structs?: CompilerArtifactStruct[];
   functions: CompilerArtifactFunction[];
-  contracts?: Record<string, unknown>;
+  contracts?: Record<string, string>;
   codeHash: string;
   fingerprint: string;
   compiler?: Record<string, unknown>;

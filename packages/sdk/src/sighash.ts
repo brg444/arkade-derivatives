@@ -13,7 +13,6 @@ const DEFAULT_SEQUENCE = 0xffffffff;
 const enc = new TextEncoder();
 const ARKADE_SIGHASH_TAG_HASH = sha256(enc.encode("ArkadeTapSighash"));
 const TAPLEAF_TAG_HASH = sha256(enc.encode("TapLeaf"));
-const CLOSE_REQ_DOMAIN = enc.encode("ARKADE-DERIV-CLOSE-REQ");
 
 function u32LE(n: number): Uint8Array {
   const b = new Uint8Array(4);
@@ -237,19 +236,4 @@ export function calcArkadeTapSighash(input: ArkadeSighashInput): Uint8Array {
     leafVersion: input.leafVersion,
     codeSepPos: input.codeSepPos,
   });
-}
-
-export function closeRequestAuthDigest(input: {
-  closeId: string;
-  rfqId: string;
-  timestamp: number;
-}): Uint8Array {
-  return sha256(
-    concatBytes(
-      CLOSE_REQ_DOMAIN,
-      enc.encode(input.closeId.toLowerCase()),
-      enc.encode(input.rfqId.toLowerCase()),
-      u64LE(BigInt(input.timestamp)),
-    ),
-  );
 }

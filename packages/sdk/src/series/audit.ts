@@ -292,19 +292,45 @@ export async function verifySeriesLive(input: {
   genesisVaultPkScript: Uint8Array;
   mintPkScript: Uint8Array;
 }): Promise<SeriesGenesisAuditResult> {
+  const expectedGenesisId = input.genesisTxid.trim().toLowerCase();
   const genesisTx = await input.indexer.getVirtualTx(input.genesisTxid);
   if (!genesisTx) {
     return { ok: false, structuralOnly: false, errors: [`genesis tx ${input.genesisTxid} not found on indexer`], laneCount: 0 };
   }
+  if (genesisTx.id.toLowerCase() !== expectedGenesisId) {
+    return {
+      ok: false,
+      structuralOnly: false,
+      errors: [`indexer returned mismatched genesis txid ${genesisTx.id} for requested ${input.genesisTxid}`],
+      laneCount: 0,
+    };
+  }
+  const expectedBurnId = input.placeholderBurnTxid.trim().toLowerCase();
   const placeholderBurnTx = await input.indexer.getVirtualTx(input.placeholderBurnTxid);
   if (!placeholderBurnTx) {
     return { ok: false, structuralOnly: false, errors: [`placeholderBurnTx ${input.placeholderBurnTxid} not found on indexer`], laneCount: 0 };
+  }
+  if (placeholderBurnTx.id.toLowerCase() !== expectedBurnId) {
+    return {
+      ok: false,
+      structuralOnly: false,
+      errors: [`indexer returned mismatched placeholderBurnTx ${placeholderBurnTx.id} for requested ${input.placeholderBurnTxid}`],
+      laneCount: 0,
+    };
   }
   const bindTxs: Transaction[] = [];
   for (const txid of input.bindTxids) {
     const tx = await input.indexer.getVirtualTx(txid);
     if (!tx) {
       return { ok: false, structuralOnly: false, errors: [`bindTx ${txid} not found on indexer`], laneCount: 0 };
+    }
+    if (tx.id.toLowerCase() !== txid.trim().toLowerCase()) {
+      return {
+        ok: false,
+        structuralOnly: false,
+        errors: [`indexer returned mismatched bindTx ${tx.id} for requested ${txid}`],
+        laneCount: 0,
+      };
     }
     bindTxs.push(tx);
   }
@@ -320,7 +346,7 @@ export async function verifySeriesLive(input: {
       }
       if (op.vout !== 0) continue;
       const cpTx = await input.indexer.getVirtualTx(op.txid);
-      if (cpTx && cpTx.inputsLength === 1) {
+      if (cpTx && cpTx.id.toLowerCase() === op.txid && cpTx.inputsLength === 1) {
         const parentOp = outpointOfInput(cpTx, 0);
         if (parentOp) parentMap.set(`${op.txid}:${op.vout}`, parentOp);
       }

@@ -60,6 +60,7 @@ export type VerifiedSeries = BoundSeries & {
   network: string;
   seriesId: string;
   symbol: string;
+  emergencyDelay: bigint;
   laneCount: number;
   oracleKeys: {
     oraclePkHex: string;
@@ -98,30 +99,53 @@ function assertNativeProgramVersion(raw: string | undefined, required: boolean):
  * keeper keys (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`, `keeperPkA`, `keeperPkB`)
  * are explicitly pinned and match.
  */
+function parseUintBigInt(raw: string | number, field: string): bigint {
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
+      throw new VerificationError("invalid_series_terms", `series ${field} must be a non-negative integer`);
+    }
+    return BigInt(raw);
+  }
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) {
+    throw new VerificationError("invalid_series_terms", `series ${field} must be a non-negative integer string`);
+  }
+  return BigInt(raw.trim());
+}
+
 export function verifySeriesDescriptor(input: {
   wire: WireSeriesDescriptor;
   expectedNetwork: string;
   operator: OperatorBindingOpts;
   pins?: SeriesKeyPins;
   expectedGenesisTxid?: string;
+  expectedEmergencyDelay?: bigint;
   requireExplicitProgramVersion?: boolean;
 }): VerifiedSeries {
   const { wire } = input;
   assertNativeProgramVersion(wire.program_version, Boolean(input.requireExplicitProgramVersion));
+  if (typeof wire.network !== "string") {
+    throw new VerificationError("invalid_series_terms", "series network must be a string");
+  }
   const network = wire.network.trim().toLowerCase();
   if (network !== input.expectedNetwork.trim().toLowerCase()) {
     throw new VerificationError("network_mismatch", `series network ${network} != expected ${input.expectedNetwork}`);
   }
   const kind: SeriesKind = wire.kind ?? 0;
-  const strike1 = BigInt(wire.strike1);
-  const strike2 = BigInt(wire.strike2);
-  const expiry = BigInt(wire.expiry);
+  const strike1 = parseUintBigInt(wire.strike1, "strike1");
+  const strike2 = parseUintBigInt(wire.strike2, "strike2");
+  const expiry = parseUintBigInt(wire.expiry, "expiry");
 
-  const expectedId = seriesId({ network, kind, strike1, strike2, expiry });
-  if (wire.series_id.trim().toLowerCase() !== expectedId) {
+  let expectedId: string;
+  let symbol: string;
+  try {
+    expectedId = seriesId({ network, kind, strike1, strike2, expiry });
+    symbol = formatSeriesSymbol({ kind, strike1, strike2, expiry });
+  } catch (err) {
+    throw new VerificationError("invalid_series_terms", err instanceof Error ? err.message : "invalid series terms");
+  }
+  if (typeof wire.series_id !== "string" || wire.series_id.trim().toLowerCase() !== expectedId) {
     throw new VerificationError("series_id_mismatch", `series_id ${wire.series_id} != derived ${expectedId}`);
   }
-  const symbol = formatSeriesSymbol({ kind, strike1, strike2, expiry });
   if (wire.symbol && wire.symbol !== symbol) {
     throw new VerificationError("symbol_mismatch", `symbol ${wire.symbol} != derived ${symbol}`);
   }
@@ -172,9 +196,15 @@ export function verifySeriesDescriptor(input: {
   }
 
   const emergencyDelay = wire.emergency_delay !== undefined
-    ? BigInt(wire.emergency_delay)
+    ? parseUintBigInt(wire.emergency_delay, "emergency_delay")
     : MIN_EMERGENCY_DELAY_S;
-  const genesisTxid = wire.genesis_txid.trim().toLowerCase();
+  if (input.expectedEmergencyDelay !== undefined && emergencyDelay !== input.expectedEmergencyDelay) {
+    throw new VerificationError(
+      "emergency_delay_mismatch",
+      `series emergency_delay ${emergencyDelay} != expected ${input.expectedEmergencyDelay}`,
+    );
+  }
+  const genesisTxid = typeof wire.genesis_txid === "string" ? wire.genesis_txid.trim().toLowerCase() : "";
   if (!HEX64_RE.test(genesisTxid)) {
     throw new VerificationError("invalid_genesis_txid", "series genesis_txid must be 64 lowercase hex chars");
   }
@@ -184,23 +214,28 @@ export function verifySeriesDescriptor(input: {
       `series genesis_txid ${genesisTxid} != expected ${input.expectedGenesisTxid.trim().toLowerCase()}`,
     );
   }
-  const bound = bindSeries({
-    ...input.operator,
-    hrp: input.operator.hrp ?? hrpForNetwork(network),
-    kind,
-    strike1,
-    strike2,
-    expiry,
-    genesisTxid,
-    oraclePk,
-    oracleBPk,
-    oracleCPk,
-    backupPkA,
-    backupPkB,
-    keeperPkA,
-    keeperPkB,
-    emergencyDelay,
-  });
+  let bound: BoundSeries;
+  try {
+    bound = bindSeries({
+      ...input.operator,
+      hrp: input.operator.hrp ?? hrpForNetwork(network),
+      kind,
+      strike1,
+      strike2,
+      expiry,
+      genesisTxid,
+      oraclePk,
+      oracleBPk,
+      oracleCPk,
+      backupPkA,
+      backupPkB,
+      keeperPkA,
+      keeperPkB,
+      emergencyDelay,
+    });
+  } catch (err) {
+    throw new VerificationError("invalid_series_terms", err instanceof Error ? err.message : "invalid series binding");
+  }
 
   if (wire.control_asset_id.toLowerCase() !== bound.assetIds.controlAssetId.toLowerCase()) {
     throw new VerificationError("control_asset_mismatch", "control_asset_id does not match genesis_txid:0");
@@ -228,6 +263,7 @@ export function verifySeriesDescriptor(input: {
     network,
     seriesId: expectedId,
     symbol,
+    emergencyDelay,
     laneCount: wire.lane_count,
     oracleKeys: {
       oraclePkHex: wireKeys.oraclePkHex,
