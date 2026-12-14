@@ -8,6 +8,5 @@
   "packages/contracts/artifacts/series_open_intent.artifact.json": "6316da8f1c418e7316063b18f67c19081fc3fa7688e4847f4a681af8bd40fa2b",
   "packages/contracts/artifacts/series_vault.artifact.json": "cce3f7b6153eb37f20e1b5c5fa00a360d366b0b7749b144786d9362913c2b4d6",
   "packages/contracts/go/primitives_harness.artifact.json": "0c0ac6d60361e2f3fb9a9abcc1d170abe527a6dea90128a02ba4d110d8195055",
-  "packages/contracts/src/artifacts.generated.ts": "7007a643d334df3b825a346b0d94914107396923d31e14ca939cc283a4b9df09",
   "packages/contracts/go/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
 }
