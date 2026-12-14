@@ -2,7 +2,7 @@
 
 Start with [OrderIntent](../packages/contracts/ark/primitives/order_intent.ark). The constructor commits to the payout script, input and output assets, amounts, minimum fill and deadline. A solver can fill an order by satisfying those conditions. Both refund paths enforce the deadline and return funds to the committed recipient. The user can also sign a unilateral exit after the relative delay.
 
-1. The wallet passes its own request and keys to [verifyOrderQuote](../packages/sdk/src/api/index.ts). It compares the venue address and script with a local derivation. Quote verification says nothing about the existence of a funded output.
+1. The wallet passes its own request and keys to [verifyOrderQuote](../packages/sdk/src/primitives/order-quote.ts). It compares the venue address and script with a local derivation. Quote verification says nothing about the existence of a funded output.
 2. [bindOrderIntent](../packages/sdk/src/primitives/order-intent.ts) binds the artifact through [native.ts](../packages/sdk/src/native.ts). The default uses the Operator key. Legacy fixtures also supply an emulator key. Switching modes changes the address.
 3. For a partial fill, input 0 spends the order. Output 0 pays the user, output 1 returns the exact remainder to the original script, and output 2 pays the solver. The builder rounds the minimum payment up. Asset packets identify inputs and outputs by index.
 4. [buildCovenantTx](../packages/sdk/src/native.ts) constructs the offchain transaction and its checkpoints. The next spend references the actual remainder outpoint through its checkpoint. Completing the trade and refunding that outpoint are mutually exclusive.
@@ -14,7 +14,7 @@ The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages 
 
 A [series audit](../packages/sdk/src/series/audit.ts) marked `structuralOnly` checks supplied transactions. Use `verifySeriesLive` with an indexer to check current holdings. Callers must verify the availability, origin and freshness of each funding coin.
 
-The [registry decoder](../packages/sdk/src/dia.ts) canonicalizes ECDSA signatures at ingestion. The [builder check](../packages/sdk/src/resolve-dia-key.ts) requires a low-S signature matching the selected DIA key. The [contract verifier](../packages/contracts/ark/dia_csfs.ark) checks that signed BTC/USD observation and one Schnorr signature on the fixing. OptionVault settlement uses the primary oracle or, after the backup delay, one permitted backup. SeriesVault redemption also checks a second fixing signature from a different oracle, so each redemption needs one DIA signature and two of the three fixing keys.
+The [registry decoder](../packages/sdk/src/dia.ts) canonicalizes ECDSA signatures at ingestion, while `resolveDiaKey` in the same module requires a low-S signature matching the selected DIA key. The [contract verifier](../packages/contracts/ark/dia_csfs.ark) checks that signed BTC/USD observation and one Schnorr signature on the fixing. OptionVault settlement uses the primary oracle or, after the backup delay, one permitted backup. SeriesVault redemption also checks a second fixing signature from a different oracle, so each redemption needs one DIA signature and two of the three fixing keys.
 
 The [oracle service](../packages/infra/src/oracle/service.ts) signs a fixing after the sampling window closes, and a stored fixing prevents a replacement signature for its expiry. A split between two verified peers blocks signing across restarts. A single peer cannot choose the local fixing.
 

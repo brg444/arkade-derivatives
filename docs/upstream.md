@@ -1,32 +1,36 @@
-# Upstream references
+# Upstream references and ownership map
 
-These revisions anchor the examples and compatibility checks. Changes to a compiler, signer or VM require a new comparison with the committed artifacts and Taproot trees.
+These revisions anchor the contracts, SDK bindings, and compatibility checks. Any change to the compiler, signer, or VM requires a new comparison against the frozen artifacts and Taproot trees.
 
-| Reference | What to compare |
-| --- | --- |
-| [Compiler option example](https://github.com/arkade-os/compiler/tree/e8a463b13e907c86359873f19dd9a1ebb0b1df5e/examples/option) and [skills](https://github.com/arkade-os/skills/tree/ed36984e707831589b3d2e21fc54e94e0df37ac3/skills) | Follow the separation between funding an intent and settling a vault. This repository builds with compiler 0.2.0 and rejects warnings. |
-| [TypeScript SDK](https://github.com/arkade-os/ts-sdk/tree/1d70dc8be39f08f7efc4feb54801cf2dffd5c106/packages/sdk/src/arkade) | SDK 0.5.22 reads compiled programs. Compare the native single Operator tree and legacy two-key fixtures, then check renewal authorization and fee inputs. |
-| [Spellbook DIA](https://github.com/arkade-os/ts-sdk/blob/1d70dc8be39f08f7efc4feb54801cf2dffd5c106/packages/spellbook/lib/dia.ark) | Compare the EIP-712 message for a supplied symbol and signer. Derivatives also pin the feed, select a key and constrain the observation window and price. SeriesVault requires the DIA signature plus two of three oracle signatures on the same fixing. |
-| [Emulator](https://github.com/arkade-os/emulator/tree/fc547a8daba9c1b6f99c8556218d769c2089e337) and [arkd signer](https://github.com/arkade-os/arkd/tree/e271ff2713c4bc40ba304d49e328a35949ce3ee3/pkg/arkd-signer) | Release tests use arkd v0.9.27 and emulator v0.2.0. The v0.2.2 compatibility job runs separately and is advisory. |
-
-Keep TypeScript tests on `node:test` and execute compiled scripts in the Go VM. A future TypeScript wrapper around that VM should accept the same inputs and reproduce the same acceptance, rejection and signature hashes. Keep CLI, WASM and executor experiments outside the packages until a published interface passes those comparisons.
-
-## Integration boundaries
-
-Derivatives owns the paired claims, payoff rounding, fixing policy and wallet limits. A change to a shared component belongs with its upstream maintainer. Reproduce the gap with a small fixture first.
-
-| Capability | Reuse | What stays here |
+| Reference | Published / PR | What to compare |
 | --- | --- | --- |
-| Compilation and execution | Compiler, emitted artifacts, SDK artifact reader, native signer and the Go VM | Payoff and authorization rules, rejection vectors and frozen Taproot fixtures. Run identical vectors through a released TypeScript VM runner when available. |
-| Positions and orders | [Prediction](https://github.com/ArkLabsHQ/arkade-prediction) supplies the two-wallet recovery test pattern. [CoinFlip](https://github.com/ArkLabsHQ/coinflip/blob/master/docs/TOKEN_VAULT.md) demonstrates share accounting. | One long and one short per sat, separate claims at a fixing, matched burns and separate mint lanes. A share of changing pool equity has different economics. |
-| Wallet and storage | SDK identities, transactions, checkpoints, indexer, batch registration repository and SQLite adapter | Derive the exact series scripts and amounts from wallet policy. Keep keys and signing in the wallet. |
-| Renewal | Prefer [Executor](https://github.com/arkade-os/executor) for compatible templates. Use the SDK batch handler for existing signed proofs. | A frozen series requires an authorized keeper signature on `reboard`. Prove register, delete, positive fees, asset preservation and replacement tracking before switching. |
-| Market data | Compare against Spellbook DIA and use the SDK to assemble transactions. | Pin the feed and signer, enforce the sampling window and collect the required signatures over one fixing. A randomness beacon cannot attest to BTC/USD. |
+| [Compiler](https://github.com/arkade-os/compiler/tree/d35d95e9) & [skills](https://github.com/arkade-os/skills/tree/ed36984e) | Published `0.2.0` | Intent-to-vault separation, deterministic artifact JSON with `updatedAt` stripped, zero-warning compilation. |
+| [TypeScript SDK](https://github.com/arkade-os/ts-sdk/tree/1994db4e/packages/sdk/src/arkade) | Published `0.5.22` | `arkade.isCompilerArtifact`, `arkade.programFromArtifact(artifact, { singleOperatorKey })`, `ArkadeProgramScript`, `createArkadeBatchHandler`, `Batch.join`, `Estimator`. |
+| [Spellbook DIA](https://github.com/arkade-os/ts-sdk/blob/1994db4e/packages/spellbook/lib/dia.ark) | In `ts-sdk` master | EIP-712 `OracleUpdate` verification for any `(signer, symbol)`. Derivatives keeps frozen `dia_csfs.ark` untouched until a separate contract revision adopts `DIA.verify` + pinned feed selection + 2-of-3 quorum. |
+| [Emulator](https://github.com/arkade-os/emulator/tree/fc547a8d) & [arkd signer](https://github.com/arkade-os/arkd/tree/e271ff27/pkg/arkd-signer) | `arkd v0.9.27`, `emulator v0.2.0` | Release signer parity (`pnpm test:signer`) and Go VM execution (`pnpm test:vm`). `emulator@v0.2.2` runs as an advisory job. |
+| [Executor](https://github.com/arkade-os/executor/tree/4a83a02c) | Published (`drop emulator` merged) | Non-interactive `collabSpend` and `template/v1` automation (`@strata/executor-wallet` delegates standard renewals directly). |
+| [Strata](https://github.com/ArkLabsHQ/strata), [Portcullis](https://github.com/ArkLabsHQ/portcullis), [Prediction](https://github.com/ArkLabsHQ/arkade-prediction), [CoinFlip](https://github.com/ArkLabsHQ/coinflip), [Heroes](https://github.com/Kukks/Arkade-Heroes) | Downstream reference apps | Direct JSON artifact imports, pure economics packages, thin SDK adapters, and `arkade-regtest` / multi-process recovery patterns. |
 
-### Open proposals
+## Ownership and dependency map
 
-- [Spellbook #1379](https://github.com/arkade-os/ts-sdk/pull/1379) proposes [renewal tracking](https://github.com/arkade-os/ts-sdk/blob/56a64bcf371798ccdc2ac86436a13b5914966dfc/packages/spellbook/src/renewal.ts). Its template targets a zero-fee `renew` leaf. Its [TokenVault](https://github.com/arkade-os/ts-sdk/blob/56a64bcf371798ccdc2ac86436a13b5914966dfc/packages/spellbook/lib/token_vault.ark) needs compiler 0.3 inheritance. Keep deployed addresses bound to their original artifacts.
-- [Connect #1380](https://github.com/arkade-os/ts-sdk/pull/1380) demonstrates wallet approval for an asset-free spend. Series approval also needs asset IDs, quantities, carriers, payout scripts and collateral limits. The [funded test](../CONTRIBUTING.md#funded-mutinynet-test) uses the published SDK wallet for test inputs and local signing identities for the participants. External wallet approval through Connect still needs asset support.
-- [SDK templates #1377](https://github.com/arkade-os/ts-sdk/pull/1377) and the [compiler](https://github.com/arkade-os/compiler) are the first places to check before adding tooling. Test any candidate release outside the four packages before updating a pin. [Portable fixtures](../CONTRIBUTING.md#portable-fixtures) cover payment remainders, DIA keys and fee-funded proofs.
+| Component | Classification | Current home | Relationship to upstream stack |
+| --- | --- | --- | --- |
+| 8 compiled contracts + 6 financial primitives | **Retain** | `packages/contracts/ark/` | Derivatives-specific bilateral payoffs, 1:1 paired Long/Short claims, 4-rail partial-fill `OrderIntent`, inverse/linear margin math, and 64-byte state packets. |
+| Artifact loading & codecs | **Adopt** | `packages/contracts/src/index.ts`, `packages/sdk/src/{hex,native,sighash}.ts` | Imports frozen JSON artifacts directly (no generated TS copy); uses `arkade.isCompilerArtifact`, `arkade.programFromArtifact`, `@scure/base` `hex`, `@scure/btc-signer` `RawWitness`/`CompactSize`, and `@noble/hashes` `concatBytes`. |
+| Payoffs, Black-76, Greeks, surface, margin, ranking | **Retain** | `packages/pricing/src/` | Pure browser-safe derivatives math with zero Node or SDK dependencies (parallel to Strata's `@strata/economics`). |
+| Contract bindings, builders, series audit & verification | **Retain** | `packages/sdk/src/{bilateral,series,primitives}/` | Derivatives-specific Taproot binding, v3 spend builders, live control-holder audit (`verifySeriesLive`), order/series quote verification, and unsigned funding payload checks. |
+| Witness-masked `ArkadeTapSighash` & DIA helpers | **Extract** | `packages/sdk/src/{sighash,dia}.ts` | Reusable outside derivatives; candidates for small upstream contributions to `@arkade-os/sdk` (`calcArkadeTapSighash` / `calcArkadeProofSighash`) and `@arkade-os/spellbook` (DIA RPC decode + low-S checks). |
+| 2-of-3 canonical BTC/USD fixing oracle | **Retain** | `packages/infra/src/oracle/` | Derivatives-specific anti-equivocation gossip and durable SQLite conflict locks; emits alerts via plain `AlertSink` callback. |
+| Authorized fee-funded `reboard` keeper | **Adapt / Defer** | `packages/infra/src/keeper/` | Thin adapter over `@arkade-os/sdk`'s `createArkadeBatchHandler`, `BatchRegistrationRepository`, and `Estimator` until `Executor` / Spellbook `#1379` supports keeper-authorized fee-paying renewals. |
+| Go VM test suite (`packages/contracts/go/`) | **Defer** | `packages/contracts/go/` | Canonical Go VM execution today; designed to transition cleanly to Mihael's `@arkade-os/vm` (`ts-sdk#1382`, Go `js/wasm` build of `emulator/pkg/arkade`) once published on npm. |
+| Lending-desk startup guards, Satora vendor checks, webhook client, speculative wire API | **Remove** | Removed in consolidation | Belong in downstream applications (`lending`, wallets), not in a product-neutral derivatives library. |
 
-Keep the demonstrations as consumers of these components. The repository needs no wallet service, execution daemon, price feed network or exchange of its own.
+## Open upstream proposals (isolated until published)
+
+- [`ts-sdk#1382` (`@arkade-os/vm`)](https://github.com/arkade-os/ts-sdk/pull/1382) — Go `js/wasm` build of `emulator/pkg/arkade` exposing `execute({ script, stack, tx, inputIndex, prevouts, expiry, assetPacket, leaf })` for TypeScript-native contract testing against the single Go VM truth.
+- [`ts-sdk#1381` (`@arkade-os/sdk/template`)](https://github.com/arkade-os/ts-sdk/pull/1381) & [`ts-sdk#1377` (`@arkade-os/cli`)](https://github.com/arkade-os/ts-sdk/pull/1377) — TypeScript `template/v1` spend builder matching Executor byte-for-byte plus `arkade init/build/test/node/deploy/call`. Keep derivatives artifacts and fixtures ready to plug straight into `arkade` once released.
+- [`ts-sdk#1380` (`@arkade-os/connect`)](https://github.com/arkade-os/ts-sdk/pull/1380) — External wallet pairing for web apps. Currently covers asset-free payments (`ark_pay`) and single-`CHECKSIG` contract returns (`ark_sign_tx`); `assertConnectSupportsSeriesApproval` fails closed until Connect adds asset-bearing outputs and typed series approvals.
+- [`ts-sdk#1379` (`@arkade-os/spellbook`)](https://github.com/arkade-os/ts-sdk/pull/1379) — Adds `Quicknet`, `TokenVault`, `BeaconBatch`, and zero-fee `renew` tracking (inheritance targets compiler `0.3`). Keep deployed addresses bound to their frozen `0.2.0` artifacts.
+- [`ts-sdk#1362`](https://github.com/arkade-os/ts-sdk/pull/1362) — Makes `singleOperatorKey` mandatory on `programFromArtifact()`. Derivatives already passes `{ singleOperatorKey }` explicitly.
+
+This repository carries no wallet daemon, execution service, price-feed network, or commercial desk policy of its own.

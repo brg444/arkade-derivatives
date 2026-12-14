@@ -36,8 +36,8 @@ For a read-only preview, run `pnpm example:mutinynet`. It checks the Mutinynet O
 | --- | --- | --- | --- |
 | [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | Compiled scripts + Go VM | Eight Arkade Script contracts, six primitives, frozen artifacts, Go VM suites | [ark/](packages/contracts/ark), [artifacts/](packages/contracts/artifacts), [go/](packages/contracts/go) |
 | [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Browser & Node | Contract-matching BigInt payoffs, Black-76 pricing and Greeks, margin math, quote ranking | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts), [ranking.ts](packages/pricing/src/ranking.ts) |
-| [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | Browser & Node | Native/legacy binding, v3 spend & v2 renewal builders, sighashes, DIA & wallet verifiers, wire API | [native.ts](packages/sdk/src/native.ts), [api/index.ts](packages/sdk/src/api/index.ts), [series/verify.ts](packages/sdk/src/series/verify.ts) |
-| [`@arkade-os/derivatives-infra`](packages/infra/src/index.ts) | Node (`node:sqlite`) | DIA RPC/WS oracle service, earliest-print gossip, durable conflict locks, renewal keeper, alerts | [oracle/service.ts](packages/infra/src/oracle/service.ts), [keeper/renewal.ts](packages/infra/src/keeper/renewal.ts) |
+| [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | Browser & Node | Native/legacy binding, v3 spend & v2 renewal builders, sighashes, DIA & wallet verifiers, order quotes | [native.ts](packages/sdk/src/native.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts), [series/verify.ts](packages/sdk/src/series/verify.ts) |
+| [`@arkade-os/derivatives-infra`](packages/infra/src/index.ts) | Node (`node:sqlite`) | DIA RPC/WS oracle service, earliest-print gossip, durable conflict locks, renewal keeper | [oracle/service.ts](packages/infra/src/oracle/service.ts), [keeper/renewal.ts](packages/infra/src/keeper/renewal.ts) |
 
 `pnpm check:browser` verifies that `@arkade-os/derivatives-pricing` and `@arkade-os/derivatives-sdk` import zero `node:*` built-ins and load cleanly under `--conditions=browser`.
 
@@ -71,7 +71,7 @@ Both parties can close cooperatively before expiry (`packet 33` deadline). Once 
 | `0` | Call, bull call spread, or non-callable loan (NCL) | `strike2 = 0` for an uncapped call, or `strike2 > strike1` for a capped spread. The NCL adapter prices advances against `kind = 0`. |
 | `1` | Inverse put or bear put spread | `strike2 = 0` for a limited inverse put, or `0 < strike2 < strike1` for a put spread. Long claims remain capped by the backing Bitcoin. |
 
-- **Opening & early exit:** [SeriesOpenIntent](packages/contracts/ark/series_open_intent.ark) supports Bitcoin payouts (including Satora VHTLC swaps) and pinned Arkade USD payouts with borrower-funded carrier sats. [SeriesExitIntent](packages/contracts/ark/series_exit_intent.ark) supports cashless exits and USD repayments; fund it from a dedicated VTXO holding only the exact exit tokens, as the covenant forwards every asset on that input and returns the user's carrier sats.
+- **Opening & early exit:** [SeriesOpenIntent](packages/contracts/ark/series_open_intent.ark) supports Bitcoin payouts (including external swap VHTLCs) and pinned Arkade USD payouts with borrower-funded carrier sats. [SeriesExitIntent](packages/contracts/ark/series_exit_intent.ark) supports cashless exits and USD repayments; fund it from a dedicated VTXO holding only the exact exit tokens, as the covenant forwards every asset on that input and returns the user's carrier sats.
 - **Oracle-free matched-pair burn:** Burning equal quantities of long and short tokens releases `1` sat per pair directly from `SeriesVault` at any time — before or after expiry — without an oracle.
 
 ### How the same call settles
@@ -212,7 +212,7 @@ export function checkLongPurchase(wire: WireOrderQuote, series: VerifiedSeries, 
 }
 ```
 
-Both quote verifiers throw on any mismatch. Compare verified offers for the same instrument, input amount, and asset pair with [rankOrderQuotes](packages/pricing/src/ranking.ts). For USD payouts, pin both the asset ID and decimals; for Satora swaps, also verify the VHTLC refund locktime and filled payout coin expiry ([series/verify.ts](packages/sdk/src/series/verify.ts)). See [loan-terms.test.ts](packages/sdk/src/loan-terms.test.ts) and [trade-quotes.test.ts](packages/sdk/src/trade-quotes.test.ts) for complete fixtures.
+Both quote verifiers throw on any mismatch. Compare verified offers for the same instrument, input amount, and asset pair with [rankOrderQuotes](packages/pricing/src/ranking.ts). For USD payouts, pin both the asset ID and decimals. See [loan-terms.test.ts](packages/sdk/src/loan-terms.test.ts) and [trade-quotes.test.ts](packages/sdk/src/trade-quotes.test.ts) for complete fixtures.
 
 ---
 
@@ -222,7 +222,7 @@ Run these checks from the repository root (Go suites use Go `1.27.4`):
 
 | Command | Coverage |
 | --- | --- |
-| `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`), zero-warning recompilation of all 8 contracts + harness + generated TS |
+| `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`) and zero-warning recompilation of all 8 contracts + harness |
 | `pnpm build && pnpm typecheck` | TypeScript build and type-check across all four packages |
 | `pnpm check:browser` | Scans `pricing` and `sdk` for `node:*` imports and loads both compiled entry points under `--conditions=browser` |
 | `pnpm test` | Run `node:test` across all four packages, including SDK registration recovery after reopening SQLite |
