@@ -7,7 +7,6 @@ import { compile } from "@arkade-os/compiler";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(here, "..");
 const arkDir = path.join(pkgRoot, "ark");
-const goDir = path.join(pkgRoot, "go");
 const artifactsDir = path.join(pkgRoot, "artifacts");
 
 const ENTRY_CONTRACTS = [
@@ -81,11 +80,6 @@ async function compileAll() {
     const clean = await compileStrict(entry, files);
     emitArtifact(artifactsDir, name, clean);
   }
-
-  // Keep the test harness out of the public TypeScript module.
-  const harness = "primitives_harness.ark";
-  const harnessFiles = { ...files, [harness]: readFileSync(path.join(goDir, harness), "utf8") };
-  emitArtifact(goDir, "primitives_harness", await compileStrict(harness, harnessFiles));
 }
 
 await compileAll();
