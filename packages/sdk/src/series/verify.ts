@@ -16,6 +16,7 @@ import {
   isMainnetNetwork,
   MAX_INTENT_DEADLINE_S,
   MIN_EMERGENCY_DELAY_S,
+  NATIVE_SERIES_PROGRAM_VERSION,
   SATORA_MAX_FUNDING_WINDOW_S,
   SATORA_MAX_VHTLC_REFUND_LOCKTIME_S,
   SATORA_MIN_COIN_EXPIRY_MARGIN_S,
@@ -45,6 +46,7 @@ export class VerificationError extends Error {
 }
 
 export type WireSeriesDescriptor = {
+  program_version?: string;
   series_id: string;
   symbol?: string;
   network: string;
@@ -82,6 +84,8 @@ export type SeriesKeyPins = {
 };
 
 export type VerifiedSeries = BoundSeries & {
+  programVersion: typeof NATIVE_SERIES_PROGRAM_VERSION;
+  genesisTxid: string;
   network: string;
   seriesId: string;
   symbol: string;
@@ -108,13 +112,31 @@ export type VerifiedSeries = BoundSeries & {
  * keeper keys (`oraclePk`, `oracleB`, `oracleC`, `backupPkA`, `backupPkB`, `keeperPkA`, `keeperPkB`)
  * are explicitly pinned and match.
  */
+function assertNativeProgramVersion(raw: string | undefined, required: boolean): void {
+  if (raw === undefined) {
+    if (required) {
+      throw new VerificationError("program_version_missing", `explicit program_version "${NATIVE_SERIES_PROGRAM_VERSION}" is required`);
+    }
+    return;
+  }
+  if (typeof raw !== "string" || raw.trim() !== NATIVE_SERIES_PROGRAM_VERSION) {
+    throw new VerificationError(
+      "program_version_mismatch",
+      `expected program_version "${NATIVE_SERIES_PROGRAM_VERSION}", got "${String(raw)}"`,
+    );
+  }
+}
+
 export function verifySeriesDescriptor(input: {
   wire: WireSeriesDescriptor;
   expectedNetwork: string;
   operator: OperatorBindingOpts;
   pins?: SeriesKeyPins;
+  expectedGenesisTxid?: string;
+  requireExplicitProgramVersion?: boolean;
 }): VerifiedSeries {
   const { wire } = input;
+  assertNativeProgramVersion(wire.program_version, Boolean(input.requireExplicitProgramVersion));
   const network = wire.network.trim().toLowerCase();
   if (network !== input.expectedNetwork.trim().toLowerCase()) {
     throw new VerificationError("network_mismatch", `series network ${network} != expected ${input.expectedNetwork}`);
@@ -183,6 +205,16 @@ export function verifySeriesDescriptor(input: {
   const emergencyDelay = wire.emergency_delay !== undefined
     ? BigInt(wire.emergency_delay)
     : MIN_EMERGENCY_DELAY_S;
+  const genesisTxid = wire.genesis_txid.trim().toLowerCase();
+  if (!HEX64_RE.test(genesisTxid)) {
+    throw new VerificationError("invalid_genesis_txid", "series genesis_txid must be 64 lowercase hex chars");
+  }
+  if (input.expectedGenesisTxid && genesisTxid !== input.expectedGenesisTxid.trim().toLowerCase()) {
+    throw new VerificationError(
+      "genesis_mismatch",
+      `series genesis_txid ${genesisTxid} != expected ${input.expectedGenesisTxid.trim().toLowerCase()}`,
+    );
+  }
   const bound = bindSeries({
     ...input.operator,
     hrp: input.operator.hrp ?? hrpForNetwork(network),
@@ -190,7 +222,7 @@ export function verifySeriesDescriptor(input: {
     strike1,
     strike2,
     expiry,
-    genesisTxid: wire.genesis_txid,
+    genesisTxid,
     oraclePk,
     oracleBPk,
     oracleCPk,
@@ -222,6 +254,8 @@ export function verifySeriesDescriptor(input: {
 
   return {
     ...bound,
+    programVersion: NATIVE_SERIES_PROGRAM_VERSION,
+    genesisTxid,
     network,
     seriesId: expectedId,
     symbol,
@@ -243,6 +277,12 @@ export function verifySeriesDescriptor(input: {
 }
 
 export type WireSeriesOpenQuote = {
+  program_version?: string;
+  genesis_txid?: string;
+  long_asset_id?: string;
+  short_asset_id?: string;
+  vault_address?: string;
+  mint_address?: string;
   quote_id: string | null;
   mm_id: string;
   series_id: string;
@@ -264,6 +304,8 @@ export type WireSeriesOpenQuote = {
 };
 
 export type VerifiedSeriesOpenQuote = {
+  programVersion: typeof NATIVE_SERIES_PROGRAM_VERSION;
+  genesisTxid: string;
   deskUrl: string;
   quoteId: string;
   mmId: string;
@@ -319,8 +361,28 @@ export function verifySeriesOpenQuote(input: {
   userPayoutKeyHex?: string;
   operator: OperatorBindingOpts;
   nowSec: number;
+  requireExplicitProgramVersion?: boolean;
 }): VerifiedSeriesOpenQuote {
   const { wire, series } = input;
+  if (series.programVersion !== NATIVE_SERIES_PROGRAM_VERSION) {
+    throw new VerificationError("program_version_mismatch", `series programVersion ${String(series.programVersion)} is not native`);
+  }
+  assertNativeProgramVersion(wire.program_version, Boolean(input.requireExplicitProgramVersion));
+  if (wire.genesis_txid !== undefined && wire.genesis_txid.trim().toLowerCase() !== series.genesisTxid) {
+    throw new VerificationError("genesis_mismatch", "quote genesis_txid does not match verified series issuance");
+  }
+  if (wire.long_asset_id !== undefined && wire.long_asset_id.trim().toLowerCase() !== series.assetIds.longAssetId.toLowerCase()) {
+    throw new VerificationError("long_asset_mismatch", "quote long_asset_id does not match verified series");
+  }
+  if (wire.short_asset_id !== undefined && wire.short_asset_id.trim().toLowerCase() !== series.assetIds.shortAssetId.toLowerCase()) {
+    throw new VerificationError("short_asset_mismatch", "quote short_asset_id does not match verified series");
+  }
+  if (wire.vault_address !== undefined && wire.vault_address !== series.vaultAddress) {
+    throw new VerificationError("vault_script_mismatch", "quote vault_address does not match verified series");
+  }
+  if (wire.mint_address !== undefined && wire.mint_address !== series.mintAddress) {
+    throw new VerificationError("mint_script_mismatch", "quote mint_address does not match verified series");
+  }
   if (series.kind !== 0) {
     throw new VerificationError(
       "series_kind_not_ncl",
@@ -515,6 +577,8 @@ export function verifySeriesOpenQuote(input: {
     : 0;
 
   return {
+    programVersion: NATIVE_SERIES_PROGRAM_VERSION,
+    genesisTxid: series.genesisTxid,
     deskUrl: input.deskUrl,
     quoteId: wire.quote_id.toLowerCase(),
     mmId: wire.mm_id,
@@ -543,6 +607,8 @@ export function verifySeriesOpenQuote(input: {
 }
 
 export type WireSeriesExitQuote = {
+  program_version?: string;
+  genesis_txid?: string;
   quote_id: string | null;
   mm_id: string;
   series_id: string;
@@ -561,6 +627,8 @@ export type WireSeriesExitQuote = {
 };
 
 export type VerifiedSeriesExitQuote = {
+  programVersion: typeof NATIVE_SERIES_PROGRAM_VERSION;
+  genesisTxid: string;
   deskUrl: string;
   quoteId: string;
   mmId: string;
@@ -596,8 +664,16 @@ export function verifySeriesExitQuote(input: {
   userPayoutKeyHex?: string;
   operator: OperatorBindingOpts;
   nowSec: number;
+  requireExplicitProgramVersion?: boolean;
 }): VerifiedSeriesExitQuote {
   const { wire, series } = input;
+  if (series.programVersion !== NATIVE_SERIES_PROGRAM_VERSION) {
+    throw new VerificationError("program_version_mismatch", `series programVersion ${String(series.programVersion)} is not native`);
+  }
+  assertNativeProgramVersion(wire.program_version, Boolean(input.requireExplicitProgramVersion));
+  if (wire.genesis_txid !== undefined && wire.genesis_txid.trim().toLowerCase() !== series.genesisTxid) {
+    throw new VerificationError("genesis_mismatch", "exit quote genesis_txid does not match verified series issuance");
+  }
   if (input.expectedMode === "usd_repay" && series.kind !== 0) {
     throw new VerificationError("series_kind_not_ncl", `usd_repay applies only to kind 0 NCL series (got kind=${series.kind})`);
   }
@@ -695,6 +771,8 @@ export function verifySeriesExitQuote(input: {
   }
 
   return {
+    programVersion: NATIVE_SERIES_PROGRAM_VERSION,
+    genesisTxid: series.genesisTxid,
     deskUrl: input.deskUrl,
     quoteId: wire.quote_id.toLowerCase(),
     mmId: wire.mm_id,

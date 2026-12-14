@@ -4,6 +4,12 @@ import { asset, ASSET_CARRIER_SATS } from "@arkade-os/sdk";
 export const CARRIER_SATS = BigInt(ASSET_CARRIER_SATS);
 
 /** Canonical Arkade / DIA protocol timing & grid constants. */
+export const LEGACY_V1_PROGRAM_VERSION = "ncl_v1" as const;
+export const NATIVE_SERIES_PROGRAM_VERSION = "series_native_v1" as const;
+export type SeriesProgramVersion =
+  | typeof LEGACY_V1_PROGRAM_VERSION
+  | typeof NATIVE_SERIES_PROGRAM_VERSION;
+
 export const EXPIRY_GRID_S = 300;
 export const FIX_GRID_S = 300n;
 export const FIX_EXPIRY_LAG = 60n;

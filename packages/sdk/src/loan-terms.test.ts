@@ -10,6 +10,7 @@ import {
   bytesToHex,
   CARRIER_SATS,
   formatSeriesSymbol,
+  NATIVE_SERIES_PROGRAM_VERSION,
   seriesId,
   VerificationError,
   verifySeriesDescriptor,
@@ -179,6 +180,8 @@ test("wallet matches sub-hour APR and checks the Satora refund locktime", () => 
     },
     series: {
       ...feeSeries,
+      programVersion: NATIVE_SERIES_PROGRAM_VERSION,
+      genesisTxid: feeSeries.assetIds.controlAssetId.slice(0, 64),
       network: "mutinynet",
       seriesId: seriesId({ network: "mutinynet", kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY }),
       symbol: formatSeriesSymbol({ kind: 0, strike1: 5_000_000n, strike2: 0n, expiry: EXPIRY }),
