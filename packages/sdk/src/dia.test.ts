@@ -22,9 +22,8 @@ import {
   privFromByte,
   testCheckpoint,
 } from "./test-fixtures.js";
-import { diaKeyIndex, intentSigned, localDiaFeed } from "./dia.js";
+import { diaKeyIndex, intentSigned, localDiaFeed, resolveDiaKey } from "./dia.js";
 import { hexToBytes } from "./hex.js";
-import { resolveDiaKey } from "./resolve-dia-key.js";
 
 const observations = JSON.parse(
   readFileSync(new URL("../../contracts/go/dia_samples.json", import.meta.url), "utf8"),

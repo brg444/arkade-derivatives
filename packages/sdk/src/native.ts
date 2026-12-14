@@ -27,6 +27,7 @@ import {
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { base64 } from "@scure/base";
+import { RawWitness } from "@scure/btc-signer";
 
 import { bytesToHex, xOnly } from "./hex.js";
 import { calcArkadeProofSighash } from "./sighash.js";
@@ -57,8 +58,11 @@ export function loadDerivativeProgram(
   const key = `${name}:${singleOperatorKey ? "native" : "emulator"}`;
   let prog = programCache.get(key);
   if (!prog) {
-    const artifact = ALL_CONTRACT_ARTIFACTS[name] as unknown as arkade.CompilerArtifact;
-    prog = arkade.programFromArtifact(artifact, { singleOperatorKey });
+    const raw: unknown = ALL_CONTRACT_ARTIFACTS[name];
+    if (!arkade.isCompilerArtifact(raw)) {
+      throw new Error(`invalid compiler artifact for ${name}`);
+    }
+    prog = arkade.programFromArtifact(raw, { singleOperatorKey });
     programCache.set(key, prog);
   }
   return prog;
@@ -126,40 +130,15 @@ function isCovenant(spend: Spend): spend is CovenantSpend {
 
 /** Encode a witness stack for `EmulatorPacket`, compact-size framed identically to `ConditionWitness`. */
 export function encodeWitness(items: Uint8Array[]): Uint8Array {
-  return ConditionWitness.encode(items)[1];
-}
-
-function readCompactSize(bytes: Uint8Array, at: number): [number, number] | null {
-  if (at >= bytes.length) return null;
-  const first = bytes[at]!;
-  if (first < 0xfd) return [first, at + 1];
-  if (first === 0xfd) {
-    if (at + 3 > bytes.length) return null;
-    return [bytes[at + 1]! | (bytes[at + 2]! << 8), at + 3];
-  }
-  if (first === 0xfe) {
-    if (at + 5 > bytes.length) return null;
-    const view = new DataView(bytes.buffer, bytes.byteOffset + at + 1, 4);
-    return [view.getUint32(0, true), at + 5];
-  }
-  return null;
+  return RawWitness.encode(items);
 }
 
 export function decodeWitness(bytes: Uint8Array): Uint8Array[] | null {
-  const head = readCompactSize(bytes, 0);
-  if (!head) return null;
-  const [count, start] = head;
-  const items: Uint8Array[] = [];
-  let at = start;
-  for (let i = 0; i < count; i++) {
-    const next = readCompactSize(bytes, at);
-    if (!next) return null;
-    const [len, dataAt] = next;
-    if (dataAt + len > bytes.length) return null;
-    items.push(bytes.subarray(dataAt, dataAt + len));
-    at = dataAt + len;
+  try {
+    return RawWitness.decode(bytes);
+  } catch {
+    return null;
   }
-  return at === bytes.length ? items : null;
 }
 
 function anchorIndex(tx: Transaction): number {

@@ -221,7 +221,7 @@ test("overfunded BTC goes back to the user and the remainder must clear minFill"
       buildOrderPartialFill({
         order: btc2btc,
         orderCoin: coin("94", btc2btc.orderPkScript, 100_000n),
-        fillIn: 95_000n, // leaves 5,000 < minFill 10,000 (M2)
+        fillIn: 95_000n, // leaves 5,000 < minFill 10,000
         takerSpends: [{
           coin: coin("95", solver.pkScript, 95_000n),
           tapLeafScript: solver.forfeit(),

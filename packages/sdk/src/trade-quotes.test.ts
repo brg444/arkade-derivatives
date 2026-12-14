@@ -36,8 +36,6 @@ import {
 
 test("all 32 trade combinations bind to fillable orders with explicit minimums", () => {
   const cp = testCheckpoint();
-  // P8 + REVIEW.md:104: exported mapSeriesTradeToOrderQuote bridges all 32 series trades through verifyOrderQuote + buildOrderFill,
-  //                     and verifyOrderQuote enforces expectedMinFill & maxMinFill
   const mmDefault = new DefaultVtxo.Script({
     pubKey: WRITER_KEY,
     serverPubKey: OP_KEY,

@@ -1,6 +1,7 @@
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 
 import { bytesToHex, hexToBytes, xOnly } from "./hex.js";
 
@@ -92,16 +93,6 @@ export function abiWord(value: bigint): Uint8Array {
   return out;
 }
 
-function concatBytes(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-}
-
 /** 32-byte EIP-712 digest rebuilt in `packages/contracts/ark/dia_csfs.ark`. */
 export function intentDigest(
   intent: Pick<DiaIntent, "price" | "time" | "nonce" | "intentExpiry">,
@@ -186,6 +177,29 @@ export function diaKeyIndex(intent: DiaIntent, keys: readonly Uint8Array[] = DIA
 
 export function intentSigned(intent: DiaIntent, oraclePk?: Uint8Array): boolean {
   return diaKeyIndex(intent, oraclePk ? [oraclePk] : DIA_PUBKEYS) >= 0;
+}
+
+/** Resolve and validate the pinned DIA key index for a signed fixing observation. */
+export function resolveDiaKey(fixing: {
+  price: bigint;
+  time: bigint;
+  nonce: bigint;
+  intentExpiry: bigint;
+  sig: Uint8Array;
+  diaKey?: bigint;
+}): bigint {
+  const index = diaKeyIndex({
+    price: fixing.price,
+    time: Number(fixing.time),
+    nonce: fixing.nonce,
+    intentExpiry: Number(fixing.intentExpiry),
+    sig: fixing.sig,
+  });
+  if (index < 0) throw new Error("invalid or unpinned DIA signature");
+  if (fixing.diaKey !== undefined && fixing.diaKey !== BigInt(index)) {
+    throw new Error("diaKey does not match DIA signature");
+  }
+  return BigInt(index);
 }
 
 export function ethAddressOf(oraclePk: Uint8Array = DIA_PUBKEY): string {

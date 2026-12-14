@@ -18,7 +18,7 @@ import {
   DEFAULT_MIN_COIN_RUNWAY_S,
   GENESIS_CONTROL_GIDX,
 } from "../constants.js";
-import { centsOf } from "../dia.js";
+import { centsOf, resolveDiaKey } from "../dia.js";
 import {
   buildCovenantTx,
   type AssetCoin,
@@ -26,7 +26,6 @@ import {
   type Coin,
   type SignedSpend,
 } from "../native.js";
-import { resolveDiaKey } from "../resolve-dia-key.js";
 import { calcArkadeTapSighash } from "../sighash.js";
 import type {
   BoundSeries,

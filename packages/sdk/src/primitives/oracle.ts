@@ -72,7 +72,7 @@ export type QuorumSignature = { idx: 0 | 1 | 2; sig: Uint8Array };
 
 /**
  * Verify a strictly ascending 2-of-3 oracle quorum pair (`quorum[0].idx < quorum[1].idx`) over a
- * 32-byte digest, matching `OracleStream.verifyQuorum2of3`'s on-chain VM check 1-for-1 (P5 fix).
+ * 32-byte digest, matching `OracleStream.verifyQuorum2of3`'s on-chain VM check 1-for-1.
  * Use `canonicalizeQuorum2of3` when normalizing unordered signatures prior to witness construction.
  */
 export function verifyQuorum2of3(input: {
@@ -99,7 +99,7 @@ export function verifyQuorum2of3(input: {
 
 /**
  * Sort any distinct 2-of-3 oracle quorum pair into canonical ascending VM order (`idx1 < idx2`)
- * and verify both BIP-340 signatures against `digest`. Returns the VM-ready tuple or `null` if invalid (P5 fix).
+ * and verify both BIP-340 signatures against `digest`. Returns the VM-ready tuple or `null` if invalid.
  */
 export function canonicalizeQuorum2of3(input: {
   digest: Uint8Array;

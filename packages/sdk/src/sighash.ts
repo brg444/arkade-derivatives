@@ -1,5 +1,9 @@
 import { Extension, Transaction, UnknownPacket, type ExtensionPacket } from "@arkade-os/sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { concatBytes } from "@noble/hashes/utils.js";
+import { CompactSize } from "@scure/btc-signer";
+
+import { bytesEqual, bytesToHex, reverseBytes } from "./hex.js";
 
 const EMULATOR_PACKET_TYPE = 0x01;
 const SIGHASH_DEFAULT = 0x00;
@@ -11,18 +15,6 @@ const enc = new TextEncoder();
 const ARKADE_SIGHASH_TAG_HASH = sha256(enc.encode("ArkadeTapSighash"));
 const TAPLEAF_TAG_HASH = sha256(enc.encode("TapLeaf"));
 const CLOSE_REQ_DOMAIN = enc.encode("ARKADE-DERIV-CLOSE-REQ");
-
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const p of parts) total += p.length;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const p of parts) {
-    out.set(p, offset);
-    offset += p.length;
-  }
-  return out;
-}
 
 function u16LE(n: number): Uint8Array {
   const b = new Uint8Array(2);
@@ -50,17 +42,7 @@ function u64LE(n: bigint): Uint8Array {
 
 function writeCompactSize(n: number): Uint8Array {
   if (!Number.isInteger(n) || n < 0) throw new Error("negative compactSize");
-  if (n < 0xfd) return new Uint8Array([n]);
-  if (n <= 0xffff) {
-    const b = new Uint8Array(3);
-    b[0] = 0xfd;
-    new DataView(b.buffer).setUint16(1, n, true);
-    return b;
-  }
-  const b = new Uint8Array(5);
-  b[0] = 0xfe;
-  new DataView(b.buffer).setUint32(1, n, true);
-  return b;
+  return CompactSize.encode(BigInt(n));
 }
 
 function readCompactSize(data: Uint8Array, at: number): [number, number] | null {
@@ -79,21 +61,7 @@ function readCompactSize(data: Uint8Array, at: number): [number, number] | null 
 }
 
 function taggedHash(tagHash: Uint8Array, msg: Uint8Array): Uint8Array {
-  return sha256(concatBytes([tagHash, tagHash, msg]));
-}
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-function reverseBytes(src: Uint8Array): Uint8Array {
-  const out = new Uint8Array(src.length);
-  for (let i = 0; i < src.length; i += 1) out[i] = src[src.length - 1 - i]!;
-  return out;
+  return sha256(concatBytes(tagHash, tagHash, msg));
 }
 
 function maskEmulatorPacketPayload(data: Uint8Array): Uint8Array | null {
@@ -121,7 +89,7 @@ function maskEmulatorPacketPayload(data: Uint8Array): Uint8Array | null {
     parts.push(u16LE(vin), writeCompactSize(script.length), script, new Uint8Array([0x00]));
   }
   if (at !== data.length) return null;
-  return concatBytes(parts);
+  return concatBytes(...parts);
 }
 
 /**
@@ -152,7 +120,7 @@ export function maskExtensionOutputScript(script: Uint8Array): Uint8Array | null
 export function tapLeafHash(leafScript: Uint8Array, leafVersion = TAPLEAF_VERSION_BASE): Uint8Array {
   return taggedHash(
     TAPLEAF_TAG_HASH,
-    concatBytes([new Uint8Array([leafVersion]), writeCompactSize(leafScript.length), leafScript]),
+    concatBytes(new Uint8Array([leafVersion]), writeCompactSize(leafScript.length), leafScript),
   );
 }
 
@@ -231,11 +199,11 @@ function computeArkadeTapSighashRaw(input: {
     outParts.push(u64LE(out.amount), writeCompactSize(script.length), script);
   }
 
-  const shaPrevouts = sha256(concatBytes(prevoutParts));
-  const shaAmounts = sha256(concatBytes(amountParts));
-  const shaScriptPubKeys = sha256(concatBytes(spkParts));
-  const shaSequences = sha256(concatBytes(seqParts));
-  const shaOutputsMasked = sha256(concatBytes(outParts));
+  const shaPrevouts = sha256(concatBytes(...prevoutParts));
+  const shaAmounts = sha256(concatBytes(...amountParts));
+  const shaScriptPubKeys = sha256(concatBytes(...spkParts));
+  const shaSequences = sha256(concatBytes(...seqParts));
+  const shaOutputsMasked = sha256(concatBytes(...outParts));
 
   const unwrapped = targetInput?.tapLeafScript?.[0]
     ? unwrapTapLeafScript(targetInput.tapLeafScript[0])
@@ -249,7 +217,7 @@ function computeArkadeTapSighashRaw(input: {
   }
   const leafHash = tapLeafHash(leafScript, input.leafVersion ?? unwrapped?.leafVersion ?? TAPLEAF_VERSION_BASE);
 
-  const sigMsg = concatBytes([
+  const sigMsg = concatBytes(
     new Uint8Array([0x00]),
     new Uint8Array([SIGHASH_DEFAULT]),
     i32LE(tx.version),
@@ -264,7 +232,7 @@ function computeArkadeTapSighashRaw(input: {
     leafHash,
     new Uint8Array([0x00]),
     u32LE(input.codeSepPos ?? BLANK_CODESEP_POS),
-  ]);
+  );
 
   return taggedHash(ARKADE_SIGHASH_TAG_HASH, sigMsg);
 }
@@ -306,7 +274,7 @@ export function calcArkadeTapSighash(input: ArkadeSighashInput): Uint8Array {
   }
   if (targetInput.txid) {
     const cpIdHex = input.checkpointTx.id.toLowerCase();
-    const inTxidHex = Array.from(targetInput.txid, (b) => b.toString(16).padStart(2, "0")).join("");
+    const inTxidHex = bytesToHex(targetInput.txid);
     if (inTxidHex !== cpIdHex || (targetInput.index ?? 0) !== 0) {
       throw new Error("arkTx input outpoint does not spend checkpointTx:0");
     }
@@ -327,11 +295,11 @@ export function closeRequestAuthDigest(input: {
   timestamp: number;
 }): Uint8Array {
   return sha256(
-    concatBytes([
+    concatBytes(
       CLOSE_REQ_DOMAIN,
       enc.encode(input.closeId.toLowerCase()),
       enc.encode(input.rfqId.toLowerCase()),
       u64LE(BigInt(input.timestamp)),
-    ]),
+    ),
   );
 }

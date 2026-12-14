@@ -1,4 +1,4 @@
-import type { BilateralKind, SeriesKind, SeriesTradeQuoteCalc } from "@arkade-os/derivatives-pricing";
+import type { SeriesTradeQuoteCalc } from "@arkade-os/derivatives-pricing";
 
 import {
   DEFAULT_EXIT_DELAY_S,
@@ -7,68 +7,17 @@ import {
 } from "../constants.js";
 import { bytesToHex, hexToBytes } from "../hex.js";
 import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
+import type { BoundSeries } from "../series/contracts.js";
+import { VerificationError } from "../series/verify.js";
 import {
   bindOrderIntent,
   type BoundOrderIntent,
   type OrderRailSpec,
-} from "../primitives/order-intent.js";
-import type { BoundSeries } from "../series/contracts.js";
-import { VerificationError } from "../series/verify.js";
-
-/**
- * Product-neutral standard API wire schema and zero-trust verifiers for Arkade derivatives.
- *
- * Keeps core market catalogs, RFQs, limit orders (`OrderIntent`), positions, and oracle fixings
- * completely independent of any specific consumer UI or product packaging (such as NCL loans).
- */
-
-export type WireInstrumentType = "series_token" | "bilateral_option" | "spot_or_custom";
-
-export type WireGreeksSnapshot = {
-  delta: number;
-  gamma: number;
-  vega_usd_per_iv_pt: number;
-  theta_usd_per_day: number;
-};
-
-export type WireInstrumentDescriptor = {
-  instrument_id: string;
-  symbol: string;
-  network: string;
-  instrument_type: WireInstrumentType;
-  series_kind?: SeriesKind;
-  bilateral_kind?: BilateralKind;
-  strike1_cents?: string;
-  strike2_cents?: string;
-  expiry?: number;
-  base_asset_id: string | null; // null = native Bitcoin
-  quote_asset_id: string | null; // null = native Bitcoin
-  long_asset_id?: string;
-  short_asset_id?: string;
-  mark_price_fraction?: number;
-  mark_iv?: number;
-  greeks?: WireGreeksSnapshot;
-  min_size?: string;
-  max_size?: string;
-  active: boolean;
-};
+} from "./order-intent.js";
 
 export type WireOrderRail =
   | { kind: "btc"; amount: string }
   | { kind: "asset"; asset_id: string; amount: string };
-
-export type WireQuoteRequest = {
-  instrument_id: string;
-  side: "buy" | "sell";
-  give: WireOrderRail;
-  want_kind: "btc" | "asset";
-  want_asset_id?: string | null;
-  allow_partial?: boolean;
-  min_fill?: string;
-  user_pk: string;
-  user_payout_key?: string;
-  preview?: boolean;
-};
 
 export type WireOrderQuoteBase = {
   maker_id: string;
@@ -119,33 +68,6 @@ export type VerifiedOrderQuote = {
   script: DerivativeProgramScript;
 };
 
-export type WirePositionSummary = {
-  position_id: string;
-  instrument_id: string;
-  symbol: string;
-  side: "long" | "short";
-  quantity: string;
-  collateral_sats?: string;
-  collateral_asset_id?: string | null;
-  collateral_asset_units?: string;
-  expiry?: number;
-  status: "open" | "matured" | "settled" | "closed";
-  greeks?: WireGreeksSnapshot;
-};
-
-export type WireFixingRecord = {
-  expiry: number;
-  symbol: string;
-  price_cents: string;
-  sample_time: number;
-  raw_price: string;
-  nonce: string;
-  intent_expiry: number;
-  dia_key: number;
-  dia_sig: string;
-  quorum_signatures: { oracle_idx: 0 | 1 | 2; oracle_pk: string; sig: string }[];
-};
-
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const ASSET_ID_RE = /^[0-9a-f]{68}$/;
 
@@ -178,9 +100,8 @@ function railsMatchKindAndAsset(a: OrderRailSpec, b: OrderRailSpec): boolean {
 }
 
 /**
- * Product-neutral zero-trust verifier for any 4-rail `OrderIntent` quote (`BTC`/`Asset` x `BTC`/`Asset`).
- * Enforces exact caller-requested `give` and `want` asset pins, minimum output floor, `expectedExitDelay`
- * from `arkd /v1/info`, deadline safety window, and local Taproot script parity.
+ * Verify a 4-rail `OrderIntent` quote (`BTC`/`Asset` x `BTC`/`Asset`) against caller limits,
+ * asset pins, `expectedExitDelay` from `arkd /v1/info`, deadline window, and local Taproot derivation.
  */
 export function verifyOrderQuote(input: {
   venueUrl: string;
@@ -191,9 +112,9 @@ export function verifyOrderQuote(input: {
   expectedWant: { kind: "btc" } | { kind: "asset"; assetId: string };
   minAcceptableWantAmount: bigint;
   expectedAllowPartial?: boolean;
-  /** Optional exact `min_fill` required from the venue (P8 fix). */
+  /** Optional exact `min_fill` required from the venue. */
   expectedMinFill?: bigint;
-  /** Optional upper bound on venue `min_fill` when partial fills are requested (P8 fix). */
+  /** Optional upper bound on venue `min_fill` when partial fills are requested. */
   maxMinFill?: bigint;
   maxDeadlineS?: number;
   /** Expected server unilateral exit delay from `arkd /v1/info` (defaults to `DEFAULT_EXIT_DELAY_S`). */
@@ -327,11 +248,8 @@ function toWireOrderRail(rail: OrderRailSpec): WireOrderRail {
 }
 
 /**
- * Canonical Series RFQ mapper bridging `quoteSeriesTrade` (`@arkade-os/derivatives-pricing`) directly
- * to a bound `OrderIntent` and product-neutral `WireOrderQuote`.
- *
- * Works across both series kinds (`0` Call/NCL, `1` Inverse Put), both sides (`buy` / `sell`),
- * both token sides (`long` / `short`), and both settlement rails (`btc` / `usd` Arkade asset).
+ * Bridge a `quoteSeriesTrade` calculation (`@arkade-os/derivatives-pricing`) to a bound `OrderIntent`
+ * and `WireOrderQuote` across both series kinds, sides, token sides, and BTC/USD settlement rails.
  */
 export function mapSeriesTradeToOrderQuote(input: {
   network: string;

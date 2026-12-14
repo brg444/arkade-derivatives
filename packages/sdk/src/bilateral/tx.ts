@@ -9,7 +9,7 @@ import {
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import { CLOSE_DEADLINE_PACKET_TYPE } from "../constants.js";
-import { bin2num, centsOf, num2bin } from "../dia.js";
+import { bin2num, centsOf, num2bin, resolveDiaKey } from "../dia.js";
 import {
   buildCovenantTx,
   decodeWitness,
@@ -18,7 +18,6 @@ import {
   type DerivativeProgramScript,
   type SignedSpend,
 } from "../native.js";
-import { resolveDiaKey } from "../resolve-dia-key.js";
 import { calcArkadeTapSighash } from "../sighash.js";
 import type { BoundBilateralOption } from "./contracts.js";
 

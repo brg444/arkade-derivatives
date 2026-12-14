@@ -14,4 +14,4 @@ export * from "./series/approval.js";
 export * from "./primitives/oracle.js";
 export * from "./primitives/state-packet.js";
 export * from "./primitives/order-intent.js";
-export * from "./api/index.js";
+export * from "./primitives/order-quote.js";

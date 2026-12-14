@@ -1,5 +1,6 @@
 import { asset, DefaultVtxo, networks, timelockToSequence } from "@arkade-os/sdk";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { hex as scureHex } from "@scure/base";
 
 import { DEFAULT_EXIT_DELAY_S } from "./constants.js";
 
@@ -7,7 +8,7 @@ const XONLY_HEX = /^[0-9a-f]{64}$/;
 const COMPRESSED_HEX = /^0[23][0-9a-f]{64}$/;
 
 export function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return scureHex.encode(bytes);
 }
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -15,10 +16,20 @@ export function hexToBytes(hex: string): Uint8Array {
   if (clean.length % 2 !== 0 || !/^[0-9a-f]*$/.test(clean)) {
     throw new Error(`invalid hex: ${hex}`);
   }
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return scureHex.decode(clean);
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
   }
+  return true;
+}
+
+export function reverseBytes(src: Uint8Array): Uint8Array {
+  const out = new Uint8Array(src.length);
+  for (let i = 0; i < src.length; i += 1) out[i] = src[src.length - 1 - i]!;
   return out;
 }
 
