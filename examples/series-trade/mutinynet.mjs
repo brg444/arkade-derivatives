@@ -19,7 +19,7 @@ const [info, observation] = await Promise.all([
 assert.equal(info.network, network);
 // Revisit after a signer rotation. Do not auto-accept an unfamiliar Operator.
 assert.equal(info.signerPubkey, "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a");
-const operator = { operatorKey: xOnly(hexToBytes(info.signerPubkey)), singleOperatorKey: true };
+const operator = { operatorKey: xOnly(hexToBytes(info.signerPubkey)) };
 const nowSec = Math.floor(Date.now() / 1000);
 assert.ok(observation.time <= nowSec && nowSec - observation.time <= 300, "need a current DIA print");
 const spot = centsOf(observation.price);

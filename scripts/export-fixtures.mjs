@@ -17,7 +17,7 @@ write("order-remainder.json", order);
 const vectors = join(dir, "vectors.json");
 run("packages/sdk/scripts/signer-vectors.mjs", vectors);
 const fees = JSON.parse(readFileSync(vectors)).vectors.filter(v =>
-  !v.legacy && /^fee-1000-vault-A-(register|delete)$/.test(v.name));
+  /^fee-1000-vault-A-(register|delete)$/.test(v.name));
 assert.equal(fees.length, 2);
 write("fee-renewal.json", fees);
 rmSync(vectors);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { getArkPsbtFields, OperatorKeyTweak } from "@arkade-os/sdk";
+import { arkade, DefaultVtxo, getArkPsbtFields, networks, OperatorKeyTweak, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -16,7 +16,10 @@ import {
   buildOptionIntentCancel,
   buildOptionSettle,
   buildOptionSettleDiaBackup,
+  buildOrderFill,
   bytesToHex,
+  CARRIER_SATS,
+  openDerivativeContract,
   signOptionClose,
 } from "./index.js";
 import {
@@ -48,7 +51,6 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
 
   const option = bindBilateralOption({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     side: 1,
     kind: 7,
     strike: 2_400_000n,
@@ -73,14 +75,12 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
 
   const genVault = bindSeriesGenesisVault({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     publisherPk: PUBLISHER_KEY,
     exitDelay: 2_048n,
   });
 
   const series = bindSeries({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     kind: 0,
     strike1: 2_400_000n,
     strike2: 8_000_000n,
@@ -97,7 +97,6 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
 
   const openIntent = bindSeriesOpenIntent({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     userPk: HOLDER_KEY,
     userPayoutKey: HOLDER_KEY,
     series,
@@ -111,7 +110,6 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
 
   const exitIntent = bindSeriesExitIntent({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     userPk: HOLDER_KEY,
     userPayoutKey: HOLDER_KEY,
     minBtcOut: 4_400_000n,
@@ -121,7 +119,6 @@ test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across
 
   const orderIntent = bindOrderIntent({
     operatorKey: OP_KEY,
-    singleOperatorKey: true,
     userPk: HOLDER_KEY,
     userPayoutKey: HOLDER_KEY,
     give: { kind: "btc", amount: 100_000n },
@@ -249,4 +246,120 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
     checkpoint: cp,
   });
   assert.equal(getArkPsbtFields(closed.arkTx, 0, OperatorKeyTweak)[0]!.length >= 4, true);
+});
+
+test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline buildOrderFill byte-for-byte", async () => {
+  const cp = testCheckpoint();
+  const order = bindOrderIntent({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    userPk: HOLDER_KEY,
+    userPayoutKey: HOLDER_KEY,
+    give: { kind: "btc", amount: 100_000n },
+    want: { kind: "asset", assetId: USD_ASSET_ID, amount: 200_000n },
+    allowPartial: true,
+    minFill: 10_000n,
+    deadline: DEADLINE,
+    exitDelay: 2_048n,
+  });
+
+  const takerVtxo = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const makePrevTx = (pkScript: Uint8Array, amount: bigint) => {
+    const tx = new Transaction({ version: 3 });
+    tx.addInput({ txid: new Uint8Array(32).fill(0x55), index: 0 });
+    tx.addOutput({ script: pkScript, amount });
+    return tx;
+  };
+  const orderPrevTx = makePrevTx(order.orderPkScript, 100_000n);
+  const takerPrevTx = makePrevTx(takerVtxo.pkScript, CARRIER_SATS);
+  const orderTxid = orderPrevTx.id;
+  const takerTxid = takerPrevTx.id;
+
+  const client = await arkade.Arkade.connect({
+    network: networks.mutinynet,
+    arkade: {
+      getInfo: async () => ({
+        version: "0.9.27",
+        signerPubkey: `02${bytesToHex(OP_KEY)}`,
+        forfeitPubkey: `02${bytesToHex(OP_KEY)}`,
+        forfeitAddress: "",
+        checkpointTapscript: bytesToHex(cp.script),
+        network: "mutinynet",
+        sessionDuration: 30n,
+        unilateralExitDelay: 2_048n,
+        boardingExitDelay: 2_048n,
+        utxoMinAmount: 330n,
+        utxoMaxAmount: -1n,
+        vtxoMinAmount: 330n,
+        vtxoMaxAmount: -1n,
+        dust: 330n,
+        fees: { intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" }, txFeeRate: "0" },
+        scheduledSession: { nextStartTime: 0n, nextEndTime: 0n, period: 0n, duration: 0n, fees: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" } },
+      }),
+    } as never,
+    indexer: {
+      getVirtualTxs: async (txids: string[]) => ({
+        txs: txids.map((id) =>
+          Buffer.from((id === orderTxid ? orderPrevTx : takerPrevTx).toPSBT()).toString("base64"),
+        ),
+      }),
+    } as never,
+  });
+
+  const contract = openDerivativeContract(client, "OrderIntent", order.script.args);
+  assert.equal(bytesToHex(contract.pkScript), bytesToHex(order.orderPkScript));
+  assert.equal(contract.address, order.orderAddress);
+
+  const offline = buildOrderFill({
+    order,
+    orderCoin: { txid: orderTxid, vout: 0, value: 100_000n, prevTx: orderPrevTx.unsignedTx },
+    takerSpends: [
+      {
+        coin: { txid: takerTxid, vout: 0, value: CARRIER_SATS, prevTx: takerPrevTx.unsignedTx },
+        tapLeafScript: takerVtxo.forfeit(),
+        tapTree: takerVtxo.encode(),
+      },
+    ],
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 200_000n }],
+    takerReceivePkScript: takerVtxo.pkScript,
+    checkpoint: cp,
+  });
+
+  const upstream = await contract.functions
+    .fill()
+    .from({
+      txid: orderTxid,
+      vout: 0,
+      value: 100_000,
+      script: bytesToHex(contract.pkScript),
+      sourceTx: orderPrevTx.unsignedTx,
+    } as never)
+    .fund([
+      {
+        txid: takerTxid,
+        vout: 0,
+        value: Number(CARRIER_SATS),
+        tapLeafScript: takerVtxo.forfeit(),
+        tapTree: takerVtxo.encode(),
+      },
+    ])
+    .to([
+      { script: order.userPkScript, amount: CARRIER_SATS },
+      { script: takerVtxo.pkScript, amount: 100_000n },
+    ])
+    .withAsset({
+      assetId: USD_ASSET_ID,
+      inputs: [{ vin: 1, amount: 200_000n }],
+      outputs: [{ vout: 0, amount: 200_000n }],
+    })
+    .build();
+
+  assert.equal(upstream.arkTx.id, offline.arkTx.id);
+  assert.equal(upstream.checkpoints.length, offline.checkpoints.length);
+  assert.equal(upstream.checkpoints[0]!.id, offline.checkpoints[0]!.id);
+  assert.equal(upstream.checkpoints[1]!.id, offline.checkpoints[1]!.id);
 });

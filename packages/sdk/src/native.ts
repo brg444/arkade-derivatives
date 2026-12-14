@@ -21,7 +21,6 @@ import {
   Transaction,
   type ArkTxInput,
   type CSVMultisigTapscript,
-  type EmulatorProvider,
   type ExtensionPacket,
   type Identity,
 } from "@arkade-os/sdk";
@@ -37,59 +36,52 @@ export type DerivativeProgramScript = InstanceType<typeof arkade.ArkadeProgramSc
 export type OperatorBindingOpts = {
   /** Operator x-only (32B) or compressed (33B) signer pubkey from `arkd /v1/info`. */
   operatorKey: Uint8Array;
-  /**
-   * Native `arkd >= 0.9.27` single-operator-key mode (`OP⊕f`, zero external emulator sidecar).
-   * Defaults to `true`. Set `false` + pass 33-byte `emulatorKey` only for legacy 2-key emulator deployments.
-   */
-  singleOperatorKey?: boolean;
-  /** Required only when `singleOperatorKey === false` (33-byte compressed emulator signer pubkey). */
-  emulatorKey?: Uint8Array;
   /** Bech32m Arkade address HRP ("ark" on Bitcoin mainnet, "tark" on Mutinynet/regtest). */
   hrp?: string;
 };
 
-const programCache = new Map<string, arkade.Program>();
+const programCache = new Map<DerivativeContractName, arkade.Program>();
 
-/** Load and memoize a normalized `@arkade-os/sdk` `Program` for any bundled contract artifact. */
-export function loadDerivativeProgram(
-  name: DerivativeContractName,
-  singleOperatorKey = true,
-): arkade.Program {
-  const key = `${name}:${singleOperatorKey ? "native" : "emulator"}`;
-  let prog = programCache.get(key);
+/** Load and memoize a native single-operator-key `@arkade-os/sdk` `Program` for any bundled contract artifact. */
+export function loadDerivativeProgram(name: DerivativeContractName): arkade.Program {
+  let prog = programCache.get(name);
   if (!prog) {
     const raw: unknown = ALL_CONTRACT_ARTIFACTS[name];
     if (!arkade.isCompilerArtifact(raw)) {
       throw new Error(`invalid compiler artifact for ${name}`);
     }
-    prog = arkade.programFromArtifact(raw, { singleOperatorKey });
-    programCache.set(key, prog);
+    prog = arkade.programFromArtifact(raw, { singleOperatorKey: true });
+    programCache.set(name, prog);
   }
   return prog;
 }
 
-/** Compile a bundled derivative contract artifact into an `ArkadeProgramScript`. */
+/**
+ * Instantiate any bundled derivative contract directly on an upstream `@arkade-os/sdk` `Arkade` client,
+ * returning a first-class `ArkadeContract` usable with `ArkadeTransactionBuilder` (`contract.functions.*`,
+ * `contract.unlock.*`, `contract.register()`, and `contract.on()`).
+ */
+export function openDerivativeContract(
+  client: arkade.Arkade,
+  name: DerivativeContractName,
+  args: Record<string, arkade.ArkadeNestedValue>,
+): arkade.ArkadeContract {
+  return client.contract(loadDerivativeProgram(name), args);
+}
+
+/** Compile a bundled derivative contract artifact into a native single-operator `ArkadeProgramScript`. */
 export function compileDerivativeScript(
   name: DerivativeContractName,
   args: Record<string, bigint | Uint8Array>,
   opts: OperatorBindingOpts,
 ): DerivativeProgramScript {
-  const singleOperatorKey = opts.singleOperatorKey ?? true;
   const operatorKey = xOnly(opts.operatorKey);
-  if (!singleOperatorKey) {
-    if (!opts.emulatorKey || opts.emulatorKey.length !== 33) {
-      throw new Error("singleOperatorKey=false requires a 33-byte compressed emulatorKey");
-    }
-  }
-  const program = loadDerivativeProgram(name, singleOperatorKey);
+  const program = loadDerivativeProgram(name);
   const mergedArgs: Record<string, bigint | Uint8Array> = {
     ...args,
     operatorKey,
   };
-  return new arkade.ArkadeProgramScript(program, mergedArgs, {
-    operatorKey,
-    ...(singleOperatorKey ? {} : { emulatorKey: opts.emulatorKey }),
-  });
+  return new arkade.ArkadeProgramScript(program, mergedArgs, { operatorKey });
 }
 
 export type Coin = { txid: string; vout: number; value: number | bigint; prevTx: Uint8Array };
@@ -101,7 +93,7 @@ export type AssetCoin = Coin & {
 };
 
 export type CovenantSpend = {
-  script: DerivativeProgramScript;
+  script: DerivativeProgramScript | arkade.ArkadeContract;
   fn: string;
   callArgs?: Record<string, bigint | Uint8Array>;
   coin: Coin;
@@ -200,25 +192,26 @@ export function buildCovenantTx(
       return;
     }
 
-    const fn = spend.script.functionByName(spend.fn);
-    if (!fn) throw new Error(`${spend.script.program.name ?? "contract"}.${spend.fn} not found`);
+    const script = "vtxoScript" in spend.script ? spend.script.vtxoScript : spend.script;
+    const fn = script.functionByName(spend.fn);
+    if (!fn) throw new Error(`${script.program.name ?? "contract"}.${spend.fn} not found`);
     if (!fn.arkadeScript) throw new Error(`${spend.fn} is not an Arkade Script covenant path`);
 
     const callArgs = spend.callArgs ?? {};
     const stack = (fn.def.arkadeScript?.witness ?? []).map((ref) =>
-      arkade.witnessRefToBytes(ref, callArgs, spend.script.args),
+      arkade.witnessRefToBytes(ref, callArgs, script.args),
     );
     const condition = (fn.def.tapscript.witness ?? []).map((ref) =>
-      arkade.witnessRefToBytes(ref, callArgs, spend.script.args),
+      arkade.witnessRefToBytes(ref, callArgs, script.args),
     );
-    const tweaks = spend.script.operatorKeyTweaks(fn);
+    const tweaks = script.operatorKeyTweaks(fn);
 
     inputs.push({
       txid: spend.coin.txid,
       vout: spend.coin.vout,
-      value: Number(spend.coin.value),
+      value: safeSatsNumber(spend.coin.value, `spend[${vin}].value`),
       tapLeafScript: fn.tapLeafScript,
-      tapTree: spend.script.encode(),
+      tapTree: script.encode(),
       ...(tweaks.length > 0 ? { operatorKeyTweaks: tweaks } : {}),
     });
     entries.push({ vin, script: fn.arkadeScript, witness: encodeWitness(stack) });
@@ -294,31 +287,6 @@ export async function submitNativeOffchain(
   return {
     txid: submitted.arkTxid,
     signedArkTx: submitted.finalArkTx ?? base64.encode(arkTx.toPSBT()),
-  };
-}
-
-/** Legacy 2-key emulator submission helper when `singleOperatorKey: false`. */
-export async function submitEmulatorOffchain(
-  built: BuiltOffchainTx,
-  emulator: Pick<EmulatorProvider, "submitTx">,
-  identity?: Pick<Identity, "sign">,
-): Promise<{ txid: string; signedArkTx: string }> {
-  let arkTx = built.arkTx;
-  let checkpoints = built.checkpoints;
-  if (built.signIndexes.length > 0) {
-    if (!identity) throw new Error("an identity is required to sign caller inputs");
-    arkTx = await identity.sign(arkTx, built.signIndexes);
-    checkpoints = await Promise.all(
-      checkpoints.map((cp, i) => (built.signIndexes.includes(i) ? identity.sign(cp, [0]) : Promise.resolve(cp))),
-    );
-  }
-  const res = await emulator.submitTx(
-    base64.encode(arkTx.toPSBT()),
-    checkpoints.map((cp) => base64.encode(cp.toPSBT())),
-  );
-  return {
-    txid: Transaction.fromPSBT(base64.decode(res.signedArkTx)).id,
-    signedArkTx: res.signedArkTx,
   };
 }
 

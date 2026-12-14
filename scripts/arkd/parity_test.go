@@ -24,7 +24,6 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -37,13 +36,11 @@ func TestSignerParity(t *testing.T) {
 	var data struct {
 		Trees []struct {
 			Name, Pk string
-			Legacy   bool
 			Args     map[string]string
 			Leaves   []struct{ Name, Script, Control string }
 		}
 		Vectors []struct {
 			Name, Tx, Cp, Message string
-			Legacy                bool
 			Scripts, Hashes       []string
 		}
 		Checkpoint string
@@ -57,7 +54,7 @@ func TestSignerParity(t *testing.T) {
 	read := func(path string, obj any) { b, e := os.ReadFile(path); fail(e); fail(json.Unmarshal(b, obj)) }
 	root := os.Getenv("WORK")
 	read(filepath.Join(root, "vectors.json"), &data)
-	if len(data.Trees) != 16 || len(data.Vectors) != 54 {
+	if len(data.Trees) != 8 || len(data.Vectors) != 35 {
 		t.Fatal("fixture count")
 	}
 	files, e := filepath.Glob(filepath.Join(root, "artifacts/*.artifact.json"))
@@ -70,10 +67,8 @@ func TestSignerParity(t *testing.T) {
 	}
 	op := privKeyFromByte(1).PubKey()
 	cfg := operatorConfig{op, testOperatorExitDelay}
-	emu, e := schnorr.ParsePubKey(xOnlyPub(privKeyFromByte(31)))
-	fail(e)
 	for _, v := range data.Trees {
-		t.Run(v.Name+mode(v.Legacy), func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			check := func(e error) {
 				t.Helper()
 				if e != nil {
@@ -101,19 +96,7 @@ func TestSignerParity(t *testing.T) {
 			var closures []script.Closure
 			for _, f := range a.Functions {
 				for _, l := range f.Leaves {
-					var asm []string
-					for _, tok := range l.Asm {
-						if v.Legacy && strings.HasPrefix(tok, "<OPERATOR_KEY:") {
-							fn := strings.TrimSuffix(strings.TrimPrefix(tok, "<OPERATOR_KEY:"), ">")
-							if !slices.Contains(l.Asm, "OP_CHECKSEQUENCEVERIFY") && !slices.Contains(l.Asm, "<OPERATOR_KEY>") {
-								asm = append(asm, "<OPERATOR_KEY>", "OP_CHECKSIGVERIFY")
-							}
-							args["emu"+fn] = schnorr.SerializePubKey(arkade.ComputeArkadeScriptPublicKey(emu, arkade.ArkadeScriptHash(scripts[fn])))
-							tok = "<emu" + fn + ">"
-						}
-						asm = append(asm, tok)
-					}
-					b, e := encodeScriptAsm(asm, args, cfg, scripts)
+					b, e := encodeScriptAsm(l.Asm, args, cfg, scripts)
 					check(e)
 					want := v.Leaves[len(closures)]
 					if l.Name != want.Name || hex.EncodeToString(b) != want.Script {
@@ -145,7 +128,7 @@ func TestSignerParity(t *testing.T) {
 	ctx := context.Background()
 	svc := app.New([]*domain.SignerKey{domain.NewSignerKey(privKeyFromByte(1), 0, true)}, emulator.New(arkade.DefaultComputeLimits()))
 	for _, v := range data.Vectors {
-		t.Run(v.Name+mode(v.Legacy), func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			check := func(e error) {
 				t.Helper()
 				if e != nil {
@@ -171,9 +154,6 @@ func TestSignerParity(t *testing.T) {
 				}
 			}
 			t.Log("matched sighashes", len(v.Hashes))
-			if v.Legacy {
-				return
-			}
 			if v.Cp != "" {
 				cp, e := psbt.NewFromRawBytes(strings.NewReader(v.Cp), true)
 				check(e)
@@ -263,10 +243,4 @@ func TestSignerParity(t *testing.T) {
 			check(intent.Verify(encoded, canonical, keys[:1]))
 		})
 	}
-}
-func mode(legacy bool) string {
-	if legacy {
-		return "-legacy"
-	}
-	return "-native"
 }

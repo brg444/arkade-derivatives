@@ -34,7 +34,7 @@ function makeApprovalFixture(network: "regtest" | "bitcoin" = "regtest") {
   const hrp = network === "bitcoin" ? "ark" : "tark";
   const operatorKey = keyOf(1);
   const exitDelay = 2048n;
-  const operator = { operatorKey, singleOperatorKey: true, hrp, exitDelay };
+  const operator = { operatorKey, hrp, exitDelay };
   const oraclePk = keyOf(2);
   const oracleBPk = keyOf(3);
   const oracleCPk = keyOf(4);
@@ -365,11 +365,6 @@ test("independent native funding approval rejects structural-only audits, altere
       name: "third-party payout script disabled for direct native approval",
       input: { ...fx.baseInput, expectedPayoutPkScriptHex: bytesToHex(attackerScript) },
       code: "third_party_payout_disabled",
-    },
-    {
-      name: "legacy two-key operator rejected for native series",
-      input: { ...fx.baseInput, operator: { ...fx.baseInput.operator, singleOperatorKey: false } },
-      code: "native_operator_required",
     },
   ];
 

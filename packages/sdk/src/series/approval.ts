@@ -100,12 +100,6 @@ export type NativeLoanFundingApproval = {
 export function verifyNativeLoanFundingApproval(
   input: NativeLoanFundingApprovalInput,
 ): NativeLoanFundingApproval {
-  if (input.operator.singleOperatorKey === false) {
-    throw new VerificationError(
-      "native_operator_required",
-      "native series approval requires singleOperatorKey=true native arkd binding",
-    );
-  }
   if (input.wireQuote.payout_rail !== "btc") {
     throw new VerificationError(
       "pilot_rail_disabled",
@@ -128,7 +122,7 @@ export function verifyNativeLoanFundingApproval(
   const series = verifySeriesDescriptor({
     wire: input.wireSeries,
     expectedNetwork: input.expectedNetwork,
-    operator: { ...input.operator, singleOperatorKey: true },
+    operator: input.operator,
     pins: input.pins,
     expectedGenesisTxid: input.expectedGenesisTxid,
     requireExplicitProgramVersion: true,
@@ -173,7 +167,7 @@ export function verifyNativeLoanFundingApproval(
     expectedExitDelay: input.expectedExitDelay,
     userPkHex: input.userPkHex,
     userPayoutKeyHex: input.userPayoutKeyHex,
-    operator: { ...input.operator, singleOperatorKey: true },
+    operator: input.operator,
     nowSec: input.nowSec,
     requireExplicitProgramVersion: true,
   });

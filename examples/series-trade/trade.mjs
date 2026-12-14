@@ -50,7 +50,7 @@ const checkpoint = CSVMultisigTapscript.decode(hexToBytes(info.checkpointTapscri
 const operatorKey = xOnly(hexToBytes(info.signerPubkey));
 const hrp = networks[network].hrp;
 const exitDelay = BigInt(info.unilateralExitDelay);
-const binding = { operatorKey, hrp, exitDelay, singleOperatorKey: true };
+const binding = { operatorKey, hrp, exitDelay };
 const now = () => Math.floor(Date.now() / 1000);
 
 async function wallet(label) {

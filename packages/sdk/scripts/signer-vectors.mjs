@@ -26,10 +26,9 @@ import {
   signReboardProof,
 } from "../dist/index.js";
 
-function treeBaseline({ name, legacy, pk, leaves }) {
+function treeBaseline({ name, pk, leaves }) {
   return {
     name,
-    legacy,
     pk,
     leafCommitment: createHash("sha256").update(JSON.stringify(leaves)).digest("hex"),
   };
@@ -78,12 +77,8 @@ function testCheckpoint() {
 }
 const trees = [],
   vectors = [];
-for (const legacy of [false, true]) {
-  const operator = {
-    operatorKey: OP_KEY,
-    singleOperatorKey: !legacy,
-    ...(legacy ? { emulatorKey: Uint8Array.from([2, ...xOnlyFromByte(31)]) } : {}),
-  };
+{
+  const operator = { operatorKey: OP_KEY };
   const option = bindBilateralOption({
     ...operator,
     side: 1,
@@ -182,7 +177,6 @@ for (const legacy of [false, true]) {
       };
     });
     trees.push({
-      legacy,
       name: t.program.name,
       pk: bytesToHex(t.pkScript),
       leaves,
@@ -234,8 +228,7 @@ for (const legacy of [false, true]) {
         ? coin(t, 330n, [{ assetId: series.assetIds.controlAssetId, amount: 1n }])
         : coin(t, name === "order" ? 100000n : 5000000n),
     }));
-    const modes =
-      !legacy && ["vault-A", "mint", "mint-batch", "batch"].includes(name) ? [0n, 1000n, 5000n] : [0n];
+    const modes = ["vault-A", "mint", "mint-batch", "batch"].includes(name) ? [0n, 1000n, 5000n] : [0n];
     for (const funding of modes) {
       const feeIdentity = SingleKey.fromHex(bytesToHex(privFromByte(41)));
       const feeVtxo = new DefaultVtxo.Script({
@@ -276,7 +269,6 @@ for (const legacy of [false, true]) {
         }
         vectors.push({
           name: (funding ? "fee-" + funding + "-" : "") + name + "-" + message.type,
-          legacy,
           tx: b64(proofTx),
           message: JSON.stringify(message),
           hashes: legs.map((_, i) => bytesToHex(calcArkadeProofSighash({ proofTx, inputIndex: i + 1 }))),
@@ -317,7 +309,6 @@ for (const legacy of [false, true]) {
   });
   vectors.push({
     name: "close",
-    legacy,
     tx: b64(closed.arkTx),
     cp: b64(closed.checkpoints[0]),
     scripts: option.vaultScript.scripts.map((x) => bytesToHex(x)),

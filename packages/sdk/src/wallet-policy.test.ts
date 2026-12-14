@@ -4,27 +4,22 @@ import test from "node:test";
 import { DefaultVtxo } from "@arkade-os/sdk";
 
 import {
-  bindBilateralOption,
   bindOrderIntent,
   bindSeries,
   bindSeriesOpenIntent,
-  buildOptionIntentCancel,
   buildSeriesTokenBurn,
   bytesToHex,
   CARRIER_SATS,
   formatSeriesSymbol,
   seriesId,
-  submitEmulatorOffchain,
   VerificationError,
   verifyOrderQuote,
   verifySeriesDescriptor,
   verifySeriesOpenQuote,
 } from "./index.js";
 import {
-  xOnlyFromByte,
   p2trFromKey,
   OP_KEY,
-  WRITER_KEY,
   HOLDER_KEY,
   ORACLE_A_KEY,
   ORACLE_B_KEY,
@@ -266,68 +261,4 @@ test("wallet checks LTV, recovery delay, and loan eligibility", () => {
     checkpoint: cp,
   });
   assert.equal(dustBurn.arkTx.getOutput(0).amount, CARRIER_SATS);
-});
-
-test("legacy signing preserves both keys", async () => {
-  const cp = testCheckpoint();
-  // legacy singleOperatorKey: false mode compiles distinct script & drives submitEmulatorOffchain
-  const emuPub = Uint8Array.from([0x02, ...xOnlyFromByte(0x1f)]);
-  const legacyOpt = bindBilateralOption({
-    operatorKey: OP_KEY,
-    singleOperatorKey: false,
-    emulatorKey: emuPub,
-    side: 1,
-    kind: 0,
-    strike: 5_000_000n,
-    limit: 0n,
-    collateral: 5_000_000n,
-    premium: 500_000n,
-    expiry: EXPIRY,
-    deadline: DEADLINE,
-    writerPk: WRITER_KEY,
-    holderPk: HOLDER_KEY,
-    oraclePk: ORACLE_A_KEY,
-    oracleBPk: ORACLE_B_KEY,
-    oracleCPk: ORACLE_C_KEY,
-    backupPk: BACKUP_A_KEY,
-  });
-  const nativeOpt = bindBilateralOption({
-    operatorKey: OP_KEY,
-    singleOperatorKey: true,
-    side: 1,
-    kind: 0,
-    strike: 5_000_000n,
-    limit: 0n,
-    collateral: 5_000_000n,
-    premium: 500_000n,
-    expiry: EXPIRY,
-    deadline: DEADLINE,
-    writerPk: WRITER_KEY,
-    holderPk: HOLDER_KEY,
-    oraclePk: ORACLE_A_KEY,
-    oracleBPk: ORACLE_B_KEY,
-    oracleCPk: ORACLE_C_KEY,
-    backupPk: BACKUP_A_KEY,
-  });
-  assert.notEqual(bytesToHex(legacyOpt.intentPkScript), bytesToHex(nativeOpt.intentPkScript));
-  const legacyCancel = buildOptionIntentCancel({
-    option: legacyOpt,
-    intentCoin: {
-      txid: "aa".repeat(32),
-      vout: 0,
-      value: 500_000n,
-      prevTx: dummyPrevTx(legacyOpt.intentPkScript, 500_000n),
-    },
-    auto: false,
-    checkpoint: cp,
-  });
-  let sawCheckpoints = 0;
-  const emuRes = await submitEmulatorOffchain(legacyCancel, {
-    submitTx: async (arkTxB64: string, cps: string[]) => {
-      sawCheckpoints = cps.length;
-      return { signedArkTx: arkTxB64, signedCheckpointTxs: cps };
-    },
-  });
-  assert.equal(emuRes.txid, legacyCancel.arkTx.id);
-  assert.equal(sawCheckpoints, 1);
 });
