@@ -54,7 +54,7 @@ export type NativeLoanFundingApprovalInput = {
   minOpeningLtv?: number;
   userPkHex: string;
   userPayoutKeyHex?: string;
-  /** Wallet's own direct Bitcoin payout script (P2TR); Satora/third-party scripts are blocked in the native pilot. */
+  /** Wallet's own direct Bitcoin payout script (P2TR); third-party payout scripts are refused here. */
   expectedPayoutPkScriptHex: string;
   /** Wallet's own Bitcoin change script (P2TR). */
   allowedChangePkScriptHex: string;
@@ -63,12 +63,8 @@ export type NativeLoanFundingApprovalInput = {
   /** Minimum additional coin runway (seconds) required beyond `quote.deadline`. */
   minFundingCoinRunwaySec?: number;
   nowSec: number;
-  /** Untested USD rail stays disabled on the native pilot unless explicitly qualified later. */
+  /** Untested USD rail stays disabled until explicitly qualified. */
   allowUsdRail?: false;
-  /** Untested Satora VHTLC bridge stays disabled on the native pilot unless explicitly qualified later. */
-  allowSatoraSwap?: false;
-  /** Optional external swap identifier — rejected when Satora is disabled. */
-  satoraSwapId?: string;
   payload: UnsignedFundingPayload;
 };
 
@@ -94,7 +90,7 @@ export type NativeLoanFundingApproval = {
  *
  * Enforces:
  * - Native single-operator-key mode and explicit `program_version: "series_native_v1"`
- * - Direct Bitcoin payout only (USD rail and Satora swaps disabled for the pilot)
+ * - Direct Bitcoin payout to the wallet's own script only (USD rail and third-party scripts disabled)
  * - Locally re-derived series descriptor (7-key pins on mainnet) and live `verifySeriesLive` evidence (`!structuralOnly`)
  * - Locally re-derived `SeriesOpenIntent` quote against user limits, spot price, exit delay, and deadlines
  * - Full payload inspection: version 3, pure-BTC wallet-owned inputs with sufficient expiry runway,
@@ -113,13 +109,7 @@ export function verifyNativeLoanFundingApproval(
   if (input.wireQuote.payout_rail !== "btc") {
     throw new VerificationError(
       "pilot_rail_disabled",
-      `payout_rail "${input.wireQuote.payout_rail}" is disabled for the native direct-Bitcoin pilot`,
-    );
-  }
-  if (input.satoraSwapId) {
-    throw new VerificationError(
-      "pilot_satora_disabled",
-      "Satora swap path is disabled for the native direct-Bitcoin pilot",
+      `payout_rail "${input.wireQuote.payout_rail}" is disabled for direct-Bitcoin native approval`,
     );
   }
 
@@ -130,8 +120,8 @@ export function verifyNativeLoanFundingApproval(
   }
   if (expectedPayoutHex !== allowedChangeHex) {
     throw new VerificationError(
-      "pilot_satora_disabled",
-      "native pilot requires direct payout to the wallet's own script (third-party / Satora scripts disabled)",
+      "third_party_payout_disabled",
+      "direct native approval requires payout to the wallet's own script",
     );
   }
 

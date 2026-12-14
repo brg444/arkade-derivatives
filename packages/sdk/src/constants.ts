@@ -4,11 +4,8 @@ import { asset, ASSET_CARRIER_SATS } from "@arkade-os/sdk";
 export const CARRIER_SATS = BigInt(ASSET_CARRIER_SATS);
 
 /** Canonical Arkade / DIA protocol timing & grid constants. */
-export const LEGACY_V1_PROGRAM_VERSION = "ncl_v1" as const;
 export const NATIVE_SERIES_PROGRAM_VERSION = "series_native_v1" as const;
-export type SeriesProgramVersion =
-  | typeof LEGACY_V1_PROGRAM_VERSION
-  | typeof NATIVE_SERIES_PROGRAM_VERSION;
+export type SeriesProgramVersion = typeof NATIVE_SERIES_PROGRAM_VERSION;
 
 export const EXPIRY_GRID_S = 300;
 export const FIX_GRID_S = 300n;
@@ -79,10 +76,5 @@ export function hrpForNetwork(network: string): string {
   return isMainnetNetwork(network) ? "ark" : "tark";
 }
 
-/** Satora Arkade-to-USDC VHTLC safety bounds (M-3 / M-4 invariants). */
-export const SATORA_MAX_FUNDING_WINDOW_S = 10 * 60;
-export const SATORA_MAX_VHTLC_REFUND_LOCKTIME_S = 7 * 86_400;
-export const SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S = 5 * 60;
-export const SATORA_MIN_COIN_EXPIRY_MARGIN_S = 30 * 60;
 export const DEFAULT_SPOT_TOLERANCE_BPS = 200;
 export const MIN_OPENING_LTV = 0.05;

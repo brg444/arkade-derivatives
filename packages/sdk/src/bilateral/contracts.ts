@@ -39,7 +39,7 @@ export type BilateralOptionTerms = OperatorBindingOpts & {
   intentPremium?: bigint;
   /** OptionIntent funding mode (`0` standard default; `1` collateral-funded advance on side 1). */
   fundingMode?: FundingMode;
-  /** Optional OptionIntent payout script (`5120<32B>`), e.g. Satora VHTLC; defaults to user script. */
+  /** Optional OptionIntent payout script (`5120<32B>`), e.g. an external swap VHTLC; defaults to user script. */
   payoutPkScript?: Uint8Array;
   /** Exact satoshi payout to `payoutPkScript` on OptionIntent fill (`0n` or `> DUST_SATS`). */
   payoutAmount?: bigint;

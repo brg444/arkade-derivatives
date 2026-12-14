@@ -16,7 +16,6 @@ import {
   seriesId,
   submitEmulatorOffchain,
   VerificationError,
-  verifyFilledSatoraPayoutCoin,
   verifyOrderQuote,
   verifySeriesDescriptor,
   verifySeriesOpenQuote,
@@ -43,7 +42,7 @@ import {
   testCheckpoint,
 } from "./test-fixtures.js";
 
-test("wallet checks LTV, recovery delay, Satora expiry and loan eligibility", () => {
+test("wallet checks LTV, recovery delay, and loan eligibility", () => {
   const cp = testCheckpoint();
   const nowSec = 1_750_000_000;
   const deadline = nowSec + 120;
@@ -184,35 +183,6 @@ test("wallet checks LTV, recovery delay, Satora expiry and loan eligibility", ()
     (err) => err instanceof VerificationError && err.code === "exit_delay_mismatch",
   );
 
-  // post-fill Satora VHTLC expiry verification rejects short actual expiry and accepts covered expiry
-  assert.throws(
-    () =>
-      verifyFilledSatoraPayoutCoin({
-        payoutCoin: {
-          pkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
-          valueSats: 2_000_000n,
-          expiresAtSec: nowSec + 4_000,
-        },
-        expectedVhtlcPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
-        expectedPayoutSats: 2_000_000n,
-        vhtlcRefundLocktimeSec: nowSec + 3_600,
-      }),
-    (err) => err instanceof VerificationError && err.code === "satora_filled_coin_expiry_short",
-  );
-  assert.equal(
-    verifyFilledSatoraPayoutCoin({
-      payoutCoin: {
-        pkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
-        valueSats: 2_000_000n,
-        expiresAtSec: nowSec + 7_200,
-      },
-      expectedVhtlcPkScriptHex: bytesToHex(p2trFromKey(PAYOUT_KEY)),
-      expectedPayoutSats: 2_000_000n,
-      vhtlcRefundLocktimeSec: nowSec + 3_600,
-    }).requiredCoinExpirySec,
-    nowSec + 5_400,
-  );
-
   // verifySeriesOpenQuote refuses kind=1 put series
   assert.throws(
     () =>
@@ -300,7 +270,7 @@ test("wallet checks LTV, recovery delay, Satora expiry and loan eligibility", ()
 
 test("legacy signing preserves both keys", async () => {
   const cp = testCheckpoint();
-  // L5: legacy singleOperatorKey: false mode compiles distinct script & drives submitEmulatorOffchain
+  // legacy singleOperatorKey: false mode compiles distinct script & drives submitEmulatorOffchain
   const emuPub = Uint8Array.from([0x02, ...xOnlyFromByte(0x1f)]);
   const legacyOpt = bindBilateralOption({
     operatorKey: OP_KEY,

@@ -591,7 +591,7 @@ export function seriesVaultRemainderTopUpSats(lockedSats: bigint, payoutSats: bi
  * Build atomic early exit `SeriesExitIntent.finalize()` supporting cashless settle and USD early repayment.
  * Always returns 100% of `intentCoin.value` (`btcOutSats + lockedSats`) to `userPkScript`.
  *
- * Integration safety (A15): `SeriesExitIntent` is asset-agnostic and forwards ALL assets sitting on
+ * Integration safety: `SeriesExitIntent` is asset-agnostic and forwards ALL assets sitting on
  * `intentCoin` to `mmTokenPkScript`. Wallets MUST fund `SeriesExitIntent` from a dedicated VTXO
  * carrying only the exact exit tokens, and market makers SHOULD pass `expectedAssets` so fills fail
  * closed if `intentCoin.assets` diverges in asset IDs or quantities.

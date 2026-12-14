@@ -7,7 +7,6 @@ import {
   SATS_PER_BTC,
   type SeriesKind,
 } from "@arkade-os/derivatives-pricing";
-import { ArkAddress } from "@arkade-os/sdk";
 
 import {
   DEFAULT_EXIT_DELAY_S,
@@ -17,10 +16,6 @@ import {
   MAX_INTENT_DEADLINE_S,
   MIN_EMERGENCY_DELAY_S,
   NATIVE_SERIES_PROGRAM_VERSION,
-  SATORA_MAX_FUNDING_WINDOW_S,
-  SATORA_MAX_VHTLC_REFUND_LOCKTIME_S,
-  SATORA_MIN_COIN_EXPIRY_MARGIN_S,
-  SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S,
 } from "../constants.js";
 import { bytesToHex, hexToBytes, parseXOnlyPubkey } from "../hex.js";
 import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
@@ -125,6 +120,40 @@ function assertNativeProgramVersion(raw: string | undefined, required: boolean):
       `expected program_version "${NATIVE_SERIES_PROGRAM_VERSION}", got "${String(raw)}"`,
     );
   }
+}
+
+function verifyIntentTimingAndExitDelay(input: {
+  validUntil: number;
+  deadline?: number;
+  exitDelay?: number;
+  expectedExitDelay?: bigint;
+  nowSec: number;
+  label: string;
+}): { deadline: number; exitDelay: bigint } {
+  if (!Number.isSafeInteger(input.validUntil) || input.validUntil <= input.nowSec) {
+    throw new VerificationError(
+      "quote_expired",
+      `${input.label} valid_until ${input.validUntil} is not in the future (now=${input.nowSec})`,
+    );
+  }
+  const deadline = input.deadline ?? input.validUntil;
+  if (
+    !Number.isSafeInteger(deadline)
+    || deadline <= input.nowSec
+    || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
+  ) {
+    throw new VerificationError("invalid_deadline", `${input.label} deadline ${deadline} outside (now, now + 10m]`);
+  }
+  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
+  if (input.exitDelay !== undefined) {
+    if (!Number.isSafeInteger(input.exitDelay) || input.exitDelay <= 0 || BigInt(input.exitDelay) !== expectedExitDelay) {
+      throw new VerificationError(
+        "exit_delay_mismatch",
+        `desk exit_delay (${input.exitDelay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
+      );
+    }
+  }
+  return { deadline, exitDelay: expectedExitDelay };
 }
 
 export function verifySeriesDescriptor(input: {
@@ -471,34 +500,20 @@ export function verifySeriesOpenQuote(input: {
     }
   }
 
-  if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
-    throw new VerificationError("quote_expired", `quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
-  }
-  const deadline = wire.deadline ?? wire.valid_until;
-  if (
-    !Number.isSafeInteger(deadline)
-    || deadline <= input.nowSec
-    || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
-  ) {
-    throw new VerificationError("invalid_deadline", `intent deadline ${deadline} outside (now, now + 10m]`);
-  }
+  const { deadline, exitDelay } = verifyIntentTimingAndExitDelay({
+    validUntil: wire.valid_until,
+    deadline: wire.deadline,
+    exitDelay: wire.exit_delay,
+    expectedExitDelay: input.expectedExitDelay,
+    nowSec: input.nowSec,
+    label: "quote",
+  });
   if (input.nowSec >= Number(series.expiry) || deadline >= Number(series.expiry)) {
     throw new VerificationError(
       "series_expired",
       `cannot open expired or expiring series (now=${input.nowSec}, deadline=${deadline}, expiry=${series.expiry})`,
     );
   }
-
-  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
-  if (wire.exit_delay !== undefined) {
-    if (!Number.isSafeInteger(wire.exit_delay) || wire.exit_delay <= 0 || BigInt(wire.exit_delay) !== expectedExitDelay) {
-      throw new VerificationError(
-        "exit_delay_mismatch",
-        `desk exit_delay (${wire.exit_delay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
-      );
-    }
-  }
-  const exitDelay = expectedExitDelay;
   const minCoinExpiry =
     typeof wire.min_coin_expiry === "number" && Number.isSafeInteger(wire.min_coin_expiry) && wire.min_coin_expiry > 0
       ? wire.min_coin_expiry
@@ -565,8 +580,6 @@ export function verifySeriesOpenQuote(input: {
 
   const repaymentAmountCents = nclRepaymentCents(series.strike1, btcNotionalSats);
   const capAmountCents = nclCapCents(series.strike2, btcNotionalSats);
-  // Phase-2 P6 fix: use exact remaining seconds (guaranteed > 0 by `series_expired` above) so verified APR
-  // matches `quoteSeriesOpen` and `computeNclLoanTerms` identically across all tenors including < 1 hour.
   const remainingSeconds = Number(series.expiry) - input.nowSec;
   const verifiedSimpleApr = loanAmountCents > 0n && remainingSeconds > 0
     ? Math.max(
@@ -731,27 +744,14 @@ export function verifySeriesExitQuote(input: {
     usdAssetId = pinnedAsset;
   }
 
-  if (!Number.isSafeInteger(wire.valid_until) || wire.valid_until <= input.nowSec) {
-    throw new VerificationError("quote_expired", `exit quote valid_until ${wire.valid_until} is not in the future (now=${input.nowSec})`);
-  }
-  const deadline = wire.deadline ?? wire.valid_until;
-  if (
-    !Number.isSafeInteger(deadline)
-    || deadline <= input.nowSec
-    || deadline > input.nowSec + MAX_INTENT_DEADLINE_S
-  ) {
-    throw new VerificationError("invalid_deadline", `exit intent deadline ${deadline} outside (now, now + 10m]`);
-  }
-  const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
-  if (wire.exit_delay !== undefined) {
-    if (!Number.isSafeInteger(wire.exit_delay) || wire.exit_delay <= 0 || BigInt(wire.exit_delay) !== expectedExitDelay) {
-      throw new VerificationError(
-        "exit_delay_mismatch",
-        `desk exit_delay (${wire.exit_delay}) does not match expected unilateralExitDelay (${expectedExitDelay})`,
-      );
-    }
-  }
-  const exitDelay = expectedExitDelay;
+  const { deadline, exitDelay } = verifyIntentTimingAndExitDelay({
+    validUntil: wire.valid_until,
+    deadline: wire.deadline,
+    exitDelay: wire.exit_delay,
+    expectedExitDelay: input.expectedExitDelay,
+    nowSec: input.nowSec,
+    label: "exit quote",
+  });
   const bound = bindSeriesExitIntent({
     ...input.operator,
     hrp: input.operator.hrp ?? hrpForNetwork(series.network),
@@ -790,139 +790,4 @@ export function verifySeriesExitQuote(input: {
     exitDelay,
     script: bound.script,
   };
-}
-
-export type FundingCoinSummary = {
-  valueSats: bigint;
-  expiresAtSec?: number;
-};
-
-/**
- * Verify Satora VHTLC safety bounds before funding a Rail A open intent chained into an Arkade-to-USDC swap.
- */
-export function verifySeriesSatoraSwapBinding(input: {
-  quote: VerifiedSeriesOpenQuote;
-  vhtlcAddress: string;
-  createdFundSats: bigint;
-  swapMinSats: bigint;
-  swapMaxSats: bigint;
-  vhtlcRefundLocktimeSec: number;
-  evmRefundLocktimeSec?: number;
-  /** When true, rejects omitted `evmRefundLocktimeSec` on cross-chain EVM swaps. */
-  requireEvmRefundLocktime?: boolean;
-  swapCreatedAtSec: number;
-  fundingCoins: readonly FundingCoinSummary[];
-  nowSec: number;
-}): { requiredCoinExpirySec: number } {
-  const { quote } = input;
-  if (quote.payoutRail !== "btc") {
-    throw new VerificationError("satora_requires_btc_rail", "Satora VHTLC leg requires Rail A (btc) payout");
-  }
-  if (input.swapMaxSats > 0n && quote.payoutAmount > input.swapMaxSats) {
-    throw new VerificationError("satora_above_max", "loan payout exceeds Satora per-swap maximum");
-  }
-  if (input.swapMinSats > 0n && quote.payoutAmount < input.swapMinSats) {
-    throw new VerificationError("satora_below_min", "loan payout is below Satora per-swap minimum");
-  }
-  if (input.createdFundSats !== quote.payoutAmount) {
-    throw new VerificationError("satora_fund_mismatch", "Satora VHTLC fundSats != quote payoutAmount");
-  }
-  let vhtlcPkScriptHex: string;
-  try {
-    vhtlcPkScriptHex = bytesToHex(ArkAddress.decode(input.vhtlcAddress).pkScript).toLowerCase();
-  } catch {
-    throw new VerificationError("satora_invalid_vhtlc", "invalid Satora VHTLC Arkade address");
-  }
-  if (quote.payoutPkScriptHex.toLowerCase() !== vhtlcPkScriptHex) {
-    throw new VerificationError("payout_script_mismatch", "quote payout_pk_script does not match Satora VHTLC");
-  }
-  if (!Number.isSafeInteger(input.swapCreatedAtSec) || input.swapCreatedAtSec <= 0) {
-    throw new VerificationError("satora_invalid_created_at", "invalid Satora swap creation timestamp");
-  }
-  if (quote.deadline > input.swapCreatedAtSec + SATORA_MAX_FUNDING_WINDOW_S) {
-    throw new VerificationError("satora_funding_window", "open intent deadline exceeds Satora funding window");
-  }
-  if (
-    !Number.isSafeInteger(input.vhtlcRefundLocktimeSec)
-    || input.vhtlcRefundLocktimeSec - input.nowSec > SATORA_MAX_VHTLC_REFUND_LOCKTIME_S
-  ) {
-    throw new VerificationError("satora_locktime_too_long", "Satora VHTLC refund locktime exceeds 7-day maximum");
-  }
-  if (quote.deadline + SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S >= input.vhtlcRefundLocktimeSec) {
-    throw new VerificationError("satora_locktime_short", "Satora VHTLC refund locktime does not safely outlast intent deadline");
-  }
-  if (input.requireEvmRefundLocktime && input.evmRefundLocktimeSec === undefined) {
-    throw new VerificationError("satora_evm_locktime_required", "cross-chain Satora swap requires evmRefundLocktimeSec");
-  }
-  if (input.evmRefundLocktimeSec !== undefined && input.vhtlcRefundLocktimeSec <= input.evmRefundLocktimeSec) {
-    throw new VerificationError("satora_evm_locktime", "Satora VHTLC refund locktime must exceed EVM HTLC refund locktime");
-  }
-  const requiredCoinExpirySec = input.vhtlcRefundLocktimeSec + SATORA_MIN_COIN_EXPIRY_MARGIN_S;
-  if ((quote.minCoinExpiry ?? 0) < requiredCoinExpirySec) {
-    throw new VerificationError("min_coin_expiry_short", "quote min_coin_expiry does not cover Satora VHTLC refund + margin");
-  }
-  if (!input.fundingCoins || input.fundingCoins.length === 0) {
-    throw new VerificationError("funding_coins_required", "Satora USD payout requires explicit funding coins with known expiry");
-  }
-  let fundingTotal = 0n;
-  for (const coin of input.fundingCoins) {
-    if (coin.expiresAtSec === undefined || !Number.isFinite(coin.expiresAtSec)) {
-      throw new VerificationError("funding_coin_missing_expiry", "wallet funding coin is missing expiresAtSec");
-    }
-    if (coin.expiresAtSec < requiredCoinExpirySec) {
-      throw new VerificationError("funding_coin_expires_early", "wallet funding coin expires before Satora refund + margin");
-    }
-    fundingTotal += coin.valueSats;
-  }
-  if (fundingTotal < quote.requiredFundingSats) {
-    throw new VerificationError(
-      "funding_coins_short",
-      `funding coins total ${fundingTotal} < required ${quote.requiredFundingSats} (collateral + carrier)`,
-    );
-  }
-  return { requiredCoinExpirySec };
-}
-
-/**
- * Post-fill Satora payout VTXO verification.
- *
- * Pre-fill `min_coin_expiry` is an advisory desk promise because the filled VHTLC VTXO inherits the
- * earliest batch expiry across ALL inputs of the atomic open tx (including MM coins and the mint
- * lane). Callers MUST inspect the actual filled VHTLC VTXO from the Arkade indexer and run this
- * verifier before releasing or relying on the Satora leg.
- */
-export function verifyFilledSatoraPayoutCoin(input: {
-  payoutCoin: {
-    pkScriptHex: string;
-    valueSats: bigint;
-    expiresAtSec?: number;
-  };
-  expectedVhtlcPkScriptHex: string;
-  expectedPayoutSats: bigint;
-  vhtlcRefundLocktimeSec: number;
-  minSafetyMarginSec?: number;
-}): { requiredCoinExpirySec: number } {
-  const expectedScript = input.expectedVhtlcPkScriptHex.trim().toLowerCase();
-  if (input.payoutCoin.pkScriptHex.trim().toLowerCase() !== expectedScript) {
-    throw new VerificationError("satora_filled_script_mismatch", "filled payout VTXO script does not match Satora VHTLC");
-  }
-  if (input.payoutCoin.valueSats !== input.expectedPayoutSats) {
-    throw new VerificationError(
-      "satora_filled_value_mismatch",
-      `filled payout VTXO value ${input.payoutCoin.valueSats} != expected ${input.expectedPayoutSats}`,
-    );
-  }
-  const margin = input.minSafetyMarginSec ?? SATORA_MIN_COIN_EXPIRY_MARGIN_S;
-  const requiredCoinExpirySec = input.vhtlcRefundLocktimeSec + margin;
-  if (
-    input.payoutCoin.expiresAtSec === undefined
-    || !Number.isFinite(input.payoutCoin.expiresAtSec)
-    || input.payoutCoin.expiresAtSec < requiredCoinExpirySec
-  ) {
-    throw new VerificationError(
-      "satora_filled_coin_expiry_short",
-      `filled VHTLC VTXO expires at ${input.payoutCoin.expiresAtSec ?? 0}, below required ${requiredCoinExpirySec}`,
-    );
-  }
-  return { requiredCoinExpirySec };
 }

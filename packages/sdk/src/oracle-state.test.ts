@@ -98,7 +98,7 @@ test("OracleStream verifies quorum digests and StatePacket binds bilateral signa
     true,
   );
 
-  // 2. StatePacket: canonical 64-byte codec, vault-bound bilateral signing (M5), canonical rejection (L4), and packet(34)
+  // 2. StatePacket: canonical 64-byte codec, vault-bound bilateral signing, canonical rejection, and packet(34)
   const vaultPkA = p2trFromKey(WRITER_KEY);
   const vaultPkB = p2trFromKey(HOLDER_KEY);
   const state = {

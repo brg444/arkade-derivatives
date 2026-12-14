@@ -362,14 +362,9 @@ test("independent native funding approval rejects structural-only audits, altere
       code: "pilot_rail_disabled",
     },
     {
-      name: "Satora swap path disabled on native pilot",
-      input: { ...fx.baseInput, satoraSwapId: "swap-123" },
-      code: "pilot_satora_disabled",
-    },
-    {
-      name: "third-party payout script disabled on native pilot",
+      name: "third-party payout script disabled for direct native approval",
       input: { ...fx.baseInput, expectedPayoutPkScriptHex: bytesToHex(attackerScript) },
-      code: "pilot_satora_disabled",
+      code: "third_party_payout_disabled",
     },
     {
       name: "legacy two-key operator rejected for native series",

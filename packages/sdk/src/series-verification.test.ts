@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ArkAddress } from "@arkade-os/sdk";
-
 import {
   bindSeries,
   bindSeriesExitIntent,
@@ -10,12 +8,12 @@ import {
   bytesToHex,
   CARRIER_SATS,
   formatSeriesSymbol,
+  NATIVE_SERIES_PROGRAM_VERSION,
   seriesId,
   VerificationError,
   verifySeriesDescriptor,
   verifySeriesExitQuote,
   verifySeriesOpenQuote,
-  verifySeriesSatoraSwapBinding,
 } from "./index.js";
 import {
   p2trFromKey,
@@ -35,7 +33,7 @@ import {
   EXPIRY,
 } from "./test-fixtures.js";
 
-test("wallet checks payout scripts, mainnet pins and Satora bindings", () => {
+test("wallet checks payout scripts, mainnet pins, explicit program version, and exits", () => {
   const nowSec = 1_750_000_000;
   const boundMainnet = bindSeries({
     operatorKey: OP_KEY,
@@ -271,21 +269,69 @@ test("wallet checks payout scripts, mainnet pins and Satora bindings", () => {
     (err) => err instanceof VerificationError && err.code === "payout_asset_mismatch",
   );
 
-  // Satora VHTLC binding enforces funding coins >= collateral + carrier AND expiry > refund + 30m
-  const vhtlcAddr = new ArkAddress(OP_KEY, PAYOUT_KEY, "ark").encode();
-  const satoraOk = verifySeriesSatoraSwapBinding({
-    quote: verifiedOpen,
-    vhtlcAddress: vhtlcAddr,
-    createdFundSats: 2_000_000n,
-    swapMinSats: 10_000n,
-    swapMaxSats: 10_000_000n,
-    vhtlcRefundLocktimeSec: nowSec + 3_600,
-    evmRefundLocktimeSec: nowSec + 1_800,
-    swapCreatedAtSec: nowSec,
-    fundingCoins: [{ valueSats: 4_400_000n + CARRIER_SATS, expiresAtSec: nowSec + 86_400 }],
-    nowSec,
-  });
-  assert.equal(satoraOk.requiredCoinExpirySec, nowSec + 3_600 + 1_800);
+  // Explicit program_version enforcement rejects missing, legacy, or unknown versions and mismatched scripts/keepers
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: wireSeries,
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "program_version_missing",
+  );
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: { ...wireSeries, program_version: "ncl_v1" },
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "program_version_mismatch",
+  );
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: { ...wireSeries, program_version: NATIVE_SERIES_PROGRAM_VERSION, vault_pk_script: evilPayoutHex },
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "vault_script_mismatch",
+  );
+  assert.throws(
+    () =>
+      verifySeriesDescriptor({
+        wire: { ...wireSeries, program_version: NATIVE_SERIES_PROGRAM_VERSION, mint_pk_script: evilPayoutHex },
+        expectedNetwork: "bitcoin",
+        operator: { operatorKey: OP_KEY },
+        pins: all7Pins,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "mint_script_mismatch",
+  );
+  assert.throws(
+    () =>
+      verifySeriesOpenQuote({
+        deskUrl: "https://desk.example",
+        wire: { ...baseRailAWire, program_version: "unknown_v99" },
+        series: verifiedSeries,
+        expectedLoanAmountCents: 100_000n,
+        expectedPayoutRail: "btc",
+        expectedPayoutPkScriptHex: userPayoutHex,
+        maxCollateralSats: 4_444_000n,
+        walletSpotCents: 5_000_000,
+        userPkHex: bytesToHex(HOLDER_KEY),
+        operator: { operatorKey: OP_KEY },
+        nowSec,
+        requireExplicitProgramVersion: true,
+      }),
+    (err) => err instanceof VerificationError && err.code === "program_version_mismatch",
+  );
 
   // Exit quote verifier validates usd_repay pinned asset and full Bitcoin return
   const boundExit = bindSeriesExitIntent({

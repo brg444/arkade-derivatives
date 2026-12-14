@@ -279,7 +279,7 @@ export type SeriesIndexer = {
  * End-to-end zero-trust verifier against `arkd`'s indexer: fetches genesis, placeholder burn,
  * bind txs, checkpoint parent links, and currently unspent `controlAsset` holders directly.
  *
- * Scope boundary (A14): confirms genesis sealing, placeholder burn, bind lineage, and point-in-time
+ * Scope boundary: confirms genesis sealing, placeholder burn, bind lineage, and point-in-time
  * `controlAsset` placement at `SeriesMint` (trusting indexer completeness). It does not independently
  * check `SeriesVault` Bitcoin balances against circulating supply (which still depend on active vault
  * renewal before batch expiry and intact 2-of-2 guardian custody).
