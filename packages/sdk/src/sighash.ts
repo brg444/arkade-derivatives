@@ -1,11 +1,10 @@
-import { Extension, Transaction, UnknownPacket, type ExtensionPacket } from "@arkade-os/sdk";
+import { EmulatorPacket, Extension, Transaction, type ExtensionPacket } from "@arkade-os/sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes } from "@noble/hashes/utils.js";
 import { CompactSize } from "@scure/btc-signer";
 
 import { bytesEqual, bytesToHex, reverseBytes } from "./hex.js";
 
-const EMULATOR_PACKET_TYPE = 0x01;
 const SIGHASH_DEFAULT = 0x00;
 const TAPLEAF_VERSION_BASE = 0xc0;
 const BLANK_CODESEP_POS = 0xffffffff;
@@ -15,12 +14,6 @@ const enc = new TextEncoder();
 const ARKADE_SIGHASH_TAG_HASH = sha256(enc.encode("ArkadeTapSighash"));
 const TAPLEAF_TAG_HASH = sha256(enc.encode("TapLeaf"));
 const CLOSE_REQ_DOMAIN = enc.encode("ARKADE-DERIV-CLOSE-REQ");
-
-function u16LE(n: number): Uint8Array {
-  const b = new Uint8Array(2);
-  new DataView(b.buffer).setUint16(0, n, true);
-  return b;
-}
 
 function u32LE(n: number): Uint8Array {
   const b = new Uint8Array(4);
@@ -45,51 +38,8 @@ function writeCompactSize(n: number): Uint8Array {
   return CompactSize.encode(BigInt(n));
 }
 
-function readCompactSize(data: Uint8Array, at: number): [number, number] | null {
-  if (at >= data.length) return null;
-  const first = data[at]!;
-  if (first < 0xfd) return [first, at + 1];
-  if (first === 0xfd) {
-    if (at + 3 > data.length) return null;
-    return [data[at + 1]! | (data[at + 2]! << 8), at + 3];
-  }
-  if (first === 0xfe) {
-    if (at + 5 > data.length) return null;
-    return [new DataView(data.buffer, data.byteOffset + at + 1, 4).getUint32(0, true), at + 5];
-  }
-  return null;
-}
-
 function taggedHash(tagHash: Uint8Array, msg: Uint8Array): Uint8Array {
   return sha256(concatBytes(tagHash, tagHash, msg));
-}
-
-function maskEmulatorPacketPayload(data: Uint8Array): Uint8Array | null {
-  const countRes = readCompactSize(data, 0);
-  if (!countRes) return null;
-  const [count, start] = countRes;
-  if (count === 0) return null;
-  const parts: Uint8Array[] = [writeCompactSize(count)];
-  let at = start;
-  for (let i = 0; i < count; i += 1) {
-    if (at + 2 > data.length) return null;
-    const vin = new DataView(data.buffer, data.byteOffset + at, 2).getUint16(0, true);
-    at += 2;
-    const sLenRes = readCompactSize(data, at);
-    if (!sLenRes) return null;
-    const [sLen, sStart] = sLenRes;
-    if (sLen === 0 || sStart + sLen > data.length) return null;
-    const script = data.subarray(sStart, sStart + sLen);
-    at = sStart + sLen;
-    const wLenRes = readCompactSize(data, at);
-    if (!wLenRes) return null;
-    const [wLen, wStart] = wLenRes;
-    if (wStart + wLen > data.length) return null;
-    at = wStart + wLen;
-    parts.push(u16LE(vin), writeCompactSize(script.length), script, new Uint8Array([0x00]));
-  }
-  if (at !== data.length) return null;
-  return concatBytes(...parts);
 }
 
 /**
@@ -107,11 +57,11 @@ export function maskExtensionOutputScript(script: Uint8Array): Uint8Array | null
   }
   let replaced = false;
   const packets: ExtensionPacket[] = ext.getPackets().map((pkt) => {
-    if (pkt.type() !== EMULATOR_PACKET_TYPE || replaced) return pkt;
-    const masked = maskEmulatorPacketPayload(pkt.serialize());
-    if (!masked) return pkt;
+    if (!(pkt instanceof EmulatorPacket) || replaced || pkt.entries.length === 0) return pkt;
     replaced = true;
-    return new UnknownPacket(EMULATOR_PACKET_TYPE, masked);
+    return EmulatorPacket.create(
+      pkt.entries.map(({ vin, script: arkScript }) => ({ vin, script: arkScript, witness: new Uint8Array(0) })),
+    );
   });
   if (!replaced) return null;
   return Extension.create(packets).txOut().script;

@@ -1,22 +1,20 @@
 import { UnknownPacket } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 
 import { bin2num, num2bin } from "../dia.js";
-import { xOnly } from "../hex.js";
+import { bytesEqual, xOnly } from "../hex.js";
 
 /**
  * Exact TypeScript mirror of `packages/contracts/ark/primitives/state_packet.ark`.
  * Encodes, strictly decodes, vault-binds, and bilaterally signs canonical 64-byte position
- * state packets (`packetType = 34`) for stateful Arkade margin/perp/rolling vaults.
- *
- * Audit M5, L4 & L6 fixes:
- *  - `decodePositionState` rejects negative slots, negative-zero (`0x80`), and any non-canonical
- *    8-byte script-num encoding via byte-for-byte re-encode equality.
- *  - `positionStateDigest` binds BOTH `marketId` AND the P2TR `vaultPkScript` (`version || program`),
- *    preventing cross-vault replay.
+ * state packets (`packetType = 34`) for stateful Arkade margin/perp/rolling vaults:
+ *  - `decodePositionState` rejects negative slots, negative-zero (`0x80`), and non-canonical
+ *    8-byte script-num encodings via byte-for-byte re-encode equality.
+ *  - `positionStateDigest` binds both `marketId` and the P2TR `vaultPkScript` (`version || program`).
  *  - `verifyPositionStateSigs` enforces `minSeq` and canonical decoding.
- *  - Indexers reading `packet(34)` MUST inspect only the FIRST extension `OP_RETURN` output
+ *  - Callers reading `packet(34)` MUST inspect only the first extension `OP_RETURN` output
  *    (matching `ark-lib` `NewExtensionFromTx`).
  */
 
@@ -43,24 +41,6 @@ export type PositionState = {
   collateral: bigint;
   maintBps: bigint;
 };
-
-function concatBytes(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
-}
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
 
 /** Extract `int2bytes(version, 1) || program` matching Arkade Script `int2bytes(vaultScript.version, 1) + vaultScript.program`. */
 function encodeVaultScriptBinding(vaultPkScript: Uint8Array): Uint8Array {

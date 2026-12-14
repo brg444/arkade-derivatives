@@ -72,16 +72,6 @@ export function p2trOutputKey(pkScriptHex: string): Uint8Array | undefined {
   return script.subarray(2);
 }
 
-/** Taproot output key for any canonical P2TR script paired with a 32/33-byte pubkey. */
-export function directPayoutKey(pubkeyHex: string, pkScriptHex: string): Uint8Array | undefined {
-  try {
-    xOnly(hexToBytes(pubkeyHex));
-  } catch {
-    return undefined;
-  }
-  return p2trOutputKey(pkScriptHex);
-}
-
 export function directPayout(key: Uint8Array): { tweakedPublicKey: Uint8Array; pkScript: Uint8Array } {
   const tweakedPublicKey = xOnly(key);
   const pkScript = new Uint8Array(34);

@@ -5,6 +5,7 @@ import {
   nclRepaymentCents,
   Q_MAX,
   SATS_PER_BTC,
+  SECONDS_PER_YEAR,
   type SeriesKind,
 } from "@arkade-os/derivatives-pricing";
 
@@ -17,6 +18,7 @@ import {
   MIN_EMERGENCY_DELAY_S,
   NATIVE_SERIES_PROGRAM_VERSION,
 } from "../constants.js";
+import { VerificationError } from "../errors.js";
 import { bytesToHex, hexToBytes, parseXOnlyPubkey } from "../hex.js";
 import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
 import {
@@ -31,14 +33,7 @@ const HEX64_RE = /^[0-9a-f]{64}$/;
 const ASSET_ID_RE = /^[0-9a-f]{68}$/;
 const P2TR_RE = /^5120[0-9a-f]{64}$/;
 
-export class VerificationError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "VerificationError";
-    this.code = code;
-  }
-}
+export { VerificationError };
 
 export type WireSeriesDescriptor = {
   program_version?: string;
@@ -585,7 +580,7 @@ export function verifySeriesOpenQuote(input: {
     ? Math.max(
         0,
         ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents))
-          * (31_536_000 / remainingSeconds),
+          * (SECONDS_PER_YEAR / remainingSeconds),
       )
     : 0;
 

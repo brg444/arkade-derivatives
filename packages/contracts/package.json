@@ -7,9 +7,9 @@
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
     },
-    "./artifacts/*": "./artifacts/*"
+    "./artifacts/*": "./dist/artifacts/*"
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark", "artifacts"],
+  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark"],
   "scripts": {
     "compile": "node scripts/compile.mjs",
     "check": "node scripts/compile.mjs --check",

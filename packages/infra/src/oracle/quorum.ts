@@ -6,6 +6,7 @@ import {
   DIA_PUBKEYS,
   diaKeyIndex,
   FIX_EXPIRY_LAG,
+  hexToBytes,
 } from "@arkade-os/derivatives-sdk";
 import { PRICE_MAX } from "@arkade-os/derivatives-pricing";
 
@@ -31,9 +32,7 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function hexBytes(value: unknown, size: number): Uint8Array | null {
   if (typeof value !== "string" || value.length !== size * 2 || !HEX.test(value)) return null;
-  const out = new Uint8Array(size);
-  for (let i = 0; i < size; i++) out[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
-  return out;
+  return hexToBytes(value);
 }
 
 function whole(value: unknown): bigint | null {

@@ -1,6 +1,7 @@
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 
 import { num2bin } from "../dia.js";
 import { xOnly } from "../hex.js";
@@ -14,16 +15,6 @@ import { xOnly } from "../hex.js";
 const enc = new TextEncoder();
 const MARK_DOMAIN = enc.encode("ARKADE-MARK");
 const FUND_DOMAIN = enc.encode("ARKADE-FUND");
-
-function concatBytes(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
-}
 
 /** 32-byte Keccak-256 DIA symbol hash (e.g. `symbolHash("BTC/USD")` or `symbolHash("ETH/USD")`). */
 export function symbolHash(symbol: string): Uint8Array {

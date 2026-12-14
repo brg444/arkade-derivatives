@@ -2,11 +2,11 @@ import { DUST_SATS } from "@arkade-os/derivatives-pricing";
 import { assertAllowedSighashTypes, Extension, P2A, type Transaction } from "@arkade-os/sdk";
 
 import { CARRIER_SATS, NATIVE_SERIES_PROGRAM_VERSION } from "../constants.js";
-import { bytesToHex, hexToBytes } from "../hex.js";
+import { VerificationError } from "../errors.js";
+import { bytesToHex } from "../hex.js";
 import type { OperatorBindingOpts } from "../native.js";
 import type { SeriesGenesisAuditResult } from "./audit.js";
 import {
-  VerificationError,
   verifySeriesDescriptor,
   verifySeriesOpenQuote,
   type SeriesKeyPins,
@@ -406,13 +406,4 @@ export function assertConnectSupportsSeriesApproval(probe: ConnectCapabilityProb
       `Connect cannot authorize asset-bearing series transactions; missing: ${missing.join("; ")}`,
     );
   }
-}
-
-/** Convenience helper converting canonical P2TR script hex to bytes when callers assemble approval payloads. */
-export function parseP2trScriptHex(hex: string): Uint8Array {
-  const clean = hex.trim().toLowerCase();
-  if (!P2TR_RE.test(clean)) {
-    throw new VerificationError("invalid_p2tr_script", `expected canonical 34-byte P2TR script hex, got ${hex}`);
-  }
-  return hexToBytes(clean);
 }

@@ -7,14 +7,39 @@ import seriesMintArtifact from "../artifacts/series_mint.artifact.json" with { t
 import seriesOpenIntentArtifact from "../artifacts/series_open_intent.artifact.json" with { type: "json" };
 import seriesVaultArtifact from "../artifacts/series_vault.artifact.json" with { type: "json" };
 
-export const OPTION_INTENT_ARTIFACT = optionIntentArtifact;
-export const OPTION_VAULT_ARTIFACT = optionVaultArtifact;
-export const ORDER_INTENT_ARTIFACT = orderIntentArtifact;
-export const SERIES_EXIT_INTENT_ARTIFACT = seriesExitIntentArtifact;
-export const SERIES_GENESIS_VAULT_ARTIFACT = seriesGenesisVaultArtifact;
-export const SERIES_MINT_ARTIFACT = seriesMintArtifact;
-export const SERIES_OPEN_INTENT_ARTIFACT = seriesOpenIntentArtifact;
-export const SERIES_VAULT_ARTIFACT = seriesVaultArtifact;
+export type CompilerArtifactParam = { name: string; type: string };
+export type CompilerArtifactLeaf = {
+  name: string;
+  asm: string[];
+  inputs?: CompilerArtifactParam[];
+  signers?: unknown[];
+};
+export type CompilerArtifactFunction = {
+  name: string;
+  arkade?: { asm: string[]; inputs: CompilerArtifactParam[] };
+  leaves: CompilerArtifactLeaf[];
+};
+export type CompilerArtifact = {
+  formatVersion: number;
+  contractName: string;
+  constructorInputs: CompilerArtifactParam[];
+  structs?: Record<string, unknown>;
+  functions: CompilerArtifactFunction[];
+  contracts?: Record<string, unknown>;
+  codeHash: string;
+  fingerprint: string;
+  compiler?: Record<string, unknown>;
+  source?: Record<string, unknown>;
+};
+
+export const OPTION_INTENT_ARTIFACT: CompilerArtifact = optionIntentArtifact;
+export const OPTION_VAULT_ARTIFACT: CompilerArtifact = optionVaultArtifact;
+export const ORDER_INTENT_ARTIFACT: CompilerArtifact = orderIntentArtifact;
+export const SERIES_EXIT_INTENT_ARTIFACT: CompilerArtifact = seriesExitIntentArtifact;
+export const SERIES_GENESIS_VAULT_ARTIFACT: CompilerArtifact = seriesGenesisVaultArtifact;
+export const SERIES_MINT_ARTIFACT: CompilerArtifact = seriesMintArtifact;
+export const SERIES_OPEN_INTENT_ARTIFACT: CompilerArtifact = seriesOpenIntentArtifact;
+export const SERIES_VAULT_ARTIFACT: CompilerArtifact = seriesVaultArtifact;
 
 export const ALL_CONTRACT_ARTIFACTS = {
   OptionIntent: OPTION_INTENT_ARTIFACT,
@@ -25,7 +50,7 @@ export const ALL_CONTRACT_ARTIFACTS = {
   SeriesOpenIntent: SERIES_OPEN_INTENT_ARTIFACT,
   SeriesExitIntent: SERIES_EXIT_INTENT_ARTIFACT,
   OrderIntent: ORDER_INTENT_ARTIFACT,
-} as const;
+} as const satisfies Record<string, CompilerArtifact>;
 
 export type DerivativeContractName = keyof typeof ALL_CONTRACT_ARTIFACTS;
 export type DerivativeContractArtifact = (typeof ALL_CONTRACT_ARTIFACTS)[DerivativeContractName];

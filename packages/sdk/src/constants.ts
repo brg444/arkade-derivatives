@@ -56,22 +56,6 @@ export function isMainnetNetwork(network: string): boolean {
   return n === "bitcoin" || n === "mainnet";
 }
 
-export function resolveBackupOraclePubkeys(
-  network: string,
-  oracleB?: string,
-  oracleC?: string,
-): { oracleB?: string; oracleC?: string } {
-  const cleanB = oracleB?.trim().toLowerCase() || undefined;
-  const cleanC = oracleC?.trim().toLowerCase() || undefined;
-  if (isMainnetNetwork(network)) {
-    return { oracleB: cleanB, oracleC: cleanC };
-  }
-  return {
-    oracleB: cleanB ?? TESTNET_UNUSED_ORACLE_B_PUBKEY,
-    oracleC: cleanC ?? TESTNET_UNUSED_ORACLE_C_PUBKEY,
-  };
-}
-
 export function hrpForNetwork(network: string): string {
   return isMainnetNetwork(network) ? "ark" : "tark";
 }
