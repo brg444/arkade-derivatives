@@ -162,7 +162,8 @@ let mintLaneCoin = await at(series.mintPkScript, bindId, 0);
 // On regtest also exercise the replacement as the input to a real mint.
 if (local) {
   const renewed = await renewLeg({ ...renewal, kind: "mint_lane", coin: mintLaneCoin });
-  mintLaneCoin = await find(series.mintPkScript, v => v.txid + ":" + v.vout === renewed);
+  assert.equal(renewed.status, "verified", `mint_lane renewal pending reconciliation: ${renewed.commitmentTxid}`);
+  mintLaneCoin = await find(series.mintPkScript, v => v.txid + ":" + v.vout === renewed.outpoint);
 }
 const audit = await verifySeriesLive({
   genesisTxid, placeholderBurnTxid, bindTxids: [bindId],
@@ -200,7 +201,8 @@ token(short, shortAssetId);
 console.log("Verified both token balances and advance", openId);
 
 const replacement = await renewLeg({ ...renewal, kind: "vault", coin: firstVault });
-const vaultCoin = await find(series.vaultPkScript, v => v.txid + ":" + v.vout === replacement);
+assert.equal(replacement.status, "verified", `vault renewal pending reconciliation: ${replacement.commitmentTxid}`);
+const vaultCoin = await find(series.vaultPkScript, v => v.txid + ":" + v.vout === replacement.outpoint);
 assert.equal(vaultCoin.value, qty);
 assert.ok(vaultCoin.expiresAt > firstVault.expiresAt);
 
@@ -248,10 +250,15 @@ for (const { owner, coins } of [
 }
 const originalLane = await at(series.mintPkScript, openId, 0);
 const mintReplacement = await renewLeg({ ...renewal, kind: "mint_lane", coin: originalLane });
-const lane = await find(series.mintPkScript, v => v.txid + ":" + v.vout === mintReplacement);
+assert.equal(
+  mintReplacement.status,
+  "verified",
+  `final mint_lane renewal pending reconciliation: ${mintReplacement.commitmentTxid}`,
+);
+const lane = await find(series.mintPkScript, v => v.txid + ":" + v.vout === mintReplacement.outpoint);
 assert.ok(lane.expiresAt > originalLane.expiresAt);
 const [holder] = await getLiveControlHolders(controlAssetId);
-assert.equal(holder.txid + ":" + holder.vout, mintReplacement);
+assert.equal(holder.txid + ":" + holder.vout, mintReplacement.outpoint);
 assert.equal(holder.amount, 1n);
 assert.equal(lane.value, 330n);
 assert.equal(lane.assets.length, 1);

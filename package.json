@@ -1,7 +1,7 @@
 {
   "name": "arkade-derivatives",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0-rc.1",
   "type": "module",
   "packageManager": "pnpm@10.33.3",
   "engines": {
@@ -12,7 +12,7 @@
     "check:contracts": "node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "check:examples": "tsc --noEmit --allowJs --checkJs --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck examples/order-intent/index.mjs examples/series-vault/index.mjs examples/series-trade/funding.mjs examples/series-trade/mutinynet.mjs examples/series-trade/renew.mjs examples/series-trade/trade.mjs",
+    "check:examples": "tsc --noEmit --allowJs --checkJs --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck examples/order-intent/fixtures.mjs examples/order-intent/index.mjs examples/series-vault/index.mjs examples/series-trade/funding.mjs examples/series-trade/mutinynet.mjs examples/series-trade/renew.mjs examples/series-trade/renew.test.mjs examples/series-trade/trade.mjs",
     "test": "pnpm -r test",
     "test:regtest": "bash scripts/regtest/run.sh",
     "example:mutinynet": "node examples/series-trade/mutinynet.mjs",

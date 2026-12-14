@@ -8,7 +8,12 @@ import {
   type BoundOrderIntent,
   type OrderRailSpec,
 } from "../primitives/order-intent.js";
-import type { WireOrderQuote, WireOrderQuoteBase, WireOrderRail } from "../primitives/order-quote.js";
+import {
+  validateOrderQuoteMetadata,
+  type WireOrderQuote,
+  type WireOrderQuoteBase,
+  type WireOrderRail,
+} from "../primitives/order-quote.js";
 import type { BoundSeries } from "./contracts.js";
 
 const ASSET_ID_RE = /^[0-9a-f]{68}$/;
@@ -79,24 +84,29 @@ export function mapSeriesTradeToOrderQuote(input: {
   });
 
   const isPreview = input.preview ?? false;
-  if (!isPreview && (!input.quoteId || !input.quoteId.trim())) {
-    throw new Error("mapSeriesTradeToOrderQuote requires a non-empty quoteId when preview is false");
-  }
+  const meta = validateOrderQuoteMetadata({
+    preview: isPreview,
+    quoteId: input.quoteId,
+    makerId: input.makerId,
+    instrumentId: input.instrumentId,
+    validUntil: input.validUntil,
+    deadline: input.deadline,
+  });
   const baseWire: WireOrderQuoteBase = {
-    maker_id: input.makerId,
-    instrument_id: input.instrumentId,
+    maker_id: meta.makerId,
+    instrument_id: meta.instrumentId,
     give: toWireOrderRail(give),
     want: toWireOrderRail(want),
     allow_partial: order.allowPartial,
     min_fill: order.minFill.toString(),
-    valid_until: input.validUntil,
+    valid_until: meta.validUntil,
     exit_delay: Number(exitDelay),
   };
   const wire: WireOrderQuote = isPreview
     ? {
         ...baseWire,
         preview: true,
-        quote_id: input.quoteId,
+        quote_id: meta.quoteId,
         order_address: order.orderAddress,
         order_pk_script: bytesToHex(order.orderPkScript),
         deadline: input.deadline,
@@ -104,7 +114,7 @@ export function mapSeriesTradeToOrderQuote(input: {
     : {
         ...baseWire,
         preview: false,
-        quote_id: input.quoteId!,
+        quote_id: meta.quoteId!,
         order_address: order.orderAddress,
         order_pk_script: bytesToHex(order.orderPkScript),
         deadline: input.deadline,

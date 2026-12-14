@@ -68,6 +68,77 @@ export type VerifiedOrderQuote = {
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const ASSET_ID_RE = /^[0-9a-f]{68}$/;
 
+/**
+ * Shared structural validation for `WireOrderQuote` metadata, used by both quote builders
+ * (`mapSeriesTradeToOrderQuote`) and independent verifiers (`verifyOrderQuote`).
+ */
+export function validateOrderQuoteMetadata(input: {
+  preview: unknown;
+  quoteId: unknown;
+  makerId: unknown;
+  instrumentId: unknown;
+  validUntil: unknown;
+  deadline?: unknown;
+}): {
+  preview: boolean;
+  quoteId: string | null;
+  makerId: string;
+  instrumentId: string;
+  validUntil: number;
+  deadline?: number;
+} {
+  if (typeof input.preview !== "boolean") {
+    throw new VerificationError("invalid_quote_id", "quote preview flag must be a boolean");
+  }
+  let normalizedQuoteId: string | null = null;
+  if (!input.preview) {
+    if (typeof input.quoteId !== "string" || !HEX64_RE.test(input.quoteId.toLowerCase())) {
+      throw new VerificationError("invalid_quote_id", "expected firm order quote with 64-hex quote_id");
+    }
+    normalizedQuoteId = input.quoteId.toLowerCase();
+  } else if (input.quoteId !== null && input.quoteId !== undefined) {
+    if (typeof input.quoteId !== "string" || !HEX64_RE.test(input.quoteId.toLowerCase())) {
+      throw new VerificationError("invalid_quote_id", "preview quote_id must be null or 64-hex");
+    }
+    normalizedQuoteId = input.quoteId.toLowerCase();
+  }
+  if (typeof input.makerId !== "string" || !input.makerId.trim()) {
+    throw new VerificationError("invalid_quote", "missing maker_id");
+  }
+  if (typeof input.instrumentId !== "string" || !input.instrumentId.trim()) {
+    throw new VerificationError("invalid_quote", "missing instrument_id");
+  }
+  if (typeof input.validUntil !== "number" || !Number.isSafeInteger(input.validUntil) || input.validUntil <= 0) {
+    throw new VerificationError("quote_expired", `order quote valid_until ${String(input.validUntil)} must be a positive integer`);
+  }
+  let validatedDeadline: number | undefined;
+  if (input.deadline !== undefined || !input.preview) {
+    if (
+      typeof input.deadline !== "number"
+      || !Number.isSafeInteger(input.deadline)
+      || input.deadline < 500_000_000
+      || input.deadline > 0xffff_ffff
+    ) {
+      throw new VerificationError("invalid_deadline", `order deadline ${String(input.deadline)} must be a valid CLTV timestamp`);
+    }
+    validatedDeadline = input.deadline;
+  }
+  if (validatedDeadline !== undefined && input.validUntil > validatedDeadline) {
+    throw new VerificationError(
+      "valid_until_after_deadline",
+      `order quote valid_until (${input.validUntil}) exceeds contractual deadline (${validatedDeadline})`,
+    );
+  }
+  return {
+    preview: input.preview,
+    quoteId: normalizedQuoteId,
+    makerId: input.makerId.trim(),
+    instrumentId: input.instrumentId.trim(),
+    validUntil: input.validUntil,
+    ...(validatedDeadline !== undefined ? { deadline: validatedDeadline } : {}),
+  };
+}
+
 function parseOrderAmount(value: unknown, label: string): bigint {
   if (typeof value !== "string" || !/^[1-9][0-9]{0,15}$/.test(value)) {
     throw new VerificationError("invalid_" + label, label + " must be a positive decimal amount");
@@ -122,10 +193,16 @@ export function verifyOrderQuote(input: {
   nowSec: number;
 }): VerifiedOrderQuote {
   const { wire } = input;
-  if (wire?.preview !== false || typeof wire.quote_id !== "string" || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+  if (wire?.preview !== false) {
     throw new VerificationError("invalid_quote_id", "expected firm order quote with 64-hex quote_id");
   }
-  if (typeof wire.allow_partial !== "boolean" || typeof wire.maker_id !== "string" || !wire.maker_id.trim()) {
+  if (typeof wire.allow_partial !== "boolean") {
+    throw new VerificationError("invalid_quote", "missing maker or invalid partial fill policy");
+  }
+  if (typeof wire.quote_id !== "string" || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
+    throw new VerificationError("invalid_quote_id", "expected firm order quote with 64-hex quote_id");
+  }
+  if (typeof wire.maker_id !== "string" || !wire.maker_id.trim()) {
     throw new VerificationError("invalid_quote", "missing maker or invalid partial fill policy");
   }
   if (wire.instrument_id !== input.expectedInstrumentId) {
@@ -182,6 +259,14 @@ export function verifyOrderQuote(input: {
       deadline <= input.nowSec || deadline > input.nowSec + maxWindow) {
     throw new VerificationError("invalid_deadline", `order deadline ${deadline} outside (now, now + ${maxWindow}s]`);
   }
+  const meta = validateOrderQuoteMetadata({
+    preview: wire.preview,
+    quoteId: wire.quote_id,
+    makerId: wire.maker_id,
+    instrumentId: wire.instrument_id,
+    validUntil: wire.valid_until,
+    deadline,
+  });
 
   const expectedExitDelay = input.expectedExitDelay ?? DEFAULT_EXIT_DELAY_S;
   if (wire.exit_delay !== undefined) {
@@ -221,9 +306,9 @@ export function verifyOrderQuote(input: {
 
   return {
     venueUrl: input.venueUrl,
-    quoteId: wire.quote_id.toLowerCase(),
-    makerId: wire.maker_id,
-    instrumentId: wire.instrument_id,
+    quoteId: meta.quoteId!,
+    makerId: meta.makerId,
+    instrumentId: meta.instrumentId,
     give,
     want,
     allowPartial: wire.allow_partial,
@@ -232,7 +317,7 @@ export function verifyOrderQuote(input: {
     orderPkScriptHex: derivedPkScriptHex,
     userPkScriptHex: bytesToHex(bound.userPkScript),
     deadline,
-    validUntil: wire.valid_until,
+    validUntil: meta.validUntil,
     exitDelay: expectedExitDelay,
     script: bound.script,
   };

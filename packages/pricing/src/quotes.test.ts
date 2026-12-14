@@ -314,6 +314,56 @@ test("ranking isolates issuers and validates trade sizes and payment units", () 
     ["best", "worse"],
   );
 
+  // Expired contractual deadlines and quotes whose validUntil exceeds deadline are excluded from ranking
+  const deadlineRanked = rankOrderQuotes(
+    [
+      {
+        quoteId: "expired-deadline",
+        makerId: "mm-stale-deadline",
+        instrumentId: "inst-1",
+        give: { kind: "btc", amount: 100_000n },
+        want: { kind: "asset", assetId: usdAsset, amount: 99_000_000n },
+        allowPartial: false,
+        minFill: 100_000n,
+        deadline: nowSec + 30,
+        validUntil: nowSec + 60,
+      },
+      {
+        quoteId: "valid-after-deadline",
+        makerId: "mm-bad-window",
+        instrumentId: "inst-1",
+        give: { kind: "btc", amount: 100_000n },
+        want: { kind: "asset", assetId: usdAsset, amount: 98_000_000n },
+        allowPartial: false,
+        minFill: 100_000n,
+        deadline: nowSec + 50,
+        validUntil: nowSec + 60,
+      },
+      {
+        quoteId: "live-honest",
+        makerId: "mm-ok",
+        instrumentId: "inst-1",
+        give: { kind: "btc", amount: 100_000n },
+        want: { kind: "asset", assetId: usdAsset, amount: 55_000_000n },
+        allowPartial: false,
+        minFill: 100_000n,
+        deadline: nowSec + 60,
+        validUntil: nowSec + 60,
+      },
+    ],
+    {
+      instrumentId: "inst-1",
+      give: { kind: "btc", amount: 100_000n },
+      want: { kind: "asset", assetId: usdAsset },
+      nowSec: nowSec + 31,
+      expectedAllowPartial: false,
+    },
+  );
+  assert.deepEqual(
+    deadlineRanked.map((q) => q.quoteId),
+    ["live-honest"],
+  );
+
   // quoteSeriesTrade fails closed at 18 decimals (exceeds ORDER_MAX_UNITS = 10^15) while 6 & 12 succeed
   const env = { nowSec: Number(expiry) - 30 * 86_400, spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05 };
   const terms = { kind: 0 as const, strike1: 5_000_000n, strike2: 0n, expiry };

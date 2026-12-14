@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { quoteSeriesTrade } from "@arkade-os/derivatives-pricing";
+import { quoteSeriesTrade, rankOrderQuotes } from "@arkade-os/derivatives-pricing";
 import { DefaultVtxo } from "@arkade-os/sdk";
 
 import {
@@ -107,6 +107,71 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
             nowSec: baseNow,
           });
           assert.equal(verified.minFill, mapped.give.amount);
+
+          // Deadline / validUntil consistency across all 32 combinations:
+          // - builder refuses validUntil > deadline
+          assert.throws(
+            () =>
+              mapSeriesTradeToOrderQuote({
+                network: "mutinynet",
+                instrumentId: instId,
+                makerId: "desk-1",
+                quoteId: "55".repeat(32),
+                series: bound,
+                trade: priced.quote,
+                usdAssetId: USD_ASSET_ID,
+                userPk: HOLDER_KEY,
+                operator: { operatorKey: OP_KEY },
+                deadline: baseNow + 30,
+                validUntil: baseNow + 60,
+              }),
+            (err: unknown) => err instanceof VerificationError && err.code === "valid_until_after_deadline",
+          );
+          assert.equal(mapped.wire.preview, false);
+          if (mapped.wire.preview) continue;
+          // - verifier refuses wire quote with valid_until > deadline
+          assert.throws(
+            () =>
+              verifyOrderQuote({
+                venueUrl: "https://desk.example.com",
+                network: "mutinynet",
+                wire: { ...mapped.wire, deadline: baseNow + 120, valid_until: baseNow + 180 },
+                expectedInstrumentId: instId,
+                expectedGive: mapped.give,
+                expectedWant:
+                  mapped.want.kind === "btc" ? { kind: "btc" } : { kind: "asset", assetId: mapped.want.assetId },
+                minAcceptableWantAmount: mapped.want.amount,
+                expectedAllowPartial: false,
+                expectedMinFill: mapped.give.amount,
+                userPkHex: bytesToHex(HOLDER_KEY),
+                operator: { operatorKey: OP_KEY },
+                nowSec: baseNow,
+              }),
+            (err: unknown) => err instanceof VerificationError && err.code === "valid_until_after_deadline",
+          );
+          // - ranking accepts live verified quote at baseNow and excludes expired deadline (30s) at 31s even with validUntil=60s
+          const rankTarget = {
+            instrumentId: instId,
+            give: mapped.give,
+            want: mapped.want.kind === "btc" ? { kind: "btc" as const } : { kind: "asset" as const, assetId: mapped.want.assetId },
+            expectedAllowPartial: false,
+          };
+          assert.equal(rankOrderQuotes([verified], { ...rankTarget, nowSec: baseNow }).length, 1);
+          assert.equal(
+            rankOrderQuotes(
+              [{ ...verified, deadline: baseNow + 30, validUntil: baseNow + 60 }],
+              { ...rankTarget, nowSec: baseNow + 31 },
+            ).length,
+            0,
+          );
+          assert.equal(
+            rankOrderQuotes(
+              [{ ...verified, deadline: baseNow + 30, validUntil: baseNow + 60 }],
+              { ...rankTarget, nowSec: baseNow + 10 },
+            ).length,
+            0,
+          );
+
           const orderCoin = {
             txid: "71".repeat(32),
             vout: 0,
@@ -221,14 +286,42 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
   });
   assert.equal(sampleTrade.ok, true);
   if (sampleTrade.ok) {
+    // Builder and verifier share exact metadata validation: 64-hex firm quoteId, non-empty makerId/instrumentId.
+    const badCases: { quoteId?: string | null; makerId?: string; instrumentId?: string; code: string }[] = [
+      { quoteId: null, code: "invalid_quote_id" },
+      { quoteId: "not-hex-quote-id", code: "invalid_quote_id" },
+      { quoteId: "55".repeat(31), code: "invalid_quote_id" },
+      { makerId: "", code: "invalid_quote" },
+      { makerId: "   ", code: "invalid_quote" },
+      { instrumentId: "", code: "invalid_quote" },
+    ];
+    for (const bad of badCases) {
+      assert.throws(
+        () =>
+          mapSeriesTradeToOrderQuote({
+            network: "mutinynet",
+            instrumentId: bad.instrumentId ?? "inst-1",
+            makerId: bad.makerId ?? "desk-1",
+            quoteId: bad.quoteId !== undefined ? bad.quoteId : "55".repeat(32),
+            preview: false,
+            series: feeSeries,
+            trade: sampleTrade.quote,
+            userPk: HOLDER_KEY,
+            operator: { operatorKey: OP_KEY },
+            deadline: baseNow + 120,
+            validUntil: baseNow + 60,
+          }),
+        (err: unknown) => err instanceof VerificationError && err.code === bad.code,
+      );
+    }
     assert.throws(
       () =>
         mapSeriesTradeToOrderQuote({
           network: "mutinynet",
           instrumentId: "inst-1",
           makerId: "desk-1",
-          quoteId: null,
-          preview: false,
+          quoteId: "non-hex-preview",
+          preview: true,
           series: feeSeries,
           trade: sampleTrade.quote,
           userPk: HOLDER_KEY,
@@ -236,7 +329,7 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
           deadline: baseNow + 120,
           validUntil: baseNow + 60,
         }),
-      /requires a non-empty quoteId/,
+      (err: unknown) => err instanceof VerificationError && err.code === "invalid_quote_id",
     );
     const prevMapped = mapSeriesTradeToOrderQuote({
       network: "mutinynet",

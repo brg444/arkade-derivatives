@@ -167,7 +167,13 @@ export type GenericOrderQuote = {
   allowPartial: boolean;
   minFill: bigint;
   validUntil: number;
+  /** Optional contractual fill deadline (Unix seconds); when present, must satisfy `nowSec < validUntil <= deadline`. */
+  deadline?: number;
 };
+
+function effectiveOrderExpiry(q: Pick<GenericOrderQuote, "validUntil" | "deadline">): number {
+  return q.deadline !== undefined ? Math.min(q.validUntil, q.deadline) : q.validUntil;
+}
 
 function railsMatchAsset(
   actual: RankableOrderRail,
@@ -183,8 +189,8 @@ function railsMatchAsset(
 /**
  * Product-neutral multi-venue ranker for generic 4-rail `OrderIntent` quotes (Series RFQ, token swaps,
  * options, or futures). Filters strictly on exact `instrumentId`, exact `give` rail and amount, exact
- * `want` rail/asset pin, optional `allowPartial` / `maxMinFill`, and `validUntil > nowSec`, then ranks
- * highest `want.amount` first (best execution for the maker giving `target.give`).
+ * `want` rail/asset pin, optional `allowPartial` / `maxMinFill`, `validUntil > nowSec`, and (when
+ * present) `deadline > nowSec && validUntil <= deadline`, then ranks highest `want.amount` first.
  */
 export function rankOrderQuotes<T extends GenericOrderQuote>(
   quotes: readonly T[],
@@ -198,6 +204,7 @@ export function rankOrderQuotes<T extends GenericOrderQuote>(
   },
 ): T[] {
   if (!target.instrumentId) throw new Error("instrumentId is required");
+  if (!Number.isSafeInteger(target.nowSec)) throw new Error("nowSec must be a safe integer");
   if (target.give.amount <= 0n || target.give.amount > ORDER_MAX_UNITS) {
     throw new Error(`give.amount out of range: ${target.give.amount}`);
   }
@@ -215,11 +222,16 @@ export function rankOrderQuotes<T extends GenericOrderQuote>(
         && q.minFill > 0n
         && q.minFill <= q.give.amount
         && (target.maxMinFill === undefined || q.minFill <= target.maxMinFill)
-        && q.validUntil > target.nowSec,
+        && Number.isSafeInteger(q.validUntil)
+        && q.validUntil > target.nowSec
+        && (q.deadline === undefined
+          || (Number.isSafeInteger(q.deadline) && q.deadline > target.nowSec && q.validUntil <= q.deadline)),
     )
     .sort((a, b) => {
       if (a.want.amount !== b.want.amount) return a.want.amount > b.want.amount ? -1 : 1;
-      if (a.validUntil !== b.validUntil) return b.validUntil - a.validUntil;
+      const aExp = effectiveOrderExpiry(a);
+      const bExp = effectiveOrderExpiry(b);
+      if (aExp !== bExp) return bExp - aExp;
       return a.makerId.localeCompare(b.makerId);
     });
 }
