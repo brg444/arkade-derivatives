@@ -305,3 +305,60 @@ test("direct bindings require timestamp locktimes that fit a transaction", () =>
   for (const value of [499_999_999n, 0x1_0000_0000n]) assert.throws(() => bind(value), /CLTV/);
   for (const value of [500_000_000n, 0xffff_ffffn]) assert.equal(bind(value).deadline, value);
 });
+
+test("verifyOrderQuote rejects stale valid_until and verifies asset-for-asset derivative token trades", () => {
+  const nowSec = Number(params.deadline) - 120;
+  const tokAsset = asset.AssetId.create("ee".repeat(32), 1).toString();
+  const order = bindOrderIntent({
+    ...params,
+    give: { kind: "asset", assetId, amount: 50_000_000n },
+    want: { kind: "asset", assetId: tokAsset, amount: 1_000_000n },
+    allowPartial: false,
+  });
+  const baseWire = {
+    quote_id: "ef".repeat(32),
+    maker_id: "mm-1",
+    instrument_id: "BTC-PUT-45000",
+    preview: false,
+    give: { kind: "asset" as const, asset_id: assetId, amount: "50000000" },
+    want: { kind: "asset" as const, asset_id: tokAsset, amount: "1000000" },
+    allow_partial: false,
+    min_fill: "50000000",
+    order_address: order.orderAddress,
+    order_pk_script: bytesToHex(order.orderPkScript),
+    deadline: Number(params.deadline),
+    valid_until: Number(params.deadline),
+    exit_delay: 2_048,
+  };
+  const verified = verifyOrderQuote({
+    venueUrl: "https://venue.example",
+    network: "mutinynet",
+    wire: baseWire,
+    expectedInstrumentId: "BTC-PUT-45000",
+    expectedGive: { kind: "asset", assetId, amount: 50_000_000n },
+    expectedWant: { kind: "asset", assetId: tokAsset },
+    minAcceptableWantAmount: 1_000_000n,
+    expectedAllowPartial: false,
+    userPkHex: bytesToHex(userPk),
+    operator: { operatorKey },
+    nowSec,
+  });
+  assert.equal(verified.orderAddress, order.orderAddress);
+  assert.throws(
+    () =>
+      verifyOrderQuote({
+        venueUrl: "https://venue.example",
+        network: "mutinynet",
+        wire: { ...baseWire, valid_until: nowSec - 1 },
+        expectedInstrumentId: "BTC-PUT-45000",
+        expectedGive: { kind: "asset", assetId, amount: 50_000_000n },
+        expectedWant: { kind: "asset", assetId: tokAsset },
+        minAcceptableWantAmount: 1_000_000n,
+        expectedAllowPartial: false,
+        userPkHex: bytesToHex(userPk),
+        operator: { operatorKey },
+        nowSec,
+      }),
+    (err: unknown) => err instanceof VerificationError && err.code === "quote_expired",
+  );
+});

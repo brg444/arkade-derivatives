@@ -23,7 +23,6 @@
     "example:series-vault": "node examples/series-vault/index.mjs"
   },
   "devDependencies": {
-    "@arkade-os/derivatives-infra": "workspace:*",
     "@arkade-os/derivatives-pricing": "workspace:*",
     "@arkade-os/derivatives-sdk": "workspace:*",
     "@arkade-os/sdk": "0.5.22",

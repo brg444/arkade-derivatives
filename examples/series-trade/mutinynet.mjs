@@ -3,18 +3,33 @@
 import assert from "node:assert/strict";
 import { RestOperatorProvider } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
-import { fetchPinnedDiaIntent } from "@arkade-os/derivatives-infra";
 import { quoteSeriesTrade, seriesMaturitySplit } from "@arkade-os/derivatives-pricing";
 import {
-  bytesToHex, centsOf, deriveSeriesAssetIds, hexToBytes, mapSeriesTradeToOrderQuote,
+  bytesToHex, centsOf, decodeIntent, deriveSeriesAssetIds, DIA_PUBKEYS, DIA_REGISTRY, DIA_RPC,
+  diaKeyIndex, hexToBytes, latestIntentCall, mapSeriesTradeToOrderQuote,
   seriesId, verifyOrderQuote, xOnly,
 } from "@arkade-os/derivatives-sdk";
+
+async function fetchLatestPinnedDiaIntent(signal) {
+  const res = await fetch(DIA_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: DIA_REGISTRY, data: latestIntentCall() }, "latest"] }),
+    signal,
+  });
+  if (!res.ok) throw Error(`DIA RPC HTTP ${res.status}`);
+  const body = await res.json();
+  if (body.error || typeof body.result !== "string") throw Error(body.error?.message ?? "DIA RPC empty result");
+  const intent = decodeIntent(body.result);
+  assert.ok(diaKeyIndex(intent, DIA_PUBKEYS) >= 0, "DIA signer key is not pinned");
+  return intent;
+}
 
 const network = "mutinynet";
 const server = new RestOperatorProvider("https://mutinynet.arkade.sh");
 const [info, observation] = await Promise.all([
   server.getInfo(),
-  fetchPinnedDiaIntent({ signal: AbortSignal.timeout(15_000) }),
+  fetchLatestPinnedDiaIntent(AbortSignal.timeout(15_000)),
 ]);
 assert.equal(info.network, network);
 // Revisit after a signer rotation. Do not auto-accept an unfamiliar Operator.

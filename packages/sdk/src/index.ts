@@ -12,6 +12,5 @@ export * from "./series/audit.js";
 export * from "./series/tx.js";
 export * from "./series/verify.js";
 export * from "./series/order-map.js";
-export * from "./series/approval.js";
 export * from "./primitives/order-intent.js";
 export * from "./primitives/order-quote.js";

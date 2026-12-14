@@ -59,6 +59,3 @@ export function isMainnetNetwork(network: string): boolean {
 export function hrpForNetwork(network: string): string {
   return isMainnetNetwork(network) ? "ark" : "tark";
 }
-
-export const DEFAULT_SPOT_TOLERANCE_BPS = 200;
-export const MIN_OPENING_LTV = 0.05;

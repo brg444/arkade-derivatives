@@ -8,9 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@arkade-os/derivatives-infra':
-        specifier: workspace:*
-        version: link:packages/infra
       '@arkade-os/derivatives-pricing':
         specifier: workspace:*
         version: link:packages/pricing
@@ -35,37 +32,6 @@ importers:
       '@arkade-os/compiler':
         specifier: 0.2.0
         version: 0.2.0
-      typescript:
-        specifier: 5.9.2
-        version: 5.9.2
-
-  packages/infra:
-    dependencies:
-      '@arkade-os/derivatives-pricing':
-        specifier: workspace:*
-        version: link:../pricing
-      '@arkade-os/derivatives-sdk':
-        specifier: workspace:*
-        version: link:../sdk
-      '@arkade-os/sdk':
-        specifier: 0.5.22
-        version: 0.5.22(@arkade-os/compiler@0.2.0)
-      '@noble/curves':
-        specifier: 2.4.0
-        version: 2.4.0
-      '@noble/hashes':
-        specifier: 2.0.1
-        version: 2.0.1
-      '@scure/base':
-        specifier: 2.4.0
-        version: 2.4.0
-    devDependencies:
-      '@scure/btc-signer':
-        specifier: 2.4.1
-        version: 2.4.1
-      '@types/node':
-        specifier: 22.19.1
-        version: 22.19.1
       typescript:
         specifier: 5.9.2
         version: 5.9.2

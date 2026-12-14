@@ -13,6 +13,7 @@ import {
   buildSeriesAtomicOpen,
   buildSeriesExitFill,
   buildSeriesOpenCancel,
+  buildSeriesTokenBurn,
   buildSeriesVaultBurn,
   buildSeriesVaultMerge,
   buildSeriesVaultRedeem,
@@ -21,6 +22,7 @@ import {
   formatSeriesSymbol,
   hexToBytes,
   requiredOpenIntentFundingSats,
+  seriesVaultRemainderTopUpSats,
   signSeriesGenesisBind,
 } from "./index.js";
 import {
@@ -363,4 +365,68 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
     checkpoint: cp,
   });
   assert.equal(openCanceled.arkTx.lockTime, Number(DEADLINE));
+
+  // seriesVaultRemainderTopUpSats identifies clean vs sub-dust vault remainders
+  assert.equal(seriesVaultRemainderTopUpSats(4_533n, 4_532n), 329n);
+  assert.equal(seriesVaultRemainderTopUpSats(4_532n, 4_532n), 0n);
+  assert.equal(seriesVaultRemainderTopUpSats(10_000n, 5_467n), 0n);
+
+  // buildSeriesExitFill rejects unexpected piggybacked assets when expectedAssets is supplied
+  assert.throws(
+    () =>
+      buildSeriesExitFill({
+        exitIntent,
+        intentCoin: {
+          txid: "e1".repeat(32),
+          vout: 0,
+          value: CARRIER_SATS,
+          prevTx: dummyPrevTx(exitIntent.intentPkScript, CARRIER_SATS),
+          assets: [
+            { assetId: series.assetIds.longAssetId, amount: 4_400_000n },
+            { assetId: USD_ASSET_ID, amount: 500n },
+          ],
+        },
+        expectedAssets: [{ assetId: series.assetIds.longAssetId, amount: 4_400_000n }],
+        mmSpends: [
+          {
+            coin: {
+              txid: "e2".repeat(32),
+              vout: 0,
+              value: 4_400_000n + CARRIER_SATS,
+              prevTx: dummyPrevTx(mmDefault.pkScript, 4_400_000n + CARRIER_SATS),
+            },
+            tapLeafScript: mmDefault.forfeit(),
+            tapTree: mmDefault.encode(),
+          },
+        ],
+        mmTokenPkScript: mmDefault.pkScript,
+        checkpoint: cp,
+      }),
+    /asset count mismatch/,
+  );
+
+  // buildSeriesTokenBurn retires unwanted tokens off-vault and reclaims carrier sats
+  const holderDefault = new DefaultVtxo.Script({
+    pubKey: HOLDER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const dustBurn = buildSeriesTokenBurn({
+    tokenSpends: [
+      {
+        coin: {
+          txid: "99".repeat(32),
+          vout: 0,
+          value: CARRIER_SATS,
+          prevTx: dummyPrevTx(holderDefault.pkScript, CARRIER_SATS),
+        },
+        tapLeafScript: holderDefault.forfeit(),
+        tapTree: holderDefault.encode(),
+      },
+    ],
+    burnAssets: [{ assetId: series.assetIds.longAssetId, inputs: [{ tokenSpendIndex: 0, amount: 1n }] }],
+    recipientPkScript: holderDefault.pkScript,
+    checkpoint: cp,
+  });
+  assert.equal(dustBurn.arkTx.getOutput(0).amount, CARRIER_SATS);
 });

@@ -7,8 +7,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   ArkAddress, EsploraProvider, InMemoryContractRepository, InMemoryWalletRepository, SingleKey, Wallet,
 } from "@arkade-os/sdk";
-import { DEFAULT_RENEWAL_WINDOW_S } from "@arkade-os/derivatives-infra";
 import { bytesToHex } from "@arkade-os/derivatives-sdk";
+
+const DEFAULT_RENEWAL_WINDOW_S = 3 * 86_400;
 
 // New isolated test identities per run. A Mutinynet run can be reconstructed
 // with the original test key, the public run salt and the recorded parameters.
