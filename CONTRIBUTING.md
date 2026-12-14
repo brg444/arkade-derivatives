@@ -16,19 +16,19 @@ pnpm test:signer
 test -z "$(git status --porcelain)"
 ```
 
-Build before running the browser check, examples, tests or signer replay because they use emitted JavaScript in dist. Run the final status check in a clean checkout. The infra tests open local loopback ports. The browser check scans production imports and loads both compiled entry points under browser conditions in Node.
+Build before running the browser check, examples, tests, or signer replay because they use emitted JavaScript in dist. Run the final status check in a clean checkout. The browser check scans production imports across all three packages and loads compiled entry points under browser conditions in Node.
 
-The compiler rejects warnings and compares eight frozen artifacts and the VM harness. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
+The compiler rejects warnings and verifies all eight frozen artifacts. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
 
-The VM suite executes compiled leaves. The signer suite checks native and legacy trees and sighashes against the pinned arkd v0.9.27 release. The release signer co-signs the native OptionVault.close checkpoint and verifies renewal proofs. The separate Go VM suite checks DIA settlement and asset redemption. The [signer script](scripts/arkd/test.sh) fetches the release from GitHub and runs Go tests with `-mod=readonly` in a temporary directory. To use a local clone containing the pinned commit, set `ARKD_REPO` to its absolute path. A cold Go cache still requires network access. Test live Operator flows separately.
+The VM suite executes compiled leaves. The signer suite checks all eight native Taproot trees, sighashes, cooperative close, and fee-funded renewal proofs against the pinned arkd v0.9.27 release. The separate Go VM suite checks DIA settlement, `OrderIntent`, and asset redemption. The [signer script](scripts/arkd/test.sh) fetches the release from GitHub and runs Go tests with `-mod=readonly` in a temporary directory. To use a local clone containing the pinned commit, set `ARKD_REPO` to its absolute path. A cold Go cache still requires network access. Test live Operator flows separately.
 
 Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
 
 In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.
 
-For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -mod=readonly -count=1 -run TestPrimitivesOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
+For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -mod=readonly -count=1 -run TestOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
 
-After the build, these focused checks follow the two settlement paths through the SDK and VM. The complete VM suite also covers shared primitives and Taproot parity.
+After the build, these focused checks follow the two settlement paths through the SDK and VM. The complete VM suite also covers Taproot parity and audit regressions.
 
 ```sh
 node --test packages/sdk/dist/{dia,native}.test.js
@@ -65,7 +65,7 @@ The published SDK wallet selects up to eight pure Bitcoin test VTXOs, smallest f
 
 The run opens 10,000 units on each side, renews the vault, reopens SQLite, fills the order and burns the matched pair. After returning the Bitcoin, it renews the mint lane and verifies that the sole holder still has one control unit and a later expiry. The two signing identities share one process. The test checks that 13,632 sats return to the source wallet, with 330 sats remaining on the control asset’s mint lane. The public Operator did not advertise a version during the test. This exercise leaves oracle settlement at maturity, paid renewal and external wallet approval untested.
 
-If the process stops, preserve the run directory and original test key. The salt identifies the derived keys, the log records transaction IDs and deadlines, and the database holds signed registration proofs. Inspect the original outputs and [reconcile any renewal](docs/architecture.md#renewal-after-a-restart) before spending again. A new run creates a separate issuance. There is no automatic refund or replay after interruption.
+If the process stops, preserve the run directory and original test key. The salt identifies the derived keys and the log records transaction IDs and deadlines. A new run creates a separate issuance. There is no automatic refund or replay after interruption.
 
 ## Portable fixtures
 
