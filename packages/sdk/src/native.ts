@@ -128,6 +128,14 @@ function isCovenant(spend: Spend): spend is CovenantSpend {
   return "script" in spend;
 }
 
+function safeSatsNumber(value: number | bigint, label: string): number {
+  const n = typeof value === "bigint" ? Number(value) : value;
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new Error(`${label} must be a non-negative safe integer, got ${value}`);
+  }
+  return n;
+}
+
 /** Encode a witness stack for `EmulatorPacket`, compact-size framed identically to `ConditionWitness`. */
 export function encodeWitness(items: Uint8Array[]): Uint8Array {
   return RawWitness.encode(items);
@@ -181,7 +189,7 @@ export function buildCovenantTx(
       inputs.push({
         txid: spend.coin.txid,
         vout: spend.coin.vout,
-        value: Number(spend.coin.value),
+        value: safeSatsNumber(spend.coin.value, `spend[${vin}].value`),
         tapLeafScript: spend.tapLeafScript,
         tapTree: spend.tapTree,
         ...(spend.operatorKeyTweaks && spend.operatorKeyTweaks.length > 0
@@ -431,7 +439,7 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
     return {
       txid: leg.coin.txid,
       vout: leg.coin.vout,
-      value: Number(leg.coin.value),
+      value: safeSatsNumber(leg.coin.value, "reboard leg value"),
       forfeitTapLeafScript: fn.tapLeafScript,
       proofTapLeafScript: fn.tapLeafScript,
       tapTree: leg.script.encode(),
@@ -443,7 +451,7 @@ function buildReboardProofWithMessage<M extends Proof.RegisterMessage | Proof.De
     proofInputs.push({
       txid: input.feeFunding.coin.txid,
       vout: input.feeFunding.coin.vout,
-      value: Number(input.feeFunding.coin.value),
+      value: safeSatsNumber(input.feeFunding.coin.value, "reboard fee coin value"),
       forfeitTapLeafScript: input.feeFunding.coin.tapLeafScript,
       proofTapLeafScript: input.feeFunding.coin.tapLeafScript,
       tapTree: input.feeFunding.coin.tapTree,

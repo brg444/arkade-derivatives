@@ -48,11 +48,11 @@ async function compileStrict(entry, files) {
   const errors = (res.diagnostics ?? []).filter((d) => d.severity === "error");
   const warnings = (res.diagnostics ?? []).filter((d) => d.severity === "warning");
   for (const w of warnings) {
-    console.error(`WARN (denied) [${entry}:${w.start?.line ?? "?"}] ${w.code ?? ""}: ${w.message}`);
+    console.error(`WARN (denied) [${w.file ?? entry}:${w.start?.line ?? "?"}] ${w.code ?? ""}: ${w.message}`);
   }
   if (!res.artifact || errors.length > 0 || warnings.length > 0) {
     for (const e of errors) {
-      console.error(`ERROR [${entry}:${e.start?.line ?? "?"}] ${e.code ?? ""}: ${e.message}`);
+      console.error(`ERROR [${e.file ?? entry}:${e.start?.line ?? "?"}] ${e.code ?? ""}: ${e.message}`);
     }
     process.exit(1);
   }

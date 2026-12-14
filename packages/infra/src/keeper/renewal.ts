@@ -243,7 +243,7 @@ export function createArkadeRenewalSubmitter(opts: {
 
     const recipients: Recipient[] =
       candidates.map((c) => ({
-        address: c.leg.script.address(net.hrp, c.leg.script.tweakedPublicKey).encode(),
+        address: c.leg.script.address(net.hrp, c.leg.script.keys.operatorKey).encode(),
         amount: Number(c.leg.coin.value),
         ...(c.leg.coin.assets?.length
           ? { assets: c.leg.coin.assets }

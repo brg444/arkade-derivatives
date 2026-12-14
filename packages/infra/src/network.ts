@@ -4,7 +4,7 @@ import {
   FALLBACK_DELAY_S,
   FINAL_EXIT_DELAY_S,
 } from "@arkade-os/derivatives-sdk";
-import { networks, RestArkProvider, type Network } from "@arkade-os/sdk";
+import { networks, RestOperatorProvider, type Network } from "@arkade-os/sdk";
 
 export type NetworkId = "bitcoin" | "mutinynet" | "regtest" | "testnet" | "signet";
 
@@ -78,7 +78,7 @@ const PROFILES: Record<NetworkId, NetworkProfile> = {
     isMainnet: false,
     network: networks.testnet,
     hrp: networks.testnet.hrp,
-    arkUrl: "https://mutinynet.arkade.sh",
+    arkUrl: "",
     ...TESTNET_TIMELOCKS,
   },
   signet: {
@@ -87,7 +87,7 @@ const PROFILES: Record<NetworkId, NetworkProfile> = {
     isMainnet: false,
     network: networks.signet,
     hrp: networks.signet.hrp,
-    arkUrl: "https://mutinynet.arkade.sh",
+    arkUrl: "",
     ...TESTNET_TIMELOCKS,
   },
 };
@@ -122,7 +122,7 @@ export function networkByName(name: string): Network {
 
 /** Verify the live `arkd` server's `unilateralExitDelay` matches the expected contract exit delay. */
 export async function assertServerExit(arkUrl: string, expectedExit: bigint): Promise<void> {
-  const info = await new RestArkProvider(arkUrl).getInfo();
+  const info = await new RestOperatorProvider(arkUrl).getInfo();
   const delay = BigInt(info.unilateralExitDelay);
   if (delay !== expectedExit) {
     throw new Error(`arkd unilateralExitDelay is ${delay}; contracts expect ${expectedExit}`);

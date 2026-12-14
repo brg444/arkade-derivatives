@@ -106,7 +106,7 @@ function rowToFixing(row: FixingRow): StoredFixing {
 /** Crash-safe SQLite WAL oracle store (`synchronous = FULL`, `PRIMARY KEY (expiry)` anti-equivocation). */
 export class OracleStore {
   readonly file: string;
-  private readonly db: DatabaseSync;
+  readonly db: DatabaseSync;
   private closed = false;
 
   private readonly stmtInsertSample: StatementSync;

@@ -2,8 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import type { EquivocationAlert } from "./service.js";
 
 /** Preserve a split-view decision across restarts, including a restart without peers. */
-export function openConflictLog(file: string) {
-  const db = new DatabaseSync(file);
+export function openConflictLog(source: string | DatabaseSync) {
+  const owned = typeof source === "string";
+  const db = owned ? new DatabaseSync(source) : source;
   db.exec(`
     PRAGMA busy_timeout = 5000;
     PRAGMA synchronous = FULL;
@@ -19,6 +20,6 @@ export function openConflictLog(file: string) {
     has: (expiry: number) => lookup.get(expiry) !== undefined,
     record: (alert: EquivocationAlert) => insert.run(alert.expiry, JSON.stringify(alert)),
     recent: () => recent.all().map(row => JSON.parse(String(row.report)) as EquivocationAlert),
-    close: () => db.close(),
+    close: () => { if (owned) db.close(); },
   };
 }

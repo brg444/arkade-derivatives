@@ -14,7 +14,6 @@ import {
   hexToBytes,
   type DiaIntent,
 } from "@arkade-os/derivatives-sdk";
-import { SingleKey } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import type { AlertSink } from "../alerts.js";
@@ -196,7 +195,7 @@ function intentRequest(body: Record<string, unknown>): DiaIntent {
  */
 export async function createOracleService(deps: OracleServiceDeps) {
   if (deps.oracleKey && deps.oracleKey.length !== 32) throw new Error("ORACLE_KEY must be 32 bytes");
-  const oraclePk = deps.oracleKey ? await SingleKey.fromHex(bytesToHex(deps.oracleKey)).xOnlyPublicKey() : null;
+  const oraclePk = deps.oracleKey ? schnorr.getPublicKey(deps.oracleKey) : null;
   const oraclePkHex = oraclePk ? bytesToHex(oraclePk) : null;
   const store = await openOracleStore(deps.dataDir);
   const now = () => deps.now?.() ?? Math.floor(Date.now() / 1000);
@@ -209,7 +208,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
   const peers = normalizePeers(deps.peerOracles, oraclePkHex);
   const peerWaitS = peers.length > 0 ? Math.max(0, Math.floor(deps.peerWaitS ?? 0)) : 0;
   const peerTimeoutMs = Math.max(250, Math.floor(deps.peerTimeoutMs ?? 4_000));
-  const equivocationAlerts = openConflictLog(store.file);
+  const equivocationAlerts = openConflictLog(store.db);
   const network = deps.network ?? "mutinynet";
 
   function requireAdmin(req: http.IncomingMessage) {
@@ -614,11 +613,13 @@ export async function createOracleService(deps: OracleServiceDeps) {
   const server = http.createServer((req, res) => {
     void handle(req, res);
   });
+  const host = deps.host ?? "127.0.0.1";
   await new Promise<void>((resolve) => {
-    server.listen(deps.port ?? 0, deps.host ?? "127.0.0.1", () => resolve());
+    server.listen(deps.port ?? 0, host, () => resolve());
   });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
+  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 
   const pending = new Set<Promise<unknown>>();
   const track = (work: Promise<unknown>) => {
@@ -657,7 +658,7 @@ export async function createOracleService(deps: OracleServiceDeps) {
 
   return {
     port,
-    url: `http://127.0.0.1:${port}`,
+    url: `http://${urlHost}:${port}`,
     oraclePkHex,
     finalizeDue,
     syncPeerFixings,
