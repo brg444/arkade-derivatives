@@ -12,6 +12,7 @@
     "check:contracts": "node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
+    "check:examples": "tsc --noEmit --allowJs --checkJs --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck examples/order-intent/index.mjs examples/series-vault/index.mjs examples/series-trade/funding.mjs examples/series-trade/mutinynet.mjs examples/series-trade/renew.mjs examples/series-trade/trade.mjs",
     "test": "pnpm -r test",
     "test:regtest": "bash scripts/regtest/run.sh",
     "example:mutinynet": "node examples/series-trade/mutinynet.mjs",

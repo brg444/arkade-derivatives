@@ -24,6 +24,7 @@ jobs:
       - run: pnpm check:contracts
       - run: pnpm build
       - run: pnpm typecheck
+      - run: pnpm check:examples
       - run: pnpm check:browser
       - run: pnpm test
       - run: node --test examples/series-trade/funding.test.mjs

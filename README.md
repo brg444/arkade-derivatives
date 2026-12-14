@@ -19,10 +19,16 @@ pnpm example:order-intent
 pnpm example:series-vault
 ```
 
-- **[OrderIntent walkthrough](examples/order-intent/index.mjs):** Verifies a firm quote for `100,000` sats against `200,000` asset units, builds a `40,000`-sat partial fill returning `60,000` sats to the same script (`vout 1`), and constructs two mutually exclusive follow-up spends (final fill and CLTV refund) referencing that remainder. Read alongside [order_intent.ark](packages/contracts/ark/primitives/order_intent.ark) and [order-intent.test.ts](packages/sdk/src/primitives/order-intent.test.ts).
+- **[OrderIntent walkthrough](examples/order-intent/index.mjs):** Verifies a firm quote for `100,000` sats against `200,000` asset units, opens `OrderIntent` via `openDerivativeContract` on `@arkade-os/sdk`'s `Arkade` client, builds a `40,000`-sat partial fill and `60,000`-sat completion through `ArkadeTransactionBuilder` (asserting byte-for-byte serialized PSBT parity with the offline builders), and constructs a mutually exclusive CLTV refund on the remainder. Read alongside [order_intent.ark](packages/contracts/ark/primitives/order_intent.ark) and [order-intent.test.ts](packages/sdk/src/primitives/order-intent.test.ts).
 - **[Series genesis walkthrough](examples/series-vault/index.mjs):** Issues a control lane and placeholder pair, burns the placeholders, signs the publisher binding to `SeriesMint`, and runs `verifySeriesGenesis` (`structuralOnly=true`, since an offline trace cannot prove who holds the control unit today).
 
 Both examples run offline with synthetic inputs and submit nothing to an Operator.
+
+### 15-minute maintainer tour
+
+1. **Package map (3 min):** Read the three browser-safe packages below (`contracts`, `pricing`, `sdk`) and [docs/upstream.md](docs/upstream.md) to confirm what is adopted from `@arkade-os/sdk` versus derivatives-specific.
+2. **Trace one contract end-to-end (6 min):** Run `pnpm example:order-intent`, then read [order_intent.ark](packages/contracts/ark/primitives/order_intent.ark), [native.ts](packages/sdk/src/native.ts), and [order_intent_test.go](packages/contracts/go/order_intent_test.go).
+3. **Verify options, series, and release-signer parity (6 min):** Run `pnpm test:vm` and `pnpm test:signer` (replaying all 8 native single-operator Taproot trees and 35 signed PSBTs against `arkd v0.9.27`).
 
 For a funded exercise, [run the two-wallet regtest](CONTRIBUTING.md#two-wallet-regtest). For a read-only preview against Mutinynet and live DIA observations, run `pnpm example:mutinynet`.
 
@@ -35,7 +41,7 @@ All three packages are 100% browser-compatible with zero Node daemon, SQLite, or
 | Package | Runtime | Responsibility | Start here |
 | --- | --- | --- | --- |
 | [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | Browser, Node, & Go VM | Eight frozen Arkade Script contracts, direct JSON artifacts, Go VM suites | [ark/](packages/contracts/ark), [artifacts/](packages/contracts/artifacts), [go/](packages/contracts/go) |
-| [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Browser & Node | Contract-matching BigInt payoffs, Black-76 pricing and Greeks, margin math, quote ranking | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts), [ranking.ts](packages/pricing/src/ranking.ts) |
+| [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Browser & Node | Contract-matching BigInt payoffs, Black-76 pricing and Greeks, quote ranking | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts), [ranking.ts](packages/pricing/src/ranking.ts) |
 | [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | Browser & Node | Native `ArkadeContract` bindings, v3 spend & v2 renewal builders, sighashes, DIA & series/order verifiers | [native.ts](packages/sdk/src/native.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts), [series/verify.ts](packages/sdk/src/series/verify.ts) |
 
 `pnpm check:browser` verifies that all three packages import zero `node:*` built-ins and load cleanly under `--conditions=browser`.
@@ -195,6 +201,7 @@ Run these checks from the repository root (Go suites use Go `1.27.4`):
 | --- | --- |
 | `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`) and zero-warning recompilation of all 8 contracts |
 | `pnpm build && pnpm typecheck` | TypeScript build and type-check across all three packages |
+| `pnpm check:examples` | Type-checks every `.mjs` example against published `@arkade-os/sdk` and workspace types |
 | `pnpm check:browser` | Scans `contracts`, `pricing`, and `sdk` for `node:*` imports and loads compiled entry points under `--conditions=browser` |
 | `pnpm test` | Runs `node:test` across all three packages, including `ArkadeTransactionBuilder` byte-for-byte parity |
 | `pnpm example:order-intent` / `pnpm example:series-vault` | Offline end-to-end transaction construction and structural audit walkthroughs |

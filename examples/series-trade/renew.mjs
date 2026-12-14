@@ -12,7 +12,7 @@ export async function renewLeg({ series, operator, indexer, keeper, kind, coin, 
   assert.ok(fn?.arkadeScript, "missing reboard covenant leaf");
 
   const session = TreeSignerSession.random();
-  const cosignerPubkeyHex = bytesToHex(session.getPublicKey());
+  const cosignerPubkeyHex = bytesToHex(await session.getPublicKey());
   const { proofTx, message, deleteProofTx, deleteMessage, emulatorEntries } = await signReboardProof({
     legs: [{ script, coin }],
     cosignerPubkeyHex,
@@ -22,27 +22,40 @@ export async function renewLeg({ series, operator, indexer, keeper, kind, coin, 
   const signedProof = Buffer.from(proofTx.toPSBT()).toString("base64");
   const deleteProof = Buffer.from(deleteProofTx.toPSBT()).toString("base64");
   const net = networks[network];
-  const intentId = await operator.registerIntent({ proof: signedProof, message });
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 120_000);
+  let registered = false;
 
   try {
+    const outpoint = `${coin.txid}:${coin.vout}`;
+    const events = Batch.prime(operator.getEventStream(abort.signal, [cosignerPubkeyHex, outpoint]));
+    const intentId = await operator.registerIntent({ proof: signedProof, message });
+    registered = true;
+
+    /** @type {import("@arkade-os/sdk").arkade.ArkadeBatchInput} */
+    const batchInput = {
+      ...coin,
+      txid: coin.txid,
+      vout: coin.vout,
+      value: Number(coin.value),
+      script: bytesToHex(script.pkScript),
+      createdAt: coin.createdAt instanceof Date ? coin.createdAt : new Date(0),
+      isUnrolled: Boolean(coin.isUnrolled),
+      isSwept: Boolean(coin.isSwept),
+      status: coin.status ?? { confirmed: false },
+      virtualStatus: coin.virtualStatus ?? { state: "settled" },
+      ...(typeof coin.expiresAt === "number" ? { expiresAt: new Date(coin.expiresAt * 1000) } : {}),
+      tapTree: script.encode(),
+      forfeitTapLeafScript: fn.tapLeafScript,
+      proofTapLeafScript: fn.tapLeafScript,
+      arkadeScriptBytes: emulatorEntries[0].script,
+      ...(coin.assets?.length ? { assets: coin.assets } : {}),
+      ...(coin.prevTx ? { prevTx: coin.prevTx } : {}),
+    };
+
     const handler = arkade.createArkadeBatchHandler(
       intentId,
-      [
-        {
-          txid: coin.txid,
-          vout: coin.vout,
-          value: Number(coin.value),
-          script: bytesToHex(script.pkScript),
-          tapTree: script.encode(),
-          forfeitTapLeafScript: fn.tapLeafScript,
-          proofTapLeafScript: fn.tapLeafScript,
-          arkadeScriptBytes: emulatorEntries[0].script,
-          ...(coin.isSwept !== undefined ? { isSwept: coin.isSwept } : {}),
-          ...(coin.isUnrolled !== undefined ? { isUnrolled: coin.isUnrolled } : {}),
-          ...(coin.assets?.length ? { assets: coin.assets } : {}),
-          ...(coin.prevTx ? { prevTx: coin.prevTx } : {}),
-        },
-      ],
+      [batchInput],
       undefined,
       signedProof,
       message,
@@ -58,7 +71,8 @@ export async function renewLeg({ series, operator, indexer, keeper, kind, coin, 
         },
       ],
     );
-    const commitmentTxid = await Batch.joinNext(operator, handler, { signal: AbortSignal.timeout(120_000) });
+
+    const commitmentTxid = await Batch.join(events, handler, { abortController: abort });
 
     for (let i = 0; i < 30; i += 1) {
       const [{ vtxos: oldCoins }, { vtxos: liveCoins }] = await Promise.all([
@@ -72,15 +86,20 @@ export async function renewLeg({ series, operator, indexer, keeper, kind, coin, 
           && (v.txid !== coin.txid || v.vout !== coin.vout),
       );
       if (oldCoins[0]?.settledBy === commitmentTxid && replacement) {
-        const outpoint = `${replacement.txid}:${replacement.vout}`;
-        console.log("Renewed and verified", kind, commitmentTxid, outpoint);
-        return outpoint;
+        const replacementOutpoint = `${replacement.txid}:${replacement.vout}`;
+        console.log("Renewed and verified", kind, commitmentTxid, replacementOutpoint);
+        return replacementOutpoint;
       }
       await wait(1_000);
     }
     throw Error("replacement VTXO not observed on indexer");
   } catch (err) {
-    await operator.deleteIntent({ proof: deleteProof, message: deleteMessage }).catch(() => {});
+    if (registered) {
+      await operator.deleteIntent({ proof: deleteProof, message: deleteMessage }).catch(() => {});
+    }
     throw err;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
   }
 }

@@ -233,9 +233,9 @@ console.log("Verified matched burn and returned Bitcoin including carriers", bur
 // Return every ordinary output to the original test wallet. Only the control
 // asset carrier remains committed to the mint lane.
 let returned = 0n;
-for (const [owner, coins] of [
-  [alice, [await at(alice.pk, openId, 2), await at(alice.pk, fillId, 1)]],
-  [bob, [await at(bob.pk, placeholderBurnTxid, 0), released]],
+for (const { owner, coins } of [
+  { owner: alice, coins: [await at(alice.pk, openId, 2), await at(alice.pk, fillId, 1)] },
+  { owner: bob, coins: [await at(bob.pk, placeholderBurnTxid, 0), released] },
 ]) {
   assert.ok(coins.every(coin => !coin.assets?.length));
   const amount = coins.reduce((total, c) => total + c.value, 0n);

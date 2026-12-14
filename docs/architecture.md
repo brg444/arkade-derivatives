@@ -24,7 +24,7 @@ A tokenized series starts with a control unit for each mint lane. The [publisher
 
 Check [series descriptors](../packages/sdk/src/series/verify.ts) against locally pinned keys (all seven on Bitcoin mainnet) and local Taproot script derivations before funding. At redemption the long and short [payoffs](../packages/pricing/src/payoffs.ts) round down independently. A residual balance below dust needs a carrier top-up (`seriesVaultRemainderTopUpSats`), so reconcile the actual recipient and vault outputs.
 
-Authorized keepers sign v2 renewal proofs (`register` and `delete`) with [signReboardProof](../packages/sdk/src/native.ts) and participate in batches using `@arkade-os/sdk`'s `arkade.createArkadeBatchHandler` and `Batch.joinNext` (see [examples/series-trade/renew.mjs](../examples/series-trade/renew.mjs)). Production keeper daemons, oracle HTTP servers, and lending-specific wallet approval policy live in downstream operator repositories (such as `lending`), not in this library.
+Authorized keepers sign v2 renewal proofs (`register` and `delete`) with [signReboardProof](../packages/sdk/src/native.ts) and participate in batches using `@arkade-os/sdk`'s `arkade.createArkadeBatchHandler`, `Batch.prime`, and `Batch.join` (see [examples/series-trade/renew.mjs](../examples/series-trade/renew.mjs)). Production keeper daemons, oracle HTTP servers, and lending-specific wallet approval policy live in downstream operator repositories (such as `lending`), not in this library.
 
 ## Compiled contracts
 

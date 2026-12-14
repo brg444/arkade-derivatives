@@ -40,7 +40,7 @@ assert.ok(observation.time <= nowSec && nowSec - observation.time <= 300, "need 
 const spot = centsOf(observation.price);
 const qtySats = 100_000n;
 const series = {
-  network, kind: 0, strike1: spot * 9n / 10n, strike2: spot * 12n / 10n,
+  network, kind: /** @type {const} */ (0), strike1: spot * 9n / 10n, strike2: spot * 12n / 10n,
   expiry: BigInt(Math.ceil((nowSec + 30 * 86400) / 300) * 300),
 };
 const expectedInstrumentId = seriesId(series);
@@ -50,7 +50,7 @@ const priced = quoteSeriesTrade({
   series, qtySats, side: "buy", tokenSide: "long", settlementRail: "btc",
   env: { nowSec, spotCents: Number(spot), vol: 0.55, fundingRate: 0.05 },
 });
-if (!priced.ok) throw Error(priced.reason);
+if (!priced.ok) throw Error("reason" in priced ? priced.reason : "quote failed");
 const { wire } = mapSeriesTradeToOrderQuote({
   network, instrumentId: expectedInstrumentId, series: { assetIds }, trade: priced.quote,
   makerId: "example", quoteId: "55".repeat(32), userPk, operator, exitDelay: info.unilateralExitDelay,
@@ -73,7 +73,7 @@ function check(offer) {
 }
 check(wire);
 assert.throws(() => check({ ...wire, want: { ...wire.want, asset_id: assetIds.shortAssetId } }),
-  error => error.code === "want_asset_mismatch");
+  error => error instanceof Error && "code" in error && error.code === "want_asset_mismatch");
 console.log("Mutinynet preview with synthetic tokens. Nothing signed or funded.");
 console.log("Operator version", info.version || "undisclosed", "exit delay (seconds)", info.unilateralExitDelay);
 console.log("DIA BTC/USD (cents)", spot, "sample", new Date(observation.time * 1000).toISOString());

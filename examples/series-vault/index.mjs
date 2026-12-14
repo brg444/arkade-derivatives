@@ -11,6 +11,7 @@ const secret = n => new Uint8Array(32).fill(n);
 const key = n => schnorr.getPublicKey(secret(n));
 const operatorKey = key(1);
 const publisherPk = key(2);
+/** @type {{ type: "seconds", value: bigint }} */
 const timelock = { type: "seconds", value: 2048n };
 const checkpoint = CSVMultisigTapscript.encode({ timelock, pubkeys: [operatorKey] });
 const publisher = new DefaultVtxo.Script({ pubKey: publisherPk, serverPubKey: operatorKey, csvTimelock: timelock });

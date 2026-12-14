@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { arkade, DefaultVtxo, getArkPsbtFields, networks, OperatorKeyTweak, Transaction } from "@arkade-os/sdk";
+import { arkade, DefaultVtxo, getArkPsbtFields, networks, OperatorKeyTweak, Transaction, UnknownPacket } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -359,7 +359,66 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
     .build();
 
   assert.equal(upstream.arkTx.id, offline.arkTx.id);
+  assert.deepEqual(upstream.arkTx.toPSBT(), offline.arkTx.toPSBT());
   assert.equal(upstream.checkpoints.length, offline.checkpoints.length);
-  assert.equal(upstream.checkpoints[0]!.id, offline.checkpoints[0]!.id);
-  assert.equal(upstream.checkpoints[1]!.id, offline.checkpoints[1]!.id);
+  for (let i = 0; i < upstream.checkpoints.length; i += 1) {
+    assert.deepEqual(upstream.checkpoints[i]!.toPSBT(), offline.checkpoints[i]!.toPSBT());
+  }
+
+  // Also prove full serialized PSBT parity for non-asset extension packets (OptionVault.close + packet 33).
+  const option = bindBilateralOption({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    side: 1,
+    kind: 0,
+    strike: 5_000_000n,
+    limit: 0n,
+    collateral: 5_000_000n,
+    premium: 500_000n,
+    expiry: EXPIRY,
+    deadline: DEADLINE,
+    writerPk: WRITER_KEY,
+    holderPk: HOLDER_KEY,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPk: BACKUP_A_KEY,
+  });
+  const vaultPrevTx = makePrevTx(option.vaultPkScript, 5_000_000n);
+  const closeOuts = [
+    { script: option.holderPkScript, amount: 2_000_000n },
+    { script: option.writerPkScript, amount: 3_000_000n },
+  ];
+  const wSig = new Uint8Array(64).fill(0x11);
+  const hSig = new Uint8Array(64).fill(0x22);
+  const offlineClose = buildOptionClose({
+    vault: {
+      script: option.vaultScript,
+      coin: { txid: vaultPrevTx.id, vout: 0, value: 5_000_000n, prevTx: vaultPrevTx.unsignedTx },
+    },
+    outputs: closeOuts,
+    writerSig: wSig,
+    holderSig: hSig,
+    closeDeadline: DEADLINE,
+    checkpoint: cp,
+  });
+  const dlBytes = new Uint8Array(8);
+  new DataView(dlBytes.buffer).setBigUint64(0, DEADLINE, true);
+  const vaultContract = openDerivativeContract(client, "OptionVault", option.vaultScript.args);
+  const upstreamClose = await vaultContract.functions
+    .close({ arkadeScript: [wSig, hSig] })
+    .from({
+      txid: vaultPrevTx.id,
+      vout: 0,
+      value: 5_000_000,
+      script: bytesToHex(vaultContract.pkScript),
+      sourceTx: vaultPrevTx.unsignedTx,
+    } as never)
+    .to(closeOuts)
+    .withPacket(new UnknownPacket(33, dlBytes))
+    .build();
+
+  assert.deepEqual(upstreamClose.arkTx.toPSBT(), offlineClose.arkTx.toPSBT());
+  assert.equal(upstreamClose.checkpoints.length, offlineClose.checkpoints.length);
+  assert.deepEqual(upstreamClose.checkpoints[0]!.toPSBT(), offlineClose.checkpoints[0]!.toPSBT());
 });
