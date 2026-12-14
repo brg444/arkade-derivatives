@@ -5,5 +5,5 @@
     "outDir": "dist",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "artifacts/*.artifact.json"]
+  "include": ["src/**/*.ts", "artifacts/*.artifact.json", "contract-manifest.json"]
 }

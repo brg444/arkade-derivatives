@@ -40,7 +40,7 @@ All three packages are 100% browser-compatible with zero Node daemon, SQLite, or
 
 | Package | Runtime | Responsibility | Start here |
 | --- | --- | --- | --- |
-| [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | Browser, Node, & Go VM | Eight frozen Arkade Script contracts, direct JSON artifacts, Go VM suites | [ark/](packages/contracts/ark), [artifacts/](packages/contracts/artifacts), [go/](packages/contracts/go) |
+| [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | Browser, Node, & Go VM | Eight frozen Arkade Script contracts, direct JSON artifacts, [contract-manifest.json](packages/contracts/contract-manifest.json), Go VM suites | [ark/](packages/contracts/ark), [artifacts/](packages/contracts/artifacts), [contract-manifest.json](packages/contracts/contract-manifest.json), [go/](packages/contracts/go) |
 | [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Browser & Node | Contract-matching BigInt payoffs, Black-76 pricing and Greeks, quote ranking | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts), [ranking.ts](packages/pricing/src/ranking.ts) |
 | [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | Browser & Node | Native `ArkadeContract` bindings, v3 spend & v2 renewal builders, sighashes, DIA & series/order verifiers | [native.ts](packages/sdk/src/native.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts), [series/verify.ts](packages/sdk/src/series/verify.ts) |
 
@@ -101,11 +101,20 @@ Consider a call backed by `100,000` sats with a `$50,000` strike and a `$60,000`
 
 ## Security and trust model
 
+### Enforcement is not price truth
+
+| What the native contracts check | What applications and users still rely on |
+| --- | --- |
+| Exact Taproot continuation scripts (`OP_TUNNEL`), Bitcoin and asset conservation, payout floors, dust remainders, and 1:1 `Long`/`Short` mint and burn symmetry. | Offchain price feed honesty, exchange median quality, and independent operation of the three oracle signers and DIA Lasernet publisher. |
+| Valid low-S DIA EIP-712 signature inside `[expiry, expiry + 60]` paired with 2-of-3 pinned oracle Schnorr signatures (`SeriesVault`) or primary/backup oracle (`OptionVault`). | Independent wallet verification of all seven mainnet key pins (`3` oracles, `2` guardians, `2` keepers) and live indexer completeness before funding. |
+| Exact limit prices, partial-fill minimums, post-deadline CLTV/wall-clock refunds (`OrderIntent`, `SeriesOpenIntent`, `SeriesExitIntent`), and authorized 1-of-2 keeper renewal (`reboard`). | Arkade Operator, signer, and indexer availability for offchain spends, renewals, and standalone recovery; persisting public receipts and txids before retrying uncertain submissions. |
+| Explicit onchain escape timelocks: `unilateral` (`operatorExitDelay`) on single-holder intents and `emergencySweep` (`emergencyDelay`, SDK floor `>= 30` days) on pooled vaults and mint lanes. | The two pinned guardians (`backupPkA + backupPkB`) for pooled `SeriesVault`/`SeriesMint` onchain emergency sweeps, plus external reserve reconciliation of vault Bitcoin against circulating supply. |
+
 - **Native single-operator signing:** [native.ts](packages/sdk/src/native.ts) compiles every artifact with `{ singleOperatorKey: true }` (`OP⊕f`, targeting `arkd >= 0.9.27`, zero external emulator sidecar) and exposes `openDerivativeContract(client, name, args)` returning first-class `@arkade-os/sdk` `ArkadeContract` instances usable directly with `ArkadeTransactionBuilder`.
-- **DIA Lasernet + oracle quorum:** `decodeIntent` ([dia.ts](packages/sdk/src/dia.ts)) canonicalizes high-S ECDSA signatures at registry ingress, while `diaKeyIndex` and settlement builders strictly enforce low-S and reject mismatched `diaKey` values to match `emulator`'s VM verifier. [DiaCsfs](packages/contracts/ark/dia_csfs.ark) verifies a pinned BTC/USD print inside `[expiry, expiry + 60]` paired with one oracle signature for `OptionVault` (primary, or backup after `+6h`) or a 2-of-3 quorum over the same `(expiry, price, time)` for `SeriesVault`.
-- **Series identity & wallet pins:** On Bitcoin mainnet, [verifySeriesDescriptor](packages/sdk/src/series/verify.ts) requires all seven wallet-pinned keys (`3` oracles, `2` guardians, `2` keepers). Before funding, require `ok && !structuralOnly` from [verifySeriesLive](packages/sdk/src/series/audit.ts), which verifies the placeholder burn, mint bindings, and current control holders while relying on indexer completeness. Reconcile `SeriesVault` Bitcoin reserves against circulating supply separately.
+- **Published contract identity:** [contract-manifest.json](packages/contracts/contract-manifest.json) (exported as `CONTRACT_MANIFEST` and `@arkade-os/derivatives-contracts/manifest.json`) records SHA-256 hashes of every `.ark` source, compiled `.artifact.json`, `codeHash`, `fingerprint`, constructor count, and entrypoint list. Matching hashes prove file identity only; they do not establish an audit or production readiness.
+- **Standalone recovery:** [examples/recovery/recover.mjs](examples/recovery/recover.mjs) ([docs/recovery.md](docs/recovery.md)) inspects and executes permissionless intent cancels, matched-pair burns, and 2-of-3 quorum maturity redemptions directly from public JSON receipts against stock `arkd` and the indexer, dry-run by default with `--execute` opt-in.
+- **DIA Lasernet + oracle quorum:** `decodeIntent` ([dia.ts](packages/sdk/src/dia.ts)) canonicalizes high-S ECDSA signatures at registry ingress, while `diaKeyIndex` and settlement builders strictly enforce low-S and reject mismatched `diaKey` values to match `emulator`'s VM verifier.
 - **Authorized renewal:** Either authorized keeper (`keeperPkA || keeperPkB`) can sign v2 `register` and `delete` renewal proofs via `signReboardProof` ([native.ts](packages/sdk/src/native.ts)), while `OP_TUNNEL` preserves the script, value, and assets. An optional trailing pure-Bitcoin VTXO (`ReboardFeeFunding`) pays non-zero Operator intent fees without modifying contract bytecode.
-- **Onchain recovery:** The [SDK](packages/sdk/src/series/contracts.ts) enforces a minimum relative delay of ~30 days (`MIN_EMERGENCY_DELAY_S`), while `SeriesVault` and `SeriesMint` enforce their configured `emergencyDelay` for the 2-of-2 guardian sweep (`backupPkA + backupPkB`). Token holders depend on those guardians for this fallback path. [OptionVault](packages/contracts/ark/option_vault.ark) provides separate writer+holder cooperative (`unilateral`) and writer/holder+backup (`recoverWithWriter` / `recoverWithHolder`) L1 recovery leaves.
 
 ---
 
@@ -214,7 +223,9 @@ Run these checks from the repository root (Go suites use Go `1.27.4`):
 ## Further documentation
 
 - [docs/architecture.md](docs/architecture.md) — Spend trace, evidence boundaries, funding, recovery, and contract map
+- [docs/recovery.md](docs/recovery.md) — Standalone receipt-driven recovery CLI (`inspect`, `cancel`, `burn`, `redeem`)
 - [packages/contracts/README.md](packages/contracts/README.md) — Full coin model, transaction diagrams, and leaf-by-leaf spend tables
+- [packages/contracts/contract-manifest.json](packages/contracts/contract-manifest.json) — Published source/artifact SHA-256 hashes, `codeHash`, and ABI summary
 - [docs/upstream.md](docs/upstream.md) — Pinned upstream revisions (`compiler`, `ts-sdk`, `spellbook`, `emulator`, `arkd`) and ownership map
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Toolchain setup, verification order, and PR review rules
 - [AGENTS.md](AGENTS.md) — Working rules for contributors and automated agents

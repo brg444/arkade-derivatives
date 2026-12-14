@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   ALL_CONTRACT_ARTIFACTS,
+  CONTRACT_MANIFEST,
   OPTION_INTENT_ARTIFACT,
   OPTION_VAULT_ARTIFACT,
   ORDER_INTENT_ARTIFACT,
@@ -52,4 +53,28 @@ test("all 8 native arkd v0.2 contract artifacts expose valid hashes and single-o
   assert.ok(SERIES_MINT_ARTIFACT.functions.some((f) => f.name === "emergencySweep"));
   assert.ok(SERIES_VAULT_ARTIFACT.functions.some((f) => f.name === "emergencySweep"));
   assert.ok(OPTION_VAULT_ARTIFACT.functions.some((f) => f.name === "unilateral"));
+});
+
+test("published contract-manifest.json matches all 8 artifacts and 4 shared Arkade libraries", () => {
+  assert.match(CONTRACT_MANIFEST.compiler, /^@arkade-os\/compiler@/);
+  assert.equal(CONTRACT_MANIFEST.contracts.length, 8);
+  assert.equal(CONTRACT_MANIFEST.libraries.length, 4);
+
+  for (const entry of CONTRACT_MANIFEST.contracts) {
+    const artifact = ALL_CONTRACT_ARTIFACTS[entry.name as keyof typeof ALL_CONTRACT_ARTIFACTS];
+    assert.ok(artifact, `manifest entry ${entry.name} missing from ALL_CONTRACT_ARTIFACTS`);
+    assert.match(entry.sourceSha256, /^[0-9a-f]{64}$/);
+    assert.match(entry.artifactSha256, /^[0-9a-f]{64}$/);
+    assert.equal(entry.codeHash, artifact.codeHash);
+    assert.equal(entry.fingerprint, artifact.fingerprint);
+    assert.equal(entry.constructorInputs, artifact.constructorInputs.length);
+    assert.deepEqual(
+      entry.entrypoints,
+      artifact.functions.map((fn) => fn.name),
+    );
+  }
+  for (const lib of CONTRACT_MANIFEST.libraries) {
+    assert.match(lib.source, /^ark\/.*\.ark$/);
+    assert.match(lib.sha256, /^[0-9a-f]{64}$/);
+  }
 });

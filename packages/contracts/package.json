@@ -7,9 +7,10 @@
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
     },
-    "./artifacts/*": "./dist/artifacts/*"
+    "./artifacts/*": "./dist/artifacts/*",
+    "./manifest.json": "./dist/contract-manifest.json"
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark"],
+  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark", "contract-manifest.json"],
   "scripts": {
     "compile": "node scripts/compile.mjs",
     "check": "node scripts/compile.mjs --check",

@@ -27,7 +27,7 @@ jobs:
       - run: pnpm check:examples
       - run: pnpm check:browser
       - run: pnpm test
-      - run: node --test examples/series-trade/funding.test.mjs examples/series-trade/renew.test.mjs
+      - run: node --test examples/series-trade/funding.test.mjs examples/series-trade/renew.test.mjs examples/recovery/recover.test.mjs
       - run: pnpm example:order-intent
       - run: pnpm example:series-vault
       - run: node scripts/export-fixtures.mjs

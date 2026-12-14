@@ -1,3 +1,4 @@
+import contractManifest from "../contract-manifest.json" with { type: "json" };
 import optionIntentArtifact from "../artifacts/option_intent.artifact.json" with { type: "json" };
 import optionVaultArtifact from "../artifacts/option_vault.artifact.json" with { type: "json" };
 import orderIntentArtifact from "../artifacts/order_intent.artifact.json" with { type: "json" };
@@ -60,3 +61,29 @@ export const ALL_CONTRACT_ARTIFACTS = {
 
 export type DerivativeContractName = keyof typeof ALL_CONTRACT_ARTIFACTS;
 export type DerivativeContractArtifact = (typeof ALL_CONTRACT_ARTIFACTS)[DerivativeContractName];
+
+export type ContractManifestEntry = {
+  name: string;
+  source: string;
+  sourceSha256: string;
+  artifact: string;
+  artifactSha256: string;
+  codeHash: string;
+  fingerprint: string;
+  constructorInputs: number;
+  entrypoints: string[];
+};
+
+export type ContractManifestLibrary = {
+  source: string;
+  sha256: string;
+};
+
+export type ContractManifest = {
+  compiler: string;
+  note: string;
+  contracts: ContractManifestEntry[];
+  libraries: ContractManifestLibrary[];
+};
+
+export const CONTRACT_MANIFEST: ContractManifest = contractManifest;
