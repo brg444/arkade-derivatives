@@ -6,6 +6,7 @@ Use Node 22.21.1, pnpm 10.33.3 and Go 1.27.4. From the repository root, run the 
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm check:contracts
 pnpm build
+pnpm lint
 pnpm typecheck
 pnpm check:examples
 pnpm check:browser

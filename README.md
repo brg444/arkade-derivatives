@@ -31,7 +31,7 @@ All three packages are 100% browser-safe with zero Node daemon, SQLite, or HTTP 
 | --- | --- | --- | --- |
 | [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | 4 reusable `.ark` libraries (`files`), 8 frozen contracts + JSON artifacts, [contract-manifest.json](packages/contracts/contract-manifest.json) | `.`, `./lib/*`, `./contracts/*`, `./artifacts/*`, `./manifest.json` | [lib/](packages/contracts/lib), [contracts/](packages/contracts/contracts) |
 | [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Contract-matching BigInt payoffs, Black-76 pricing, Greeks, vol surface, product-neutral `OrderIntent` quote ranking | `.`, `./constants`, `./kinds`, `./payoffs`, `./black76`, `./greeks`, `./surface`, `./quotes`, `./ranking` | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts) |
-| [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | `ArkadeContract` bindings, `ArkadeTransactionBuilder` composition (`composeCovenantTx`), BIP-322 renewals, DIA & genesis verifiers | `.`, `./programs`, `./tx-builder`, `./reboard`, `./order-intent`, `./bilateral`, `./series`, `./dia` | [tx-builder.ts](packages/sdk/src/tx-builder.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts) |
+| [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | `ArkadeContract` bindings, `ArkadeTransactionBuilder` composition (`composeCovenantTx`), BIP-322 renewals, DIA & genesis verifiers | `.`, `./programs`, `./tx-builder`, `./reboard`, `./order-intent`, `./bilateral`, `./series`, `./dia`, `./sighash`, `./hex` | [tx-builder.ts](packages/sdk/src/tx-builder.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts) |
 
 ---
 
@@ -79,7 +79,7 @@ Full runnable examples live in [examples/order-intent/index.mjs](examples/order-
 | Command | Coverage |
 | --- | --- |
 | `pnpm check:contracts` | Frozen `codeHash` and artifact digests (`scripts/artifacts.json`), zero-warning `@arkade-os/sdk/compiler` compilation, and `contract-manifest.json` |
-| `pnpm build && pnpm typecheck` | Build (`tsup` for contracts, `tsc` for pricing/sdk) and strict type-check |
+| `pnpm build && pnpm lint && pnpm typecheck` | Build (`tsup` for contracts, `tsc` for pricing/sdk), Biome lint (`--error-on-warnings`), and strict type-check |
 | `pnpm check:examples` | Type-checks every `.mjs` example against published `@arkade-os/sdk` and workspace types |
 | `pnpm check:browser` | Scans all three packages for `node:*` built-ins and imports compiled dist under `--conditions=browser` |
 | `pnpm test` | Vitest suite across `contracts`, `pricing`, `sdk`, and example helpers |
@@ -93,6 +93,7 @@ Full runnable examples live in [examples/order-intent/index.mjs](examples/order-
 
 - [docs/architecture.md](docs/architecture.md) — Spend trace, evidence boundaries, funding, recovery builders, and contract map
 - [docs/upstream.md](docs/upstream.md) — Pinned upstream revisions, ownership map, and deferred Spellbook / compiler `0.3` / `@arkade-os/vm` upgrade triggers
+- [docs/arkade-options-comparison.md](docs/arkade-options-comparison.md) — Contract-level comparison against `ArkLabsHQ/arkade-options` (`^0.1.0` vs `^0.2.0`)
 - [packages/contracts/README.md](packages/contracts/README.md) — Coin model, flow diagrams, and leaf-by-leaf spend tables
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Toolchain setup, focused checks, regtest, and Mutinynet runs
 - [AGENTS.md](AGENTS.md) — Working rules for contributors and automated agents
