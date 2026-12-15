@@ -23,7 +23,7 @@ assert.equal(fees.length, 2);
 write("fee-renewal.json", fees);
 rmSync(vectors);
 
-const samples = JSON.parse(readFileSync("test/vm-parity/dia_samples.json"));
+const samples = JSON.parse(readFileSync("test/fixtures/dia_samples.json"));
 write("dia-signers.json", samples.map(sample => {
   const intent = {
     price: BigInt(sample.rawPrice), time: sample.sampleTime, nonce: BigInt(sample.nonce),

@@ -17,7 +17,7 @@ node packages/sdk/scripts/signer-vectors.mjs "$tmp/vectors.json"
 cp -R packages/contracts/artifacts "$tmp/"
 suite="$tmp/arkd/pkg/arkd-signer/derivatives"
 mkdir "$suite"
-cp scripts/arkd/parity_test.go test/vm-parity/helpers_test.go "$suite/"
+cp scripts/arkd/parity_test.go "$suite/"
 cd "$suite/.."
 # ark-lib supplies the wallet dependencies needed to reconstruct checkpoints.
 go work init . ../ark-lib

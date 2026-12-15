@@ -20,6 +20,7 @@ export default defineConfig({
     testTimeout: 15_000,
     include: [
       "packages/*/src/**/*.test.ts",
+      "test/vm/**/*.test.ts",
       "examples/**/*.test.mjs",
     ],
   },

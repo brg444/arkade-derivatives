@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@arkade-os/derivatives-contracts':
+        specifier: workspace:*
+        version: link:packages/contracts
       '@arkade-os/derivatives-pricing':
         specifier: workspace:*
         version: link:packages/pricing
@@ -17,6 +20,9 @@ importers:
       '@arkade-os/sdk':
         specifier: 0.5.22
         version: 0.5.22(@arkade-os/compiler@0.2.0)
+      '@arkade-os/vm':
+        specifier: 0.1.0-rc.0
+        version: 0.1.0-rc.0
       '@biomejs/biome':
         specifier: ^2.6.11
         version: 2.6.11
@@ -111,6 +117,10 @@ packages:
         optional: true
       expo-task-manager:
         optional: true
+
+  '@arkade-os/vm@0.1.0-rc.0':
+    resolution: {integrity: sha512-LJ9Ks2oEOYauztqW90CeeYzJpVbsn5DIhfEBVs3Ncapml9G4cvvoHuJNkcLvRJQ3lm130itaiToIPUjDlTTjbA==}
+    engines: {node: '>=22.3'}
 
   '@biomejs/biome@2.6.11':
     resolution: {integrity: sha512-wq+B0OXvf8+cCQZmkkxA86PGQnzoDnfi5H3fKGMxVSR01eM9ujMHddkTbxGjt1uiUey/H7R6+7NJo7Z6HMY3uA==}
@@ -1258,6 +1268,8 @@ snapshots:
       - bufferutil
       - ecpair
       - utf-8-validate
+
+  '@arkade-os/vm@0.1.0-rc.0': {}
 
   '@biomejs/biome@2.6.11':
     optionalDependencies:

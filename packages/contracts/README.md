@@ -2,7 +2,7 @@
 
 Native Arkade Script (`pragma arkade ^0.2.0`) covenants for Bitcoin-settled bilateral options and tokenized fungible derivative series on Arkade (`arkd >= 0.9.27`, single-operator-key `OP⊕f`).
 
-Every contract compiles deterministically through `@arkade-os/sdk/compiler` (`@arkade-os/compiler@0.2.0`, `{ singleOperatorKey: true, debug: false }`) with **zero warnings** (`scripts/compile.mjs` fails on any compiler diagnostic or lint warning) and executes in the quarantined Go VM parity suite (`test/vm-parity/`, `github.com/arkade-os/emulator/pkg/arkade@v0.2.0` + `github.com/arkade-os/arkd/pkg/ark-lib`) with byte-for-byte Taproot script parity against `@arkade-os/derivatives-sdk`.
+Every contract compiles deterministically through `@arkade-os/sdk/compiler` (`@arkade-os/compiler@0.2.0`, `{ singleOperatorKey: true, debug: false }`) with **zero warnings** (`scripts/compile.mjs` fails on any compiler diagnostic or lint warning) and executes in TypeScript via Vitest + `@arkade-os/vm` (`emulator@v0.2.2` WASM under `test/vm/`) with byte-for-byte Taproot script parity verified against `arkd v0.9.27` (`pnpm test:signer`).
 
 Reusable `.ark` libraries live in `lib/` and are exported as `files: Record<string, string>` (keyed by `@arkade-os/derivatives-contracts/lib/<name>.ark`) matching `@arkade-os/spellbook` and `arkade init --kind lib`. Concrete entry contracts live in `contracts/`.
 
@@ -119,7 +119,7 @@ flowchart LR
 | `cancelCltv` / `cancelAuto()` | Tapscript CLTV + Arkade Script | `after(deadline)` + `OP⊕cancelAuto` | Consensus CLTV refund preserving 100% of remaining Bitcoin and assets to `userScript`. |
 | `unilateral` | Pure Tapscript (L1) | `older(operatorExitDelay)` + `userPk` | Unilateral L1 escape hatch if the Arkade operator halts. |
 
-`OrderIntent` is verified directly inside Go's native `arkd-signer` VM via `test/vm-parity/order_intent_test.go` (`TestOrderIntentNativeVM`) and `TestGoldenNativeTaprootParity`.
+`OrderIntent` is verified directly inside `@arkade-os/vm` (`emulator@v0.2.2` WASM) via `test/vm/order-intent.test.ts` and against `arkd v0.9.27` via `pnpm test:signer`.
 
 ---
 

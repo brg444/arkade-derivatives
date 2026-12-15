@@ -27,7 +27,7 @@ import { diaKeyIndex, intentSigned, localDiaFeed, resolveDiaKey } from "./dia.js
 import { hexToBytes } from "./hex.js";
 
 const observations = JSON.parse(
-  readFileSync(new URL("../../../test/vm-parity/dia_samples.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../test/fixtures/dia_samples.json", import.meta.url), "utf8"),
 );
 for (const sample of observations) {
   test("settlement accepts only the matching low-S signature for DIA key " + sample.diaKey, () => {

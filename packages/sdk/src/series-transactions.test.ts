@@ -201,7 +201,7 @@ test("user-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, bur
 
   // Kind 1 (Inverse Put Spread) quorum redemption works identically through planSeriesVaultRedeem
   const [sample] = JSON.parse(
-    readFileSync(new URL("../../../test/vm-parity/dia_samples.json", import.meta.url), "utf8"),
+    readFileSync(new URL("../../../test/fixtures/dia_samples.json", import.meta.url), "utf8"),
   );
   const putSeries = bindSeries({
     operatorKey: OP_KEY,

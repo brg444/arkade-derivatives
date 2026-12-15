@@ -2,13 +2,13 @@
 
 Product-neutral Bitcoin financial contracts, pricing mathematics, and independent client-side SDK bindings built on Arkade Script (`pragma arkade ^0.2.0`, native `arkd >= 0.9.27` single-operator-key signing). Writers and holders can lock Bitcoin in bilateral option vaults, issuers can pool Bitcoin to mint 1:1 fungible long and short tokens, and counterparties can settle four-rail atomic swaps with recursive partial fills.
 
-> **Review status:** Deterministic compilation via `@arkade-os/sdk/compiler`, Vitest unit suites, browser-safety checks across all three packages, upstream `ArkadeContract`/`ArkadeTransactionBuilder` composition, Go VM execution, and `arkd v0.9.27` signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
+> **Review status:** Deterministic compilation via `@arkade-os/sdk/compiler`, Vitest unit and `@arkade-os/vm` WASM contract-execution suites, browser-safety checks across all three packages, upstream `ArkadeContract`/`ArkadeTransactionBuilder` composition, and `arkd v0.9.27` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
 
 ---
 
 ## Five-minute quick start
 
-Use Node `22.21.1`, pnpm `10.33.3`, and Go `1.27.4` (for VM parity and release-signer checks).
+Use Node `22.21.1` and pnpm `10.33.3` (plus Go `1.27.4` only for the optional `arkd v0.9.27` release-signer replay).
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -19,7 +19,7 @@ pnpm example:series-vault
 ```
 
 - **15-minute `OrderIntent` trace:** Run `pnpm example:order-intent`, then read [order_intent.ark](packages/contracts/contracts/order_intent.ark), [programs.ts](packages/sdk/src/programs.ts), [tx-builder.ts](packages/sdk/src/tx-builder.ts), and [order-intent.ts](packages/sdk/src/primitives/order-intent.ts).
-- **VM & release-signer parity:** Run `pnpm test:vm` (`test/vm-parity/`) and `pnpm test:signer` (replaying all 8 Taproot trees and 35 signed PSBTs against `arkd v0.9.27`).
+- **VM & release-signer parity:** `pnpm test` runs all Vitest unit suites plus `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract execution across all 8 contracts (`pnpm test:vm` runs `test/vm/` alone). Run `pnpm test:signer` to replay all 8 Taproot trees, 35 signed PSBTs, `reboard` proofs, and L1 Tapscript exits against `arkd v0.9.27`.
 
 ---
 
@@ -82,10 +82,10 @@ Full runnable examples live in [examples/order-intent/index.mjs](examples/order-
 | `pnpm build && pnpm lint && pnpm typecheck` | Build (`tsup` for contracts, `tsc` for pricing/sdk), Biome lint (`--error-on-warnings`), and strict type-check |
 | `pnpm check:examples` | Type-checks every `.mjs` example against published `@arkade-os/sdk` and workspace types |
 | `pnpm check:browser` | Scans all three packages for `node:*` built-ins and imports compiled dist under `--conditions=browser` |
-| `pnpm test` | Vitest suite across `contracts`, `pricing`, `sdk`, and example helpers |
+| `pnpm test` | Vitest suite across `contracts`, `pricing`, `sdk`, example helpers, and `@arkade-os/vm` contract execution (`test/vm/`) |
+| `pnpm test:vm` | `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract execution suite across all 8 compiled contracts (`test/vm/`) |
 | `pnpm example:order-intent` / `pnpm example:series-vault` | Offline end-to-end `ArkadeTransactionBuilder` and genesis-audit walkthroughs |
-| `pnpm test:vm` | Quarantined Go VM parity suite (`test/vm-parity/`, `emulator@v0.2.0`) |
-| `pnpm test:signer` | Replays all 8 native Taproot trees, sighashes, bilateral close, and fee-funded renewals against pinned `arkd v0.9.27` |
+| `pnpm test:signer` | Replays all 8 native Taproot trees, 35 signed PSBTs, `reboard` canonicalization checks, and L1 Tapscript exits against pinned `arkd v0.9.27` |
 
 ---
 

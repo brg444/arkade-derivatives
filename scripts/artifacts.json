@@ -18,6 +18,6 @@
     "packages/contracts/artifacts/series_mint.artifact.json": "e46184ddabc03686cf56065571e484aeead6dbd216670d298d27646be34e0689",
     "packages/contracts/artifacts/series_open_intent.artifact.json": "09a7a8f00370ca0f1b4a87d53c9b255f28e5193c6953e5bb9f3d12186bed6431",
     "packages/contracts/artifacts/series_vault.artifact.json": "c9712cdb22279b3dfff369fd95217b1fb40e5179d70b584a9a2f17c538dca41b",
-    "test/vm-parity/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
+    "test/fixtures/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
   }
 }

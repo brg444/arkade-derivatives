@@ -1,6 +1,6 @@
 # Contributing
 
-Use Node 22.21.1, pnpm 10.33.3 and Go 1.27.4. From the repository root, run the following checks in order.
+Use Node 22.21.1 and pnpm 10.33.3 (plus Go 1.27.4 for `pnpm test:signer`). From the repository root, run the following checks in order.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -13,7 +13,6 @@ pnpm check:browser
 pnpm test
 pnpm example:order-intent
 pnpm example:series-vault
-pnpm test:vm
 pnpm test:signer
 test -z "$(git status --porcelain)"
 ```
@@ -22,21 +21,17 @@ Build before running the browser check, examples, tests, or signer replay becaus
 
 The compiler rejects warnings and verifies all eight frozen artifacts. The frozen digests in scripts/artifacts.json also catch coordinated changes to source and output. Keep the original address and leaf commitments in scripts/arkd/trees.json intact.
 
-The VM suite executes compiled leaves. The signer suite checks all eight native Taproot trees, sighashes, cooperative close, and fee-funded renewal proofs against the pinned arkd v0.9.27 release. The separate Go VM suite checks DIA settlement, `OrderIntent`, and asset redemption. The [signer script](scripts/arkd/test.sh) fetches the release from GitHub and runs Go tests with `-mod=readonly` in a temporary directory. To use a local clone containing the pinned commit, set `ARKD_REPO` to its absolute path. A cold Go cache still requires network access. Test live Operator flows separately.
-
-Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable module. This check is advisory.
+`pnpm test` includes the `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract-execution suite under `test/vm/` (`pnpm test:vm` runs it alone) covering all eight contracts, DIA settlement, `OrderIntent`, series mint/burn/redeem, and audit regressions. The [signer script](scripts/arkd/test.sh) (`pnpm test:signer`) fetches the pinned `arkd v0.9.27` release from GitHub and runs Go tests with `-mod=readonly` in a temporary directory to check all eight native Taproot trees, 35 signed PSBTs, `reboard` (`OP_INSPECTINTENTMESSAGE`) negative/canonicalization cases, and L1 Tapscript (`cancelCltv` / `emergencySweep`) exits. To use a local clone containing the pinned commit, set `ARKD_REPO` to its absolute path. A cold Go cache still requires network access. Test live Operator flows separately.
 
 In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.
 
-For a focused review, run `pnpm example:order-intent`, then `pnpm exec vitest run packages/sdk/src/primitives/order-intent.test.ts` and `(cd test/vm-parity && go test -mod=readonly -count=1 -run TestOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
+For a focused review, run `pnpm example:order-intent`, then `pnpm exec vitest run packages/sdk/src/primitives/order-intent.test.ts test/vm/order-intent.test.ts`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
 
-After the build, these focused checks follow the two settlement paths through the SDK and VM. The complete VM suite also covers Taproot parity and audit regressions.
+After the build, these focused checks follow the two settlement paths through the SDK and WASM VM:
 
 ```sh
-pnpm exec vitest run packages/sdk/src/dia.test.ts packages/sdk/src/tx-builder.test.ts
-(cd test/vm-parity && go test -mod=readonly -count=1 -run '^TestBilateralOptionIntentAndVaultNativeArkd$')
-pnpm exec vitest run packages/sdk/src/series-genesis.test.ts packages/sdk/src/series-transactions.test.ts packages/sdk/src/series-verification.test.ts
-(cd test/vm-parity && go test -mod=readonly -count=1 -run '^TestSeriesAtomicOpen')
+pnpm exec vitest run packages/sdk/src/dia.test.ts packages/sdk/src/tx-builder.test.ts test/vm/bilateral.test.ts
+pnpm exec vitest run packages/sdk/src/series-genesis.test.ts packages/sdk/src/series-transactions.test.ts packages/sdk/src/series-verification.test.ts test/vm/series.test.ts
 ```
 
 ## Two-wallet regtest

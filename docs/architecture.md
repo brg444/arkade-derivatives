@@ -6,7 +6,7 @@ Start with [OrderIntent](../packages/contracts/contracts/order_intent.ark). The 
 2. [bindOrderIntent](../packages/sdk/src/primitives/order-intent.ts) binds the artifact through [programs.ts](../packages/sdk/src/programs.ts) using native single-operator-key derivation (`OP⊕f`). Callers holding an `@arkade-os/sdk` `Arkade` client instantiate the same contract via `openDerivativeContract(client, "OrderIntent", args)`.
 3. For a partial fill, input 0 spends the order. Output 0 pays the user, output 1 returns the exact remainder to the original script, and output 2 pays the solver. [planOrderPartialFill](../packages/sdk/src/primitives/order-intent.ts) rounds the minimum payment up and returns a pure `CovenantTxPlan`.
 4. [composeCovenantTx](../packages/sdk/src/tx-builder.ts) translates any `CovenantTxPlan` directly onto upstream `ArkadeTransactionBuilder` (`client.transaction()`). Callers holding a live `Arkade` client chain `.build()` or `.send()`, while `buildPlannedCovenantTx(plan, opts)` accepts `{ client }`, cached `{ operatorInfo }`, or an offline `{ checkpoint, network }` fallback for sighash signing and tests. The next spend references the actual remainder outpoint through its checkpoint, making completion and refund mutually exclusive.
-5. [Go VM parity tests](../test/vm-parity/order_intent_test.go) execute the compiled leaves. A local build cannot establish that an Operator accepted a transaction or that its outputs appear in the indexer.
+5. [Contract VM tests](../test/vm/order-intent.test.ts) execute the compiled leaves in `@arkade-os/vm` (`emulator@v0.2.2` WASM). A local build cannot establish that an Operator accepted a transaction or that its outputs appear in the indexer.
 
 ## Evidence boundaries
 

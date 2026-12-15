@@ -19,7 +19,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 1.27.4
-          cache-dependency-path: test/vm-parity/go.sum
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check:contracts
       - run: pnpm build
@@ -31,20 +30,5 @@ jobs:
       - run: pnpm example:order-intent
       - run: pnpm example:series-vault
       - run: node scripts/export-fixtures.mjs
-      - run: pnpm test:vm
       - run: pnpm test:signer
       - run: test -z "$(git status --porcelain)"
-
-  emulator-next:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: test/vm-parity/go.mod
-          cache-dependency-path: test/vm-parity/go.sum
-      - run: bash scripts/test-emulator-next.sh

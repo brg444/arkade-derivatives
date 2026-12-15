@@ -62,7 +62,7 @@ import {
 } from "./test-fixtures.js";
 
 test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts", () => {
-  const goldenPath = new URL("../../../test/vm-parity/golden_native_pkscripts.json", import.meta.url);
+  const goldenPath = new URL("../../../test/fixtures/golden_native_pkscripts.json", import.meta.url);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
 
   const option = bindBilateralOption({
