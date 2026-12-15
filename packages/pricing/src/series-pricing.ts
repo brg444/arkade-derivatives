@@ -1,5 +1,4 @@
 import {
-  callIntrinsicFractionBtc,
   deepItmSpreadFraction,
   seriesLongFairFraction,
 } from "./black76.js";
@@ -62,7 +61,7 @@ export type SeriesIndicativePricing = {
   fairLongFraction: number;
   /** Fair Bitcoin fraction of 1 Short token (`1 - fairLongFraction`). */
   fairShortFraction: number;
-  /** Desk all-in ask Bitcoin fraction for 1 Long token (`fair + openSpread`, floored at intrinsic for kind 0). */
+  /** Desk all-in ask Bitcoin fraction for 1 Long token (`min(1, fair + openSpread)`). */
   askLongFraction: number;
   /** Desk bid Bitcoin fraction for 1 Long token (`max(0, fair - closeSpread)`). */
   bidLongFraction: number;
@@ -111,7 +110,6 @@ function computeSeriesCore(
   days: number;
   fairLongFraction: number;
   spreadFraction: number;
-  intrinsicFraction: number;
 } | null {
   const kind: SeriesKind = series.kind ?? 0;
   try {
@@ -147,7 +145,6 @@ function computeSeriesCore(
   if (!Number.isFinite(fairLongFraction) || fairLongFraction <= 0 || fairLongFraction >= 1) return null;
 
   let spreadFraction: number;
-  let intrinsicFraction = 0;
 
   if (kind === 0) {
     const bilateralKind: 0 | 7 = series.strike2 > 0n ? 7 : 0;
@@ -174,19 +171,14 @@ function computeSeriesCore(
       extrinsicSpreadBps,
       minSpreadBps,
     });
-    intrinsicFraction = callIntrinsicFractionBtc(bilateralKind, env.spotCents, strike1Cents, strike2Cents);
   } else {
     const bps = env.putSpreadBps ?? DEFAULT_SPREAD_BPS;
     const minBps = useCloseSpreads ? (env.minCloseSpreadBps ?? DEFAULT_MIN_CLOSE_SPREAD_BPS) : 0;
     spreadFraction = Math.max(minBps / 10_000, fairLongFraction * (bps / 10_000));
-    const effSpot = strike2Cents > 0 && env.spotCents < strike2Cents ? strike2Cents : env.spotCents;
-    if (effSpot < strike1Cents) {
-      intrinsicFraction = Math.min(1, (strike1Cents - effSpot) / env.spotCents);
-    }
   }
 
   if (!Number.isFinite(spreadFraction) || spreadFraction < 0) return null;
-  return { kind, years, days, fairLongFraction, spreadFraction, intrinsicFraction };
+  return { kind, years, days, fairLongFraction, spreadFraction };
 }
 
 /**
@@ -201,7 +193,7 @@ export function priceSeriesIndicative(
   const closeCore = computeSeriesCore(series, env, true);
   if (!openCore || !closeCore) return null;
 
-  const askLongFraction = Math.max(openCore.intrinsicFraction, openCore.fairLongFraction + openCore.spreadFraction);
+  const askLongFraction = Math.min(1, openCore.fairLongFraction + openCore.spreadFraction);
   if (!Number.isFinite(askLongFraction) || askLongFraction >= 1 - MIN_SHORT_FRACTION) {
     return null;
   }
@@ -286,6 +278,111 @@ export function quoteSeriesTrade(input: {
       priceSats,
       priceUsdCents,
       priceUsdUnits,
+      daysToMaturity: core.days,
+    },
+  };
+}
+
+export type SeriesSpendRailInput =
+  | { settlementRail: "btc"; spendSats: bigint }
+  | { settlementRail: "usd"; spendUsdUnits: bigint; usdDecimals?: number };
+
+/**
+ * Product-neutral fixed-spend buy quote for Long or Short tokens of any standardized series
+ * (`kind 0` Call / Capped call or `kind 1` Inverse Put / Put Spread). Preserves the exact spend
+ * amount in `priceSats` (BTC rail) or `priceUsdUnits` (USD rail) so competing quotes share an
+ * identical `give.amount` for `rankOrderQuotes`, and fails closed if resulting `qtySats` exceeds `Q_MAX`.
+ */
+export function quoteSeriesBuyBySpend(
+  input: {
+    series: SeriesTerms;
+    tokenSide: "long" | "short";
+    /** Minimum output quantity in satoshis (default `DUST_SATS + 1n`; pass `MIN_MINT_SATS` when minting on demand). */
+    minQtySats?: bigint;
+    env: SeriesPricingEnv;
+  } & SeriesSpendRailInput,
+): { ok: true; quote: SeriesTradeQuoteCalc } | { ok: false; reason: string } {
+  const { series, tokenSide, env } = input;
+  const minQtySats = input.minQtySats ?? DUST_SATS + 1n;
+  if (minQtySats <= DUST_SATS || minQtySats > Q_MAX) {
+    return { ok: false, reason: "qty_sats" };
+  }
+  if (!validPositiveFinite(env.fundingRate) || env.fundingRate > 1) {
+    return { ok: false, reason: "funding rate" };
+  }
+  const core = computeSeriesCore(series, env, false);
+  if (!core) return { ok: false, reason: "series unavailable" };
+
+  const fairFraction = tokenSide === "long" ? core.fairLongFraction : Math.max(0, 1 - core.fairLongFraction);
+  const quotedFraction = Math.min(1, fairFraction + core.spreadFraction);
+  if (!Number.isFinite(quotedFraction) || quotedFraction <= 0 || quotedFraction >= 1) {
+    return { ok: false, reason: "unquotable price" };
+  }
+
+  if (input.settlementRail === "btc") {
+    const spendSats = input.spendSats;
+    if (spendSats <= DUST_SATS || spendSats > ORDER_MAX_UNITS) {
+      return { ok: false, reason: "spend_sats" };
+    }
+    const rawQtySats = Number(spendSats) / quotedFraction;
+    if (!Number.isFinite(rawQtySats) || rawQtySats < 0 || rawQtySats >= Number(Q_MAX) + 1) {
+      return { ok: false, reason: "qty_sats" };
+    }
+    const qtySats = BigInt(Math.floor(rawQtySats));
+    if (qtySats < minQtySats || qtySats > Q_MAX) {
+      return { ok: false, reason: "qty_sats" };
+    }
+    const rawUsdCents = (Number(spendSats) / Number(SATS_PER_BTC)) * env.spotCents;
+    const priceUsdCents = BigInt(Math.ceil(rawUsdCents));
+    if (priceUsdCents <= 0n) return { ok: false, reason: "price below minimum" };
+    return {
+      ok: true,
+      quote: {
+        kind: core.kind,
+        side: "buy",
+        tokenSide,
+        qtySats,
+        settlementRail: "btc",
+        fairFraction,
+        quotedFraction,
+        priceSats: spendSats,
+        priceUsdCents,
+        priceUsdUnits: priceUsdCents,
+        daysToMaturity: core.days,
+      },
+    };
+  }
+
+  const spendUsdUnits = input.spendUsdUnits;
+  if (spendUsdUnits <= 0n || spendUsdUnits > ORDER_MAX_UNITS) {
+    return { ok: false, reason: "spend_usd_units" };
+  }
+  const scale = usdScaleFactor(input.usdDecimals ?? 2);
+  const spendUsdCentsFloat = Number(spendUsdUnits) / Number(scale);
+  const spendBtcSatsFloat = (spendUsdCentsFloat * Number(SATS_PER_BTC)) / env.spotCents;
+  const rawQtySats = spendBtcSatsFloat / quotedFraction;
+  if (!Number.isFinite(rawQtySats) || rawQtySats < 0 || rawQtySats >= Number(Q_MAX) + 1) {
+    return { ok: false, reason: "qty_sats" };
+  }
+  const qtySats = BigInt(Math.floor(rawQtySats));
+  if (qtySats < minQtySats || qtySats > Q_MAX) {
+    return { ok: false, reason: "qty_sats" };
+  }
+  const priceSats = BigInt(Math.ceil(spendBtcSatsFloat));
+  const priceUsdCents = (spendUsdUnits + scale - 1n) / scale;
+  return {
+    ok: true,
+    quote: {
+      kind: core.kind,
+      side: "buy",
+      tokenSide,
+      qtySats,
+      settlementRail: "usd",
+      fairFraction,
+      quotedFraction,
+      priceSats,
+      priceUsdCents,
+      priceUsdUnits: spendUsdUnits,
       daysToMaturity: core.days,
     },
   };

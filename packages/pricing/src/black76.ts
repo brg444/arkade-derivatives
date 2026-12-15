@@ -336,8 +336,12 @@ export function seriesLongFairFraction(
 }
 
 /**
- * Clean desk spread (as a fraction of collateral) for deep-ITM / collateral-funded calls (`kind 0` or `kind 7`):
- * applies annualized financing spread on strike K + percentage spread on the extrinsic put/cap vol wings only.
+ * Clean desk spread (as a fraction of collateral) for `kind 0` (uncapped call) or `kind 7`
+ * (capped call on 1x collateral): applies annualized financing spread on strike K + percentage
+ * spread on the OTM option wings. For ITM calls (`K1 <= F` and `K2 >= F`), uses exact
+ * `put(K1)` + `call(K2)` and `K1 / S0`; above `F`, uses true OTM wings `min(call, put)` and
+ * tapers the financing weight continuously by `k1Wing / atmCall` so ATM/OTM quotes and early-close
+ * bids never inflate on ITM intrinsic value.
  */
 export function deepItmSpreadFraction(
   input: {
@@ -356,14 +360,31 @@ export function deepItmSpreadFraction(
   if (!(spotCents > 0) || !(strikeCents > 0)) return 0;
   const t = Math.max(0, years);
   const { forward } = resolveForwardAndStrikePv(spotCents, strikeCents, t, input);
-  const putBtc = b76PutFractionBtc(forward, strikeCents, t, vol);
-  const capCallBtc = input.kind === 7 && limitCents > strikeCents
-    ? b76CallFractionBtc(forward, limitCents, t, input.limitVol ?? vol)
-    : 0;
+  const k1Wing = strikeCents <= forward
+    ? b76PutFractionBtc(forward, strikeCents, t, vol)
+    : Math.min(
+        b76CallFractionBtc(forward, strikeCents, t, vol),
+        b76PutFractionBtc(forward, strikeCents, t, vol),
+      );
+  let k2Wing = 0;
+  if (input.kind === 7 && limitCents > strikeCents) {
+    const v2 = input.limitVol ?? vol;
+    k2Wing = limitCents >= forward
+      ? b76CallFractionBtc(forward, limitCents, t, v2)
+      : Math.min(
+          b76CallFractionBtc(forward, limitCents, t, v2),
+          b76PutFractionBtc(forward, limitCents, t, v2),
+        );
+  }
+  let financingWeight = strikeCents / spotCents;
+  if (strikeCents > forward) {
+    const atmCall = b76CallFractionBtc(forward, forward, t, vol);
+    financingWeight = atmCall > 0 ? (forward / spotCents) * (k1Wing / atmCall) : 0;
+  }
   const finBps = input.financingSpreadBps ?? DEFAULT_FINANCING_SPREAD_BPS;
   const extBps = input.extrinsicSpreadBps ?? DEFAULT_EXTRINSIC_SPREAD_BPS;
   const minBps = input.minSpreadBps ?? 0;
-  const spread = (strikeCents / spotCents) * (finBps / 10_000) * t + (putBtc + capCallBtc) * (extBps / 10_000);
+  const spread = financingWeight * (finBps / 10_000) * t + (k1Wing + k2Wing) * (extBps / 10_000);
   return Math.max(minBps / 10_000, spread);
 }
 
