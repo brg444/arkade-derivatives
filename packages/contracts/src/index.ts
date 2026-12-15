@@ -81,7 +81,6 @@ export type ContractManifestLibrary = {
 
 export type ContractManifest = {
   compiler: string;
-  note: string;
   contracts: ContractManifestEntry[];
   libraries: ContractManifestLibrary[];
 };

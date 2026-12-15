@@ -1,6 +1,5 @@
 {
   "compiler": "@arkade-os/compiler@0.2.0",
-  "note": "SHA-256 hashes establish file identity only; they do not constitute a security audit or production readiness.",
   "contracts": [
     {
       "name": "OptionIntent",

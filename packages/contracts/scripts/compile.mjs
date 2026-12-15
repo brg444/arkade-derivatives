@@ -114,7 +114,6 @@ async function compileAll() {
 
   const manifest = {
     compiler: `@arkade-os/compiler@${compilerVersion}`,
-    note: "SHA-256 hashes establish file identity only; they do not constitute a security audit or production readiness.",
     contracts,
     libraries,
   };
