@@ -135,4 +135,19 @@ test("keeper fee input supports change and full consumption", async () => {
       }),
     /below dust/,
   );
+  await assert.rejects(
+    () =>
+      signReboardProof({
+        legs: [feeLeg],
+        cosignerPubkeyHex: cosignerHex,
+        auth: { kind: "keeper", keeperIdx: 0, signer: privFromByte(0x0b) },
+        feeFunding: {
+          coin: { ...feeCoin, assets: [{ assetId: `${"ab".repeat(32)}0000`, amount: 1n }] },
+          feeSats: 1_000n,
+          changeAddress: feeAddr,
+          signer: feeIdentity,
+        },
+      }),
+    /must not carry Arkade assets/,
+  );
 });

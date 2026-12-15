@@ -8,7 +8,7 @@ import {
 } from "../constants.js";
 import { VerificationError } from "../errors.js";
 import { bytesToHex, parseXOnlyPubkey } from "../hex.js";
-import type { OperatorBindingOpts } from "../native.js";
+import type { OperatorBindingOpts } from "../programs.js";
 import { bindSeries, type BoundSeries } from "./contracts.js";
 import { formatSeriesSymbol, seriesId } from "./id.js";
 

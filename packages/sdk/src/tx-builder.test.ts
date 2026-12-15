@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 
-import { arkade, DefaultVtxo, getArkPsbtFields, networks, OperatorKeyTweak, Transaction, UnknownPacket } from "@arkade-os/sdk";
+import {
+  arkade,
+  CSVMultisigTapscript,
+  DefaultVtxo,
+  Extension,
+  getArkPsbtFields,
+  networks,
+  OperatorKeyTweak,
+  Transaction,
+  UnknownPacket,
+  type OperatorInfo,
+} from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -12,14 +23,19 @@ import {
   bindSeriesExitIntent,
   bindSeriesGenesisVault,
   bindSeriesOpenIntent,
-  buildOptionClose,
-  buildOptionIntentCancel,
-  buildOptionSettle,
-  buildOptionSettleDiaBackup,
-  buildOrderFill,
+  buildPlainAssetTx,
+  buildPlannedCovenantTx,
   bytesToHex,
   CARRIER_SATS,
+  composeCovenantTx,
   openDerivativeContract,
+  planOptionClose,
+  planOptionIntentCancel,
+  planOptionSettle,
+  planOptionSettleDiaBackup,
+  planOrderFill,
+  planSeriesAtomicOpen,
+  planSeriesOpenCancel,
   signOptionClose,
 } from "./index.js";
 import {
@@ -178,7 +194,10 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
     value: 500_000n,
     prevTx: dummyPrevTx(option.intentPkScript, 500_000n),
   };
-  const cancelAuto = buildOptionIntentCancel({ option, intentCoin, auto: true, checkpoint: cp });
+  const cancelAuto = await buildPlannedCovenantTx(
+    planOptionIntentCancel({ option, intentCoin, auto: true }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
   assert.equal(cancelAuto.arkTx.lockTime, Number(DEADLINE));
   assert.equal(cancelAuto.checkpoints[0]!.lockTime, Number(DEADLINE));
   assert.equal(cancelAuto.arkTx.getInput(0).sequence, 0xfffffffe);
@@ -215,10 +234,9 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
       diaKey: 0n,
     },
     payouts: closeOuts,
-    checkpoint: cp,
   };
-  assert.throws(() => buildOptionSettle(settlement), /DIA signature/);
-  assert.throws(() => buildOptionSettleDiaBackup({ ...settlement, backupIdx: 0 }), /DIA signature/);
+  assert.throws(() => planOptionSettle(settlement), /DIA signature/);
+  assert.throws(() => planOptionSettleDiaBackup({ ...settlement, backupIdx: 0 }), /DIA signature/);
 
   const wSign = await signOptionClose({
     vault: { script: option.vaultScript, coin: vaultCoin },
@@ -226,6 +244,7 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
     closeDeadline: DEADLINE,
     signer: privFromByte(0x02),
     checkpoint: cp,
+    network: networks.mutinynet,
   });
   const hSign = await signOptionClose({
     vault: { script: option.vaultScript, coin: vaultCoin },
@@ -233,22 +252,25 @@ test("native arkd covenant spends attach OperatorKeyTweak and cancelCltv sets lo
     closeDeadline: DEADLINE,
     signer: privFromByte(0x03),
     checkpoint: cp,
+    network: networks.mutinynet,
   });
   assert.deepEqual(wSign.sighash, hSign.sighash);
   assert.equal(schnorr.verify(wSign.signature, wSign.sighash, WRITER_KEY), true);
   assert.equal(schnorr.verify(hSign.signature, hSign.sighash, HOLDER_KEY), true);
-  const closed = buildOptionClose({
-    vault: { script: option.vaultScript, coin: vaultCoin },
-    outputs: closeOuts,
-    writerSig: wSign.signature,
-    holderSig: hSign.signature,
-    closeDeadline: DEADLINE,
-    checkpoint: cp,
-  });
+  const closed = await buildPlannedCovenantTx(
+    planOptionClose({
+      vault: { script: option.vaultScript, coin: vaultCoin },
+      outputs: closeOuts,
+      writerSig: wSign.signature,
+      holderSig: hSign.signature,
+      closeDeadline: DEADLINE,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
   assert.equal(getArkPsbtFields(closed.arkTx, 0, OperatorKeyTweak)[0]!.length >= 4, true);
 });
 
-test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline buildOrderFill byte-for-byte", async () => {
+test("openDerivativeContract + upstream ArkadeTransactionBuilder matches planned builds byte-for-byte", async () => {
   const cp = testCheckpoint();
   const order = bindOrderIntent({
     operatorKey: OP_KEY,
@@ -279,55 +301,59 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
   const orderTxid = orderPrevTx.id;
   const takerTxid = takerPrevTx.id;
 
+  const baseInfo: OperatorInfo = {
+    version: "0.9.27",
+    signerPubkey: `02${bytesToHex(OP_KEY)}`,
+    forfeitPubkey: `02${bytesToHex(OP_KEY)}`,
+    forfeitAddress: "",
+    checkpointTapscript: bytesToHex(cp.script),
+    network: "mutinynet",
+    deprecatedSigners: [],
+    digest: "",
+    serviceStatus: {},
+    sessionDuration: 30n,
+    unilateralExitDelay: 2_048n,
+    boardingExitDelay: 2_048n,
+    utxoMinAmount: 330n,
+    utxoMaxAmount: -1n,
+    vtxoMinAmount: 330n,
+    vtxoMaxAmount: -1n,
+    dust: 330n,
+    fees: { intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" }, txFeeRate: "0" },
+  };
   const client = await arkade.Arkade.connect({
     network: networks.mutinynet,
-    arkade: {
-      getInfo: async () => ({
-        version: "0.9.27",
-        signerPubkey: `02${bytesToHex(OP_KEY)}`,
-        forfeitPubkey: `02${bytesToHex(OP_KEY)}`,
-        forfeitAddress: "",
-        checkpointTapscript: bytesToHex(cp.script),
-        network: "mutinynet",
-        sessionDuration: 30n,
-        unilateralExitDelay: 2_048n,
-        boardingExitDelay: 2_048n,
-        utxoMinAmount: 330n,
-        utxoMaxAmount: -1n,
-        vtxoMinAmount: 330n,
-        vtxoMaxAmount: -1n,
-        dust: 330n,
-        fees: { intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" }, txFeeRate: "0" },
-        scheduledSession: { nextStartTime: 0n, nextEndTime: 0n, period: 0n, duration: 0n, fees: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" } },
-      }),
-    } as never,
+    arkade: { getInfo: async () => baseInfo },
     indexer: {
+      getVtxos: async () => ({ vtxos: [] }),
       getVirtualTxs: async (txids: string[]) => ({
         txs: txids.map((id) =>
           Buffer.from((id === orderTxid ? orderPrevTx : takerPrevTx).toPSBT()).toString("base64"),
         ),
       }),
-    } as never,
+    },
   });
 
   const contract = openDerivativeContract(client, "OrderIntent", order.script.args);
   assert.equal(bytesToHex(contract.pkScript), bytesToHex(order.orderPkScript));
   assert.equal(contract.address, order.orderAddress);
 
-  const offline = buildOrderFill({
-    order,
-    orderCoin: { txid: orderTxid, vout: 0, value: 100_000n, prevTx: orderPrevTx.unsignedTx },
-    takerSpends: [
-      {
-        coin: { txid: takerTxid, vout: 0, value: CARRIER_SATS, prevTx: takerPrevTx.unsignedTx },
-        tapLeafScript: takerVtxo.forfeit(),
-        tapTree: takerVtxo.encode(),
-      },
-    ],
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 200_000n }],
-    takerReceivePkScript: takerVtxo.pkScript,
-    checkpoint: cp,
-  });
+  const offline = await buildPlannedCovenantTx(
+    planOrderFill({
+      order,
+      orderCoin: { txid: orderTxid, vout: 0, value: 100_000n, prevTx: orderPrevTx.unsignedTx },
+      takerSpends: [
+        {
+          coin: { txid: takerTxid, vout: 0, value: CARRIER_SATS, prevTx: takerPrevTx.unsignedTx },
+          tapLeafScript: takerVtxo.forfeit(),
+          tapTree: takerVtxo.encode(),
+        },
+      ],
+      takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 200_000n }],
+      takerReceivePkScript: takerVtxo.pkScript,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
 
   const upstream = await contract.functions
     .fill()
@@ -337,7 +363,7 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
       value: 100_000,
       script: bytesToHex(contract.pkScript),
       sourceTx: orderPrevTx.unsignedTx,
-    } as never)
+    })
     .fund([
       {
         txid: takerTxid,
@@ -391,17 +417,19 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
   ];
   const wSig = new Uint8Array(64).fill(0x11);
   const hSig = new Uint8Array(64).fill(0x22);
-  const offlineClose = buildOptionClose({
-    vault: {
-      script: option.vaultScript,
-      coin: { txid: vaultPrevTx.id, vout: 0, value: 5_000_000n, prevTx: vaultPrevTx.unsignedTx },
-    },
-    outputs: closeOuts,
-    writerSig: wSig,
-    holderSig: hSig,
-    closeDeadline: DEADLINE,
-    checkpoint: cp,
-  });
+  const offlineClose = await buildPlannedCovenantTx(
+    planOptionClose({
+      vault: {
+        script: option.vaultScript,
+        coin: { txid: vaultPrevTx.id, vout: 0, value: 5_000_000n, prevTx: vaultPrevTx.unsignedTx },
+      },
+      outputs: closeOuts,
+      writerSig: wSig,
+      holderSig: hSig,
+      closeDeadline: DEADLINE,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
   const dlBytes = new Uint8Array(8);
   new DataView(dlBytes.buffer).setBigUint64(0, DEADLINE, true);
   const vaultContract = openDerivativeContract(client, "OptionVault", option.vaultScript.args);
@@ -413,7 +441,7 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
       value: 5_000_000,
       script: bytesToHex(vaultContract.pkScript),
       sourceTx: vaultPrevTx.unsignedTx,
-    } as never)
+    })
     .to(closeOuts)
     .withPacket(new UnknownPacket(33, dlBytes))
     .build();
@@ -421,4 +449,218 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches offline
   assert.deepEqual(upstreamClose.arkTx.toPSBT(), offlineClose.arkTx.toPSBT());
   assert.equal(upstreamClose.checkpoints.length, offlineClose.checkpoints.length);
   assert.deepEqual(upstreamClose.checkpoints[0]!.toPSBT(), offlineClose.checkpoints[0]!.toPSBT());
+
+  // Multi-contract SeriesMint + SeriesOpenIntent atomic open composes natively on ArkadeTransactionBuilder.
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    kind: 0,
+    strike1: 2_400_000n,
+    strike2: 8_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const openIntent = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    hrp: "tark",
+    userPk: HOLDER_KEY,
+    series,
+    collateral: 100_000n,
+    payoutAmount: 10_000n,
+    deadline: DEADLINE,
+  });
+  const mintPrevTx = makePrevTx(series.mintPkScript, CARRIER_SATS);
+  const intentPrevTx = makePrevTx(openIntent.intentPkScript, 100_000n + CARRIER_SATS);
+  const mmPrevTx = makePrevTx(takerVtxo.pkScript, 10_000n + CARRIER_SATS);
+  const txById = new Map([
+    [mintPrevTx.id, mintPrevTx],
+    [intentPrevTx.id, intentPrevTx],
+    [mmPrevTx.id, mmPrevTx],
+  ]);
+  const seriesClient = await arkade.Arkade.connect({
+    network: networks.mutinynet,
+    arkade: { getInfo: async () => ({ ...baseInfo, forfeitPubkey: "" }) },
+    indexer: {
+      getVtxos: async () => ({ vtxos: [] }),
+      getVirtualTxs: async (txids: string[]) => ({
+        txs: txids.map((id) => Buffer.from(txById.get(id)!.toPSBT()).toString("base64")),
+      }),
+    },
+  });
+  const openArgs = {
+    series,
+    controlAssetId: series.assetIds.controlAssetId,
+    mintLaneCoin: { txid: mintPrevTx.id, vout: 0, value: CARRIER_SATS, prevTx: mintPrevTx.unsignedTx, expiresAt: 1_760_000_000 },
+    openIntent,
+    intentCoin: { txid: intentPrevTx.id, vout: 0, value: 100_000n + CARRIER_SATS, prevTx: intentPrevTx.unsignedTx, expiresAt: 1_760_000_000 },
+    mmSpends: [{ coin: { txid: mmPrevTx.id, vout: 0, value: 10_000n + CARRIER_SATS, prevTx: mmPrevTx.unsignedTx }, tapLeafScript: takerVtxo.forfeit(), tapTree: takerVtxo.encode(), expiresAt: 1_760_000_000 }],
+    mmShortPkScript: takerVtxo.pkScript,
+    nowSec: 1_750_000_000,
+  };
+  const composedSeries = await composeCovenantTx(seriesClient, planSeriesAtomicOpen(openArgs)).build();
+  const builtSeries = await buildPlannedCovenantTx(planSeriesAtomicOpen(openArgs), { checkpoint: cp, network: networks.mutinynet });
+  assert.deepEqual(composedSeries.arkTx.toPSBT(), builtSeries.arkTx.toPSBT());
+  assert.equal(composedSeries.checkpoints.length, 3);
+  for (let i = 0; i < composedSeries.checkpoints.length; i += 1) {
+    assert.deepEqual(composedSeries.checkpoints[i]!.toPSBT(), builtSeries.checkpoints[i]!.toPSBT());
+  }
+
+  // Cached OperatorInfo path (Kukks's PartialOperatorProvider pattern) builds identically without inventing fields.
+  const cachedInfo: OperatorInfo = {
+    version: "0.9.27",
+    signerPubkey: `02${bytesToHex(OP_KEY)}`,
+    forfeitPubkey: "",
+    forfeitAddress: "",
+    checkpointTapscript: bytesToHex(cp.script),
+    network: "bitcoin",
+    deprecatedSigners: [],
+    digest: "",
+    serviceStatus: {},
+    sessionDuration: 30n,
+    unilateralExitDelay: 2_048n,
+    boardingExitDelay: 2_048n,
+    utxoMinAmount: 330n,
+    utxoMaxAmount: -1n,
+    vtxoMinAmount: 330n,
+    vtxoMaxAmount: -1n,
+    dust: 330n,
+    fees: { intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" }, txFeeRate: "0" },
+  };
+  const infoBuilt = await buildPlannedCovenantTx(planSeriesAtomicOpen(openArgs), {
+    operatorInfo: cachedInfo,
+    network: networks.bitcoin,
+  });
+  assert.deepEqual(infoBuilt.arkTx.toPSBT(), builtSeries.arkTx.toPSBT());
+
+  // Non-default OPERATOR_EXIT_DELAY (e.g. 86,528s on mainnet/regtest) builds cleanly offline.
+  const customExitDelay = 86_528n;
+  const customOpen = bindSeriesOpenIntent({
+    operatorKey: OP_KEY,
+    hrp: "ark",
+    userPk: HOLDER_KEY,
+    series,
+    collateral: 100_000n,
+    payoutAmount: 10_000n,
+    deadline: DEADLINE,
+    exitDelay: customExitDelay,
+  });
+  const customIntentTx = makePrevTx(customOpen.intentPkScript, 100_000n + CARRIER_SATS);
+  const customBuilt = await buildPlannedCovenantTx(
+    planSeriesAtomicOpen({
+      ...openArgs,
+      openIntent: customOpen,
+      intentCoin: { txid: customIntentTx.id, vout: 0, value: 100_000n + CARRIER_SATS, prevTx: customIntentTx.unsignedTx, expiresAt: 1_760_000_000 },
+    }),
+    { checkpoint: cp, network: networks.bitcoin },
+  );
+  assert.equal(customBuilt.checkpoints.length, 3);
+
+  // Regtest block-typed checkpoints build cleanly offline when network is explicit, and missing network is refused.
+  const blockCp = CSVMultisigTapscript.encode({
+    pubkeys: [OP_KEY],
+    timelock: { type: "blocks", value: 144n },
+  });
+  await assert.rejects(
+    // @ts-expect-error Offline callers must specify the network. Also check the runtime guard for JavaScript.
+    () => buildPlannedCovenantTx(planSeriesAtomicOpen(openArgs), { checkpoint: blockCp }),
+    /requires an explicit network/,
+  );
+  const blockBuilt = await buildPlannedCovenantTx(planSeriesAtomicOpen(openArgs), {
+    checkpoint: blockCp,
+    network: networks.regtest,
+  });
+  assert.equal(blockBuilt.checkpoints.length, 3);
+
+  // composeCovenantTx refuses a client whose operator key mismatches the planned contract script.
+  const wrongClient = await arkade.Arkade.connect({
+    network: networks.mutinynet,
+    arkade: {
+      getInfo: async () => ({
+        ...cachedInfo,
+        network: "mutinynet",
+        signerPubkey: `02${bytesToHex(WRITER_KEY)}`,
+      }),
+    },
+    indexer: {
+      getVtxos: async () => ({ vtxos: [] }),
+      getVirtualTxs: async () => ({ txs: [] }),
+    },
+  });
+  const fillPlan = planOrderFill({
+    order,
+    orderCoin: { txid: orderTxid, vout: 0, value: 100_000n, prevTx: orderPrevTx.unsignedTx },
+    takerSpends: [
+      {
+        coin: { txid: takerTxid, vout: 0, value: CARRIER_SATS, prevTx: takerPrevTx.unsignedTx },
+        tapLeafScript: takerVtxo.forfeit(),
+        tapTree: takerVtxo.encode(),
+      },
+    ],
+    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 200_000n }],
+    takerReceivePkScript: takerVtxo.pkScript,
+  });
+  assert.throws(
+    () => composeCovenantTx(wrongClient, fillPlan),
+    /reserved operatorKey parameter must match|does not match planned contract script/,
+  );
+
+  // buildPlainAssetTx refuses outputs that already contain an Extension when packets are passed.
+  const dupPacket = new UnknownPacket(33, dlBytes);
+  assert.throws(
+    () =>
+      buildPlainAssetTx(
+        [
+          {
+            coin: { txid: takerTxid, vout: 0, value: CARRIER_SATS, prevTx: takerPrevTx.unsignedTx },
+            tapLeafScript: takerVtxo.forfeit(),
+            tapTree: takerVtxo.encode(),
+          },
+        ],
+        [
+          { script: takerVtxo.pkScript, amount: CARRIER_SATS },
+          Extension.create([dupPacket]).txOut(),
+        ],
+        [dupPacket],
+        cp,
+      ),
+    /already contain an Extension/,
+  );
+
+  // planSeriesOpenCancel merges duplicate mixed-case asset IDs and rejects non-positive amounts.
+  const cancelPlan = planSeriesOpenCancel({
+    openIntent,
+    intentCoin: {
+      txid: intentPrevTx.id,
+      vout: 0,
+      value: 100_000n + CARRIER_SATS,
+      prevTx: intentPrevTx.unsignedTx,
+      assets: [
+        { assetId: USD_ASSET_ID.toUpperCase(), amount: 400n },
+        { assetId: USD_ASSET_ID.toLowerCase(), amount: 600n },
+      ],
+    },
+  });
+  assert.equal(cancelPlan.assets?.length, 1);
+  assert.equal(cancelPlan.assets?.[0]?.inputs[0]?.amount, 1_000n);
+  assert.throws(
+    () =>
+      planSeriesOpenCancel({
+        openIntent,
+        intentCoin: {
+          txid: intentPrevTx.id,
+          vout: 0,
+          value: 100_000n + CARRIER_SATS,
+          prevTx: intentPrevTx.unsignedTx,
+          assets: [{ assetId: USD_ASSET_ID, amount: 0n }],
+        },
+      }),
+    /must be positive/,
+  );
 });

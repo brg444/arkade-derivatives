@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 import { quoteSeriesTrade, rankOrderQuotes } from "@arkade-os/derivatives-pricing";
-import { DefaultVtxo } from "@arkade-os/sdk";
+import { DefaultVtxo, networks } from "@arkade-os/sdk";
 
 import {
   bindOrderIntent,
   bindSeries,
-  buildOrderFill,
+  buildPlannedCovenantTx,
+  planOrderFill,
   bytesToHex,
   CARRIER_SATS,
   mapSeriesTradeToOrderQuote,
@@ -30,11 +31,11 @@ import {
   GENESIS_TXID,
   USD_ASSET_ID,
   EXPIRY,
-  dummyPrevTx,
+  dummyCoin,
   testCheckpoint,
 } from "./test-fixtures.js";
 
-test("all 32 trade combinations bind to fillable orders with explicit minimums", () => {
+test("all 32 trade combinations bind to fillable orders with explicit minimums", { timeout: 15_000 }, async () => {
   const cp = testCheckpoint();
   const mmDefault = new DefaultVtxo.Script({
     pubKey: WRITER_KEY,
@@ -173,10 +174,8 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
           );
 
           const orderCoin = {
-            txid: "71".repeat(32),
-            vout: 0,
-            value: mapped.give.kind === "btc" ? mapped.give.amount : CARRIER_SATS,
-            prevTx: dummyPrevTx(
+            ...dummyCoin(
+              "71",
               mapped.order.orderPkScript,
               mapped.give.kind === "btc" ? mapped.give.amount : CARRIER_SATS,
             ),
@@ -186,26 +185,23 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
                 : [],
           };
           const contribution = mapped.want.kind === "btc" ? mapped.want.amount + CARRIER_SATS : CARRIER_SATS;
-          const built = buildOrderFill({
-            order: mapped.order,
-            orderCoin,
-            takerSpends: [
-              {
-                coin: {
-                  txid: "72".repeat(32),
-                  vout: 0,
-                  value: contribution,
-                  prevTx: dummyPrevTx(mmDefault.pkScript, contribution),
+          const built = await buildPlannedCovenantTx(
+            planOrderFill({
+              order: mapped.order,
+              orderCoin,
+              takerSpends: [
+                {
+                  coin: dummyCoin("72", mmDefault.pkScript, contribution),
+                  tapLeafScript: mmDefault.forfeit(),
+                  tapTree: mmDefault.encode(),
                 },
-                tapLeafScript: mmDefault.forfeit(),
-                tapTree: mmDefault.encode(),
-              },
-            ],
-            takerReceivePkScript: mmDefault.pkScript,
-            takerWantAssetInputs:
-              mapped.want.kind === "asset" ? [{ takerSpendIndex: 0, amount: mapped.want.amount }] : undefined,
-            checkpoint: cp,
-          });
+              ],
+              takerReceivePkScript: mmDefault.pkScript,
+              takerWantAssetInputs:
+                mapped.want.kind === "asset" ? [{ takerSpendIndex: 0, amount: mapped.want.amount }] : undefined,
+            }),
+            { checkpoint: cp, network: networks.mutinynet },
+          );
           assert.ok(built.arkTx.outputsLength >= 2);
           tradeCount++;
         }

@@ -31,7 +31,7 @@ import {
   compileDerivativeScript,
   type DerivativeProgramScript,
   type OperatorBindingOpts,
-} from "../native.js";
+} from "../programs.js";
 import { deriveSeriesAssetIds } from "./id.js";
 
 export type SeriesGenesisVaultParams = OperatorBindingOpts & {
@@ -68,7 +68,7 @@ export function bindSeriesGenesisVault(params: SeriesGenesisVaultParams): BoundS
 }
 
 export type SeriesBindParams = OperatorBindingOpts & {
-  /** Series payoff kind (`0` = Call / NCL default; `1` = Inverse Put / Put Spread). */
+  /** Series payoff kind (`0` = Call / Capped call default; `1` = Inverse Put / Put Spread). */
   kind?: SeriesKind;
   strike1: bigint;
   strike2: bigint;
@@ -114,7 +114,7 @@ export type BoundSeries = {
 
 /**
  * Derive both `SeriesVault` (pooled Bitcoin collateral) and `SeriesMint` (1:1 token minting covenant)
- * for one fungible derivative series (`kind = 0` Call/NCL or `kind = 1` Inverse Put / Put Spread).
+ * for one fungible derivative series (`kind = 0` Call / Capped call or `kind = 1` Inverse Put / Put Spread).
  */
 export function bindSeries(params: SeriesBindParams): BoundSeries {
   const kind: SeriesKind = params.kind ?? 0;
@@ -258,7 +258,7 @@ export type BoundSeriesOpenIntent = {
   userPkScript: Uint8Array;
   payoutPkScript: Uint8Array;
   collateral: bigint;
-  /** Minimum sats borrower must send to `intentAddress` (`collateral + CARRIER_SATS`). */
+  /** Minimum sats maker must send to `intentAddress` (`collateral + CARRIER_SATS`). */
   requiredFundingSats: bigint;
   payoutAmount: bigint;
   payoutAssetId: string;
@@ -268,7 +268,7 @@ export type BoundSeriesOpenIntent = {
   script: DerivativeProgramScript;
 };
 
-/** Exact minimum sats required to fund `SeriesOpenIntent` (collateral + borrower's 330-sat Long token carrier). */
+/** Exact minimum sats required to fund `SeriesOpenIntent` (collateral + 330-sat Long token carrier). */
 export function requiredOpenIntentFundingSats(collateral: bigint): bigint {
   return collateral + CARRIER_SATS;
 }
@@ -378,7 +378,7 @@ export type BoundSeriesExitIntent = {
   script: DerivativeProgramScript;
 };
 
-/** Bind `SeriesExitIntent` for atomic cashless settle or USD early repayment. */
+/** Bind `SeriesExitIntent` for atomic cashless or quote-token early exit. */
 export function bindSeriesExitIntent(params: SeriesExitIntentParams): BoundSeriesExitIntent {
   const operatorKey = xOnly(params.operatorKey);
   const userPk = xOnly(params.userPk);

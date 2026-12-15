@@ -3,7 +3,7 @@ import { test } from "vitest";
 
 import { DefaultVtxo } from "@arkade-os/sdk";
 
-import { bindBilateralOption, bindSeries, buildOptionFill, TESTNET_UNUSED_ORACLE_B_PUBKEY } from "./index.js";
+import { bindBilateralOption, bindSeries, planOptionFill, TESTNET_UNUSED_ORACLE_B_PUBKEY, xOnly } from "./index.js";
 import {
   OP_KEY,
   WRITER_KEY,
@@ -23,6 +23,11 @@ import {
 } from "./test-fixtures.js";
 
 test("series and bilateral bindings reject placeholder keys and invalid delays", () => {
+  // xOnly validates secp256k1 curve membership (rejecting zero, >= p, and off-curve keys)
+  assert.throws(() => xOnly(new Uint8Array(32)), /invalid secp256k1 pubkey/);
+  assert.throws(() => xOnly(new Uint8Array(32).fill(0xff)), /invalid secp256k1 pubkey/);
+  assert.throws(() => xOnly(new Uint8Array(32).fill(0x11)), /invalid secp256k1 pubkey/);
+
   // NUMS nit: bindSeries refuses unspendable NUMS oracle placeholder keys
   assert.throws(
     () =>
@@ -94,7 +99,7 @@ test("bilateral expiry follows the fixing grid and fill change clears dust", () 
   const alignedOpt = bindBilateralOption({ ...baseBilateral, expiry: 1_796_310_900n });
   assert.equal(alignedOpt.vaultArgs.expiry, 1_796_310_900n);
 
-  // buildOptionFill rejects side-1 sub-dust change (1..330 sats) even when solverChangeOutputs balances total sats
+  // planOptionFill rejects side-1 sub-dust change (1..330 sats) even when solverChangeOutputs balances total sats
   const mmDefault = new DefaultVtxo.Script({
     pubKey: WRITER_KEY,
     serverPubKey: OP_KEY,
@@ -102,7 +107,7 @@ test("bilateral expiry follows the fixing grid and fill change clears dust", () 
   });
   assert.throws(
     () =>
-      buildOptionFill({
+      planOptionFill({
         option: alignedOpt,
         intentCoin: {
           txid: "a1".repeat(32),
@@ -123,7 +128,6 @@ test("bilateral expiry follows the fixing grid and fill change clears dust", () 
           },
         ],
         solverChangeOutputs: [{ script: mmDefault.pkScript, amount: 200n }], // would otherwise balance totalIn == totalOut!
-        checkpoint: cp,
       }),
     /sub-dust user change/,
   );

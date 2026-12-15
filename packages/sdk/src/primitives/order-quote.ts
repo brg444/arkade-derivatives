@@ -5,7 +5,7 @@ import {
 } from "../constants.js";
 import { VerificationError } from "../errors.js";
 import { bytesToHex, hexToBytes } from "../hex.js";
-import type { DerivativeProgramScript, OperatorBindingOpts } from "../native.js";
+import type { DerivativeProgramScript, OperatorBindingOpts } from "../programs.js";
 import {
   bindOrderIntent,
   type BoundOrderIntent,

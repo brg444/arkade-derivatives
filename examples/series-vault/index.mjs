@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { schnorr } from "@noble/curves/secp256k1.js";
-import { asset, CSVMultisigTapscript, DefaultVtxo, Extension, Transaction } from "@arkade-os/sdk";
+import { asset, CSVMultisigTapscript, DefaultVtxo, Extension, networks, Transaction } from "@arkade-os/sdk";
 import {
   bindSeries, bindSeriesGenesisVault, buildSeriesGenesisOutputs, bytesToHex,
   signSeriesGenesisBind, verifySeriesGenesis,
@@ -47,7 +47,7 @@ placeholderBurnTx.addOutput(Extension.create([asset.Packet.create(groups)]).txOu
 
 // Bind the control unit to SeriesMint and check the publisher's signature.
 const { built, signature, sighash } = await signSeriesGenesisBind({
-  genesisVault, controlAssetId, checkpoint, publisherSigner: secret(2),
+  genesisVault, controlAssetId, checkpoint, network: networks.mutinynet, publisherSigner: secret(2),
   laneCoin: { txid: genesisTx.id, vout: 0, value: genesisTx.getOutput(0).amount, prevTx: genesisTx.unsignedTx },
   mintPkScript: series.mintPkScript, mintProgramKey: series.mintProgramKey,
 });

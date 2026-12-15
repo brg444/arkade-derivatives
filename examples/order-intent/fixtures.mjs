@@ -48,40 +48,42 @@ export async function createOrderIntentFixture() {
     return recordTx(tx);
   }
 
+  /** @type {import("@arkade-os/sdk").OperatorInfo} */
+  const info = {
+    version: "offline",
+    signerPubkey: `02${bytesToHex(operatorKey)}`,
+    forfeitPubkey: `02${bytesToHex(operatorKey)}`,
+    forfeitAddress: "",
+    checkpointTapscript: bytesToHex(checkpoint.script),
+    network: "mutinynet",
+    deprecatedSigners: [],
+    digest: "",
+    serviceStatus: {},
+    sessionDuration: 30n,
+    unilateralExitDelay: 2048n,
+    boardingExitDelay: 2048n,
+    utxoMinAmount: 330n,
+    utxoMaxAmount: -1n,
+    vtxoMinAmount: 330n,
+    vtxoMaxAmount: -1n,
+    dust: 330n,
+    fees: {
+      intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" },
+      txFeeRate: "0",
+    },
+  };
   const client = await arkade.Arkade.connect({
     network: networks.mutinynet,
-    arkade: /** @type {any} */ ({
-      getInfo: async () => ({
-        version: "0.9.27",
-        signerPubkey: `02${bytesToHex(operatorKey)}`,
-        forfeitPubkey: `02${bytesToHex(operatorKey)}`,
-        forfeitAddress: "",
-        checkpointTapscript: bytesToHex(checkpoint.script),
-        network: "mutinynet",
-        sessionDuration: 30n,
-        unilateralExitDelay: 2048n,
-        boardingExitDelay: 2048n,
-        utxoMinAmount: 330n,
-        utxoMaxAmount: -1n,
-        vtxoMinAmount: 330n,
-        vtxoMaxAmount: -1n,
-        dust: 330n,
-        fees: {
-          intentFee: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" },
-          txFeeRate: "0",
-        },
-        scheduledSession: {
-          nextStartTime: 0n,
-          nextEndTime: 0n,
-          period: 0n,
-          duration: 0n,
-          fees: { offchainInput: "0", offchainOutput: "0", onchainInput: "0", onchainOutput: "0" },
-        },
+    arkade: { getInfo: async () => info },
+    indexer: {
+      getVtxos: async () => ({ vtxos: [] }),
+      getVirtualTxs: async (txids) => ({
+        txs: txids.flatMap((id) => {
+          const psbt = virtualTxs.get(id);
+          return psbt ? [psbt] : [];
+        }),
       }),
-    }),
-    indexer: /** @type {any} */ ({
-      getVirtualTxs: async (/** @type {string[]} */ txids) => ({ txs: txids.map((id) => virtualTxs.get(id)) }),
-    }),
+    },
   });
 
   return { operatorKey, userPk, checkpoint, solver, assetId, nowSec, client, recordTx, fundingTx };
@@ -107,18 +109,6 @@ export function assertAssetPayment(tx, userPkScript, assetId, units) {
   assert.equal(group.assetId.toString(), assetId);
   assert.deepEqual(group.inputs.map((i) => [i.vin, i.amount]), [[1, units]]);
   assert.deepEqual(group.outputs.map((o) => [o.vout, o.amount]), [[0, units]]);
-}
-
-/**
- * @param {{ arkTx: Transaction; checkpoints: Transaction[] }} upstream
- * @param {{ arkTx: Transaction; checkpoints: Transaction[] }} offline
- */
-export function assertPsbtParity(upstream, offline) {
-  assert.deepEqual(upstream.arkTx.toPSBT(), offline.arkTx.toPSBT());
-  assert.equal(upstream.checkpoints.length, offline.checkpoints.length);
-  for (let i = 0; i < upstream.checkpoints.length; i += 1) {
-    assert.deepEqual(upstream.checkpoints[i].toPSBT(), offline.checkpoints[i].toPSBT());
-  }
 }
 
 /**

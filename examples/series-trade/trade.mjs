@@ -6,14 +6,15 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import {
-  CSVMultisigTapscript, RestIndexerProvider, RestOperatorProvider, SingleKey,
+  arkade, CSVMultisigTapscript, RestIndexerProvider, RestOperatorProvider, SingleKey,
   Transaction, networks,
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import {
   bindOrderIntent, bindSeries, bindSeriesGenesisVault, bindSeriesOpenIntent,
-  buildCovenantTx, buildOrderFill, buildSeriesAtomicOpen, buildSeriesGenesisOutputs,
-  buildSeriesTokenBurn, buildSeriesVaultBurn, bytesToHex, hexToBytes, payoutVtxo, signSeriesGenesisBind,
+  buildPlainAssetTx, buildPlannedCovenantTx, buildSeriesGenesisOutputs,
+  buildSeriesTokenBurn, bytesToHex, hexToBytes, payoutVtxo, planOrderFill,
+  planSeriesAtomicOpen, planSeriesVaultBurn, signSeriesGenesisBind,
   submitNativeOffchain, verifySeriesLive, xOnly,
 } from "@arkade-os/derivatives-sdk";
 
@@ -24,6 +25,11 @@ if (local) assert.match(process.env.DOCKER_CONTEXT ?? "", /^colima-deriv-ci-\d+$
 const url = local ? "http://127.0.0.1:7070" : "https://mutinynet.arkade.sh";
 const operator = new RestOperatorProvider(url);
 const indexer = new RestIndexerProvider(url);
+const arkadeClient = await arkade.Arkade.connect({
+  arkade: operator,
+  indexer,
+  network: networks[network],
+});
 const info = await operator.getInfo();
 assert.equal(info.network, network);
 if (local) assert.equal(info.version, "v0.9.27");
@@ -65,7 +71,7 @@ async function wallet(label) {
     return (await submitNativeOffchain(built, operator, identity)).txid;
   }
   async function lock(coin, destination) {
-    const id = await send(buildCovenantTx([spend(coin)], [{ script: destination, amount: coin.value }], [], checkpoint));
+    const id = await send(buildPlainAssetTx([spend(coin)], [{ script: destination, amount: coin.value }], [], checkpoint));
     return at(destination, id, 0);
   }
   return { userPk, pk: script.pkScript, send, spend, lock };
@@ -130,7 +136,7 @@ const seed = await at(bob.pk, funding.arkTxid, 0);
 const genesis = buildSeriesGenesisOutputs({
   genesisVaultPkScript: genesisVault.pkScript, publisherPkScript: bob.pk, laneCount: 1, totalInputSats: seed.value,
 });
-const genesisTxid = await bob.send(buildCovenantTx(
+const genesisTxid = await bob.send(buildPlainAssetTx(
   [bob.spend(seed)], genesis.outputs.slice(0, -1), [genesis.packet], checkpoint,
 ));
 const keeper = run.key("keeper");
@@ -154,7 +160,8 @@ const placeholderBurnTxid = await bob.send(buildSeriesTokenBurn({
 }));
 const { built } = await signSeriesGenesisBind({
   genesisVault, laneCoin: await at(genesisVault.pkScript, genesisTxid, 0), controlAssetId,
-  mintPkScript: series.mintPkScript, mintProgramKey: series.mintProgramKey, publisherSigner: publisher, checkpoint,
+  mintPkScript: series.mintPkScript, mintProgramKey: series.mintProgramKey, publisherSigner: publisher,
+  client: arkadeClient,
 });
 const bindId = await bob.send(built);
 const renewal = { series, operator, indexer, keeper, network, dir: run.dir };
@@ -181,11 +188,11 @@ const openIntent = bindSeriesOpenIntent({
 assert.equal(openIntent.requiredFundingSats, qty + 330n);
 record("open deadline", openIntent.deadline);
 const intentCoin = await alice.lock(await at(alice.pk, funding.arkTxid, 1), openIntent.intentPkScript);
-const openId = await bob.send(buildSeriesAtomicOpen({
-  series, controlAssetId, mintLaneCoin, openIntent, intentCoin, checkpoint,
+const openId = await bob.send(await buildPlannedCovenantTx(planSeriesAtomicOpen({
+  series, controlAssetId, mintLaneCoin, openIntent, intentCoin,
   mmSpends: [bob.spend(await at(bob.pk, funding.arkTxid, 2))], mmShortPkScript: bob.pk,
   minCoinRunwaySec: minRunway,
-}));
+}), { client: arkadeClient }));
 const firstVault = await at(series.vaultPkScript, openId, 1);
 const long = await at(alice.pk, openId, 3);
 const short = await at(bob.pk, openId, 4);
@@ -213,20 +220,20 @@ const order = bindOrderIntent({
 });
 record("order deadline", order.deadline);
 const orderCoin = await bob.lock(await at(bob.pk, funding.arkTxid, 3), order.orderPkScript);
-const fillId = await alice.send(buildOrderFill({
-  order, orderCoin, checkpoint, takerSpends: [alice.spend(long)], takerReceivePkScript: alice.pk,
+const fillId = await alice.send(await buildPlannedCovenantTx(planOrderFill({
+  order, orderCoin, takerSpends: [alice.spend(long)], takerReceivePkScript: alice.pk,
   takerWantAssetInputs: [{ takerSpendIndex: 0, amount: qty }],
-}));
+}), { client: arkadeClient }));
 assert.equal((await at(alice.pk, fillId, 1)).value, bid);
 const bought = await at(bob.pk, fillId, 0);
 token(bought, longAssetId);
 console.log("Verified long transfer and seller proceeds", fillId);
 
-const burnId = await bob.send(buildSeriesVaultBurn({
-  series, vaultCoin, checkpoint, burnQty: qty, recipientPkScript: bob.pk,
+const burnId = await bob.send(await buildPlannedCovenantTx(planSeriesVaultBurn({
+  series, vaultCoin, burnQty: qty, recipientPkScript: bob.pk,
   tokenSpends: [bob.spend(bought), bob.spend(short)],
   longInputs: [{ tokenSpendIndex: 0, amount: qty }], shortInputs: [{ tokenSpendIndex: 1, amount: qty }],
-}));
+}), { client: arkadeClient }));
 const released = await at(bob.pk, burnId, 0);
 assert.equal(released.value, qty + bought.value + short.value);
 assert.equal(released.assets?.length ?? 0, 0);
@@ -241,7 +248,7 @@ for (const { owner, coins } of [
 ]) {
   assert.ok(coins.every(coin => !coin.assets?.length));
   const amount = coins.reduce((total, c) => total + c.value, 0n);
-  const id = await owner.send(buildCovenantTx(coins.map(owner.spend), [{ script: funding.script, amount }], [], checkpoint));
+  const id = await owner.send(buildPlainAssetTx(coins.map(owner.spend), [{ script: funding.script, amount }], [], checkpoint));
   const refund = await at(funding.script, id, 0);
   assert.equal(refund.value, amount);
   assert.ok(!refund.assets?.length);

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { asset, Extension, Transaction } from "@arkade-os/sdk";
+import { asset, Extension, networks, Transaction } from "@arkade-os/sdk";
 
 import {
   bindSeries,
   bindSeriesGenesisVault,
   buildSeriesGenesisOutputs,
-  buildSeriesGenesisVaultBind,
+  buildPlannedCovenantTx,
+  planSeriesGenesisVaultBind,
   bytesToHex,
   CARRIER_SATS,
   verifySeriesGenesis,
@@ -82,21 +83,23 @@ test("genesis audit requires burn, distinct lane spends and live control holders
   placeholderBurnTx.addOutput({ script: pubScript, amount: 1_340n });
   placeholderBurnTx.addOutput(Extension.create([burnPkt]).txOut());
 
-  const makeBind = (vout: number) => {
+  const makeBind = async (vout: number) => {
     const lane = { txid: genId, vout, value: CARRIER_SATS, prevTx: genesisTx.unsignedTx };
-    const built = buildSeriesGenesisVaultBind({
-      genesisVault: genVault,
-      laneCoin: lane,
-      controlAssetId: series.assetIds.controlAssetId,
-      mintPkScript: series.mintPkScript,
-      mintProgramKey: series.mintProgramKey,
-      publisherSig: new Uint8Array(64).fill(1),
-      checkpoint: cp,
-    });
+    const built = await buildPlannedCovenantTx(
+      planSeriesGenesisVaultBind({
+        genesisVault: genVault,
+        laneCoin: lane,
+        controlAssetId: series.assetIds.controlAssetId,
+        mintPkScript: series.mintPkScript,
+        mintProgramKey: series.mintProgramKey,
+        publisherSig: new Uint8Array(64).fill(1),
+      }),
+      { checkpoint: cp, network: networks.mutinynet },
+    );
     return { tx: built.arkTx, cpTx: built.checkpoints[0]! };
   };
-  const b0 = makeBind(0);
-  const b1 = makeBind(1);
+  const b0 = await makeBind(0);
+  const b1 = await makeBind(1);
   const cpMap = new Map<string, { txid: string; vout: number }>([
     [`${b0.cpTx.id.toLowerCase()}:0`, { txid: genId, vout: 0 }],
     [`${b1.cpTx.id.toLowerCase()}:0`, { txid: genId, vout: 1 }],

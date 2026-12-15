@@ -2,7 +2,7 @@ import type { SeriesTradeQuoteCalc } from "@arkade-os/derivatives-pricing";
 
 import { DEFAULT_EXIT_DELAY_S, hrpForNetwork } from "../constants.js";
 import { bytesToHex } from "../hex.js";
-import type { OperatorBindingOpts } from "../native.js";
+import type { OperatorBindingOpts } from "../programs.js";
 import {
   bindOrderIntent,
   type BoundOrderIntent,

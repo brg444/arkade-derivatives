@@ -7,7 +7,7 @@ import { bytesToHex, hexToBytes, xOnly } from "./hex.js";
 
 /**
  * DIA Lasernet BTC/USD EIP-712 intent verification and BIP-340 canonical fixing digests.
- * Mirrors `packages/contracts/ark/dia_csfs.ark` bit-for-bit. Pure browser + Node safe.
+ * Mirrors `packages/contracts/lib/dia_csfs.ark` bit-for-bit. Pure browser + Node safe.
  */
 
 export const DIA_REGISTRY = "0x5612599CF48032d7428399d5Fcb99eDcc75c06A7";
@@ -18,7 +18,7 @@ export const DIA_HALF = DIA_SCALE / 2n;
 
 /**
  * Pinned DIA Lasernet BTC/USD signers (`0x10 ||` compressed secp256k1 key).
- * Array index matches `diaKey` in `packages/contracts/ark/dia_csfs.ark`.
+ * Array index matches `diaKey` in `packages/contracts/lib/dia_csfs.ark`.
  */
 export const DIA_PUBKEYS: readonly Uint8Array[] = [
   hexToBytes("1002b79a8537202478fb5285c4b580d32160471c2671ad8cc0711f9dd8c88f962277"),
@@ -93,7 +93,7 @@ export function abiWord(value: bigint): Uint8Array {
   return out;
 }
 
-/** 32-byte EIP-712 digest rebuilt in `packages/contracts/ark/dia_csfs.ark`. */
+/** 32-byte EIP-712 digest rebuilt in `packages/contracts/lib/dia_csfs.ark`. */
 export function intentDigest(
   intent: Pick<DiaIntent, "price" | "time" | "nonce" | "intentExpiry">,
   symbol = "BTC/USD",
@@ -188,6 +188,12 @@ export function resolveDiaKey(fixing: {
   sig: Uint8Array;
   diaKey?: bigint;
 }): bigint {
+  if (
+    fixing.time < 0n || fixing.time > BigInt(Number.MAX_SAFE_INTEGER)
+    || fixing.intentExpiry < 0n || fixing.intentExpiry > BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    throw new Error("invalid or unpinned DIA signature");
+  }
   const index = diaKeyIndex({
     price: fixing.price,
     time: Number(fixing.time),
@@ -244,7 +250,7 @@ function wordAt(raw: Uint8Array, index: number): bigint {
 }
 
 function safeNumber(value: bigint): number {
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("unsafe DIA integer");
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("unsafe DIA integer");
   return Number(value);
 }
 

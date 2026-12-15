@@ -8,6 +8,7 @@ import {
   CSVMultisigTapscript,
   DefaultVtxo,
   Extension,
+  networks,
   Transaction,
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
@@ -18,7 +19,8 @@ import {
   bindSeriesExitIntent,
   bindSeriesGenesisVault,
   bindSeriesOpenIntent,
-  buildOptionClose,
+  buildPlannedCovenantTx,
+  planOptionClose,
   bytesToHex,
   calcArkadeProofSighash,
   calcArkadeTapSighash,
@@ -288,6 +290,7 @@ const trees = [],
     closeDeadline: 2000000000n,
     signer: privFromByte(0x02),
     checkpoint: cp,
+    network: networks.mutinynet,
   });
   const hSign = await signOptionClose({
     vault: { script: option.vaultScript, coin: vaultCoin },
@@ -295,18 +298,21 @@ const trees = [],
     closeDeadline: 2000000000n,
     signer: privFromByte(0x03),
     checkpoint: cp,
+    network: networks.mutinynet,
   });
   assert.deepEqual(wSign.sighash, hSign.sighash);
   assert.equal(schnorr.verify(wSign.signature, wSign.sighash, WRITER_KEY), true);
   assert.equal(schnorr.verify(hSign.signature, hSign.sighash, HOLDER_KEY), true);
-  const closed = buildOptionClose({
-    vault: { script: option.vaultScript, coin: vaultCoin },
-    outputs: closeOuts,
-    writerSig: wSign.signature,
-    holderSig: hSign.signature,
-    closeDeadline: 2000000000n,
-    checkpoint: cp,
-  });
+  const closed = await buildPlannedCovenantTx(
+    planOptionClose({
+      vault: { script: option.vaultScript, coin: vaultCoin },
+      outputs: closeOuts,
+      writerSig: wSign.signature,
+      holderSig: hSign.signature,
+      closeDeadline: 2000000000n,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
   vectors.push({
     name: "close",
     tx: b64(closed.arkTx),

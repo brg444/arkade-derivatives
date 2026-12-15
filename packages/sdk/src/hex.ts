@@ -33,13 +33,24 @@ export function reverseBytes(src: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Normalize a 32-byte x-only or 33-byte compressed secp256k1 pubkey to 32-byte x-only. */
+/** Normalize and curve-validate a 32-byte x-only or 33-byte compressed secp256k1 pubkey to 32-byte x-only. */
 export function xOnly(pubKey: Uint8Array): Uint8Array {
-  if (pubKey.length === 32) return pubKey;
-  if (pubKey.length === 33 && (pubKey[0] === 0x02 || pubKey[0] === 0x03)) {
-    return pubKey.subarray(1);
+  let compressed: Uint8Array;
+  if (pubKey.length === 32) {
+    compressed = new Uint8Array(33);
+    compressed[0] = 0x02;
+    compressed.set(pubKey, 1);
+  } else if (pubKey.length === 33 && (pubKey[0] === 0x02 || pubKey[0] === 0x03)) {
+    compressed = pubKey;
+  } else {
+    throw new Error(`expected 32- or 33-byte pubkey, got ${pubKey.length}`);
   }
-  throw new Error(`expected 32- or 33-byte pubkey, got ${pubKey.length}`);
+  try {
+    secp256k1.Point.fromBytes(compressed);
+  } catch {
+    throw new Error("invalid secp256k1 pubkey");
+  }
+  return pubKey.length === 32 ? pubKey : pubKey.subarray(1);
 }
 
 /**

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 
-import { Transaction } from "@arkade-os/sdk";
+import { networks, Transaction } from "@arkade-os/sdk";
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1.js";
 import {
   bindBilateralOption,
-  buildOptionSettle,
-  buildOptionSettleDiaBackup,
+  buildPlannedCovenantTx,
+  planOptionSettle,
+  planOptionSettleDiaBackup,
   btcUsdFixDigest,
   optionSettlePriceCents,
 } from "./index.js";
@@ -54,12 +55,15 @@ for (const sample of observations) {
       assert.throws(() => resolveDiaKey({ ...fixing, sig, diaKey: key }), /DIA signature/);
     }
     assert.throws(() => resolveDiaKey({ ...fixing, nonce: fixing.nonce + 1n }), /DIA signature/);
+    assert.throws(() => resolveDiaKey({ ...fixing, time: -1n }), /DIA signature/);
     assert.throws(() => resolveDiaKey({ ...fixing, time: 2n ** 53n }), /DIA signature/);
+    assert.throws(() => resolveDiaKey({ ...fixing, intentExpiry: -1n }), /DIA signature/);
+    assert.throws(() => resolveDiaKey({ ...fixing, intentExpiry: 2n ** 53n }), /DIA signature/);
   });
 }
 
 for (const sample of observations) {
-  test("primary and backup settlements encode the signed price for DIA key " + sample.diaKey, () => {
+  test("primary and backup settlements encode the signed price for DIA key " + sample.diaKey, async () => {
     const expiry = BigInt(sample.expiry);
     const cents = BigInt(sample.cents);
     const time = BigInt(sample.sampleTime);
@@ -88,9 +92,9 @@ for (const sample of observations) {
     funding.addOutput({ script: option.vaultPkScript, amount: collateral });
     const coin = { txid: funding.id, vout: 0, value: collateral, prevTx: funding.unsignedTx };
     const holder = (collateral * (cents - strike)) / cents;
+    const cp = testCheckpoint();
     const input = {
       vault: { script: option.vaultScript, coin },
-      checkpoint: testCheckpoint(),
       payouts: [
         { script: option.holderPkScript, amount: holder },
         { script: option.writerPkScript, amount: collateral - holder },
@@ -104,12 +108,18 @@ for (const sample of observations) {
       sig: hexToBytes(sample.sigHex),
       oracleSig: schnorr.sign(digest, privFromByte(4)),
     };
-    const primary = buildOptionSettle({ ...input, fixing });
-    const backup = buildOptionSettleDiaBackup({
-      ...input,
-      backupIdx: 0,
-      fixing: { ...fixing, diaKey: BigInt(sample.diaKey), oracleSig: schnorr.sign(digest, privFromByte(5)) },
+    const primary = await buildPlannedCovenantTx(planOptionSettle({ ...input, fixing }), {
+      checkpoint: cp,
+      network: networks.mutinynet,
     });
+    const backup = await buildPlannedCovenantTx(
+      planOptionSettleDiaBackup({
+        ...input,
+        backupIdx: 0,
+        fixing: { ...fixing, diaKey: BigInt(sample.diaKey), oracleSig: schnorr.sign(digest, privFromByte(5)) },
+      }),
+      { checkpoint: cp, network: networks.mutinynet },
+    );
     for (const built of [primary, backup]) {
       assert.equal(optionSettlePriceCents(built.arkTx), cents);
       assert.equal(built.arkTx.getOutput(0).amount, holder);

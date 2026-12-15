@@ -43,11 +43,18 @@ export const USD_ASSET_ID = asset.AssetId.create(
 export const EXPIRY = 1_806_048_000n;
 export const DEADLINE = 1_750_000_600n;
 
-export function dummyPrevTx(pkScript: Uint8Array, amount: bigint): Uint8Array {
+export function dummyPrevTx(pkScript: Uint8Array, amount: bigint, tag = "00"): Uint8Array {
   const tx = new Transaction({ version: 3 });
-  tx.addInput({ txid: "00".repeat(32), index: 0 });
+  tx.addInput({ txid: tag.repeat(32), index: 0 });
   tx.addOutput({ script: pkScript, amount });
   return tx.unsignedTx;
+}
+
+export function dummyCoin(tag: string, pkScript: Uint8Array, amount: bigint) {
+  const tx = new Transaction({ version: 3 });
+  tx.addInput({ txid: tag.repeat(32), index: 0 });
+  tx.addOutput({ script: pkScript, amount });
+  return { txid: tx.id, vout: 0, value: amount, prevTx: tx.unsignedTx };
 }
 
 export function testCheckpoint(): CSVMultisigTapscript.Type {

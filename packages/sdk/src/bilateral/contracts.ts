@@ -23,12 +23,12 @@ import {
   compileDerivativeScript,
   type DerivativeProgramScript,
   type OperatorBindingOpts,
-} from "../native.js";
+} from "../programs.js";
 
 export type BilateralOptionTerms = OperatorBindingOpts & {
   /** 0 = client writes option (Covered Call / Earn); 1 = client holds option (Protect / Advance). */
   side: OptionSide;
-  /** Payoff kind 0..7 matching `packages/contracts/ark/payoffs.ark`. */
+  /** Payoff kind 0..7 matching `packages/contracts/lib/payoffs.ark`. */
   kind: BilateralKind;
   strike: bigint;
   limit: bigint;

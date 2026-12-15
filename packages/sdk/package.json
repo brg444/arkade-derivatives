@@ -6,11 +6,44 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./programs": {
+      "types": "./dist/programs.d.ts",
+      "default": "./dist/programs.js"
+    },
+    "./tx-builder": {
+      "types": "./dist/tx-builder.d.ts",
+      "default": "./dist/tx-builder.js"
+    },
+    "./reboard": {
+      "types": "./dist/reboard.d.ts",
+      "default": "./dist/reboard.js"
+    },
+    "./order-intent": {
+      "types": "./dist/order-intent.d.ts",
+      "default": "./dist/order-intent.js"
+    },
+    "./bilateral": {
+      "types": "./dist/bilateral/index.d.ts",
+      "default": "./dist/bilateral/index.js"
+    },
+    "./series": {
+      "types": "./dist/series/index.d.ts",
+      "default": "./dist/series/index.js"
+    },
+    "./dia": {
+      "types": "./dist/dia.d.ts",
+      "default": "./dist/dia.js"
     }
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "!dist/test-fixtures.*"],
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.map",
+    "!dist/test-fixtures.*"
+  ],
   "scripts": {
-    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.json",
+    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --config ../../vitest.config.ts src"
   },

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { getArkPsbtFields, OperatorKeyTweak, asset, CSVMultisigTapscript, DefaultVtxo, Extension, Transaction } from "@arkade-os/sdk";
+import { getArkPsbtFields, OperatorKeyTweak, asset, CSVMultisigTapscript, DefaultVtxo, Extension, networks, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
-  bindOrderIntent, buildOrderCancel, buildOrderFill, buildOrderPartialFill,
-  bytesToHex, CARRIER_SATS, ORDER_MAX_UNITS, type OrderRailSpec, VerificationError, verifyOrderQuote,
+  bindOrderIntent, buildPlannedCovenantTx, bytesToHex, CARRIER_SATS, ORDER_MAX_UNITS,
+  type OrderRailSpec, planOrderCancel, planOrderFill, planOrderPartialFill,
+  VerificationError, verifyOrderQuote,
 } from "../index.js";
 
 const key = (n: number) => schnorr.getPublicKey(new Uint8Array(32).fill(n));
@@ -13,6 +14,7 @@ const operatorKey = key(1);
 const userPk = key(2);
 const timelock = { type: "seconds" as const, value: 2048n };
 const checkpoint = CSVMultisigTapscript.encode({ timelock, pubkeys: [operatorKey] });
+const offline = { checkpoint, network: networks.mutinynet };
 const solver = new DefaultVtxo.Script({ pubKey: key(3), serverPubKey: operatorKey, csvTimelock: timelock });
 const deadline = 1_800_000_300n;
 const assetId = asset.AssetId.create("ab".repeat(32), 0).toString();
@@ -37,27 +39,27 @@ for (const give of [
     { kind: "btc", amount: 200_001n },
     { kind: "asset", assetId, amount: 200_001n },
   ] satisfies OrderRailSpec[]) {
-    test(give.kind + " to " + want.kind + " rounds up and preserves the partial remainder", () => {
+    test(give.kind + " to " + want.kind + " rounds up and preserves the partial remainder", async () => {
       const order = bindOrderIntent({ ...params, give, want, allowPartial: true, minFill: 10_000n });
       const locked = give.kind === "btc" ? give.amount : CARRIER_SATS;
       const assets = give.kind === "btc" ? [] : [{ assetId: give.assetId, amount: give.amount }];
       const paid = 80_001n;
       const takerSats = (want.kind === "btc" ? paid : CARRIER_SATS) + (give.kind === "asset" ? CARRIER_SATS : 0n);
       const input = {
-        order, checkpoint, fillIn: 40_000n, takerSpends: [spend(takerSats)],
+        order, fillIn: 40_000n, takerSpends: [spend(takerSats)],
         orderCoin: { ...coin("11", order.orderPkScript, locked), assets },
         takerReceivePkScript: solver.pkScript,
         takerWantAssetInputs: want.kind === "asset" ? [{ takerSpendIndex: 0, amount: paid }] : [],
       };
-      assert.throws(() => buildOrderPartialFill({ ...input, paidOutAmount: paid - 1n }), /pro-rata/);
-      assert.throws(() => buildOrderPartialFill({ ...input, fillIn: 90_001n }), /minFill/);
-      assert.throws(() => buildOrderPartialFill({ ...input, paidOutAmount: ORDER_MAX_UNITS + 1n }), /bounds/);
+      assert.throws(() => planOrderPartialFill({ ...input, paidOutAmount: paid - 1n }), /pro-rata/);
+      assert.throws(() => planOrderPartialFill({ ...input, fillIn: 90_001n }), /minFill/);
+      assert.throws(() => planOrderPartialFill({ ...input, paidOutAmount: ORDER_MAX_UNITS + 1n }), /bounds/);
       if (want.kind === "asset") {
-        assert.throws(() => buildOrderPartialFill({ ...input, takerWantAssetInputs: [] }), /unbalanced/);
-        assert.throws(() => buildOrderPartialFill({ ...input, takerWantAssetInputs: [{ takerSpendIndex: 1, amount: paid }] }), /invalid taker/);
-        assert.throws(() => buildOrderPartialFill({ ...input, takerWantAssetChange: { changeOutputIndex: 0, amount: 1n } }), /invalid asset change/);
+        assert.throws(() => planOrderPartialFill({ ...input, takerWantAssetInputs: [] }), /unbalanced/);
+        assert.throws(() => planOrderPartialFill({ ...input, takerWantAssetInputs: [{ takerSpendIndex: 1, amount: paid }] }), /invalid taker/);
+        assert.throws(() => planOrderPartialFill({ ...input, takerWantAssetChange: { changeOutputIndex: 0, amount: 1n } }), /invalid asset change/);
       }
-      const tx = buildOrderPartialFill(input).arkTx;
+      const tx = (await buildPlannedCovenantTx(planOrderPartialFill(input), offline)).arkTx;
       assert.deepEqual(tx.getOutput(0).script, order.userPkScript);
       assert.equal(tx.getOutput(0).amount, want.kind === "btc" ? paid : CARRIER_SATS);
       assert.deepEqual(tx.getOutput(1).script, order.orderPkScript);
@@ -74,16 +76,19 @@ for (const give of [
       const finalPayment = 120_001n;
       const finalInput = (want.kind === "btc" ? finalPayment : 0n) +
         (give.kind === "asset" || want.kind === "asset" ? CARRIER_SATS : 0n);
-      const final = buildOrderFill({
-        order, orderCoin, checkpoint, takerReceivePkScript: solver.pkScript,
-        takerSpends: [spend(finalInput, "33")],
-        takerWantAssetInputs: want.kind === "asset" ? [{ takerSpendIndex: 0, amount: finalPayment }] : [],
-      });
+      const final = await buildPlannedCovenantTx(
+        planOrderFill({
+          order, orderCoin, takerReceivePkScript: solver.pkScript,
+          takerSpends: [spend(finalInput, "33")],
+          takerWantAssetInputs: want.kind === "asset" ? [{ takerSpendIndex: 0, amount: finalPayment }] : [],
+        }),
+        offline,
+      );
       assert.equal(bytesToHex(final.checkpoints[0]!.getInput(0).txid!), tx.id);
       assert.equal(final.checkpoints[0]!.getInput(0).index, 1);
       assert.equal(final.arkTx.getOutput(0).amount, want.kind === "btc"
         ? finalPayment + (give.kind === "asset" ? CARRIER_SATS : 0n) : CARRIER_SATS);
-      const refund = buildOrderCancel({ order, orderCoin, auto: true, checkpoint });
+      const refund = await buildPlannedCovenantTx(planOrderCancel({ order, orderCoin, auto: true }), offline);
       assert.equal(bytesToHex(refund.checkpoints[0]!.getInput(0).txid!), tx.id);
       assert.equal(refund.checkpoints[0]!.getInput(0).index, 1);
       for (const branch of [refund.arkTx, refund.checkpoints[0]!]) {
@@ -91,7 +96,7 @@ for (const give of [
         assert.equal(branch.getInput(0).sequence, 0xfffffffe);
       }
       const exact = bindOrderIntent({ ...params, give, want });
-      assert.throws(() => buildOrderFill({ ...input, order: exact, orderCoin }), /underfunded|asset balance/);
+      assert.throws(() => planOrderFill({ ...input, order: exact, orderCoin }), /underfunded|asset balance/);
     });
   }
 }
@@ -102,7 +107,7 @@ test("an omitted partial minimum clears dust on both Bitcoin amounts", () => {
   assert.equal(order.minFill, 3_301n);
 });
 
-test("a partial fill leaves the exact order script for completion or deadline refund", () => {
+test("a partial fill leaves the exact order script for completion or deadline refund", async () => {
 
   const order = bindOrderIntent({
     operatorKey,
@@ -114,15 +119,17 @@ test("a partial fill leaves the exact order script for completion or deadline re
     deadline,
   });
   // Partial fill 40,000 sats -> 80,000 USD units; 60,000 sats tunneled to self
-  const partialBuilt = buildOrderPartialFill({
-    order,
-    orderCoin: coin("90", order.orderPkScript, 100_000n),
-    fillIn: 40_000n,
-    takerSpends: [spend(CARRIER_SATS)],
-    takerReceivePkScript: solver.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 80_000n }],
-    checkpoint,
-  });
+  const partialBuilt = await buildPlannedCovenantTx(
+    planOrderPartialFill({
+      order,
+      orderCoin: coin("90", order.orderPkScript, 100_000n),
+      fillIn: 40_000n,
+      takerSpends: [spend(CARRIER_SATS)],
+      takerReceivePkScript: solver.pkScript,
+      takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 80_000n }],
+    }),
+    offline,
+  );
   assert.equal(partialBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
   assert.equal(partialBuilt.arkTx.getOutput(1).amount, 60_000n);
   assert.deepEqual(partialBuilt.arkTx.getOutput(1).script, order.orderPkScript);
@@ -130,24 +137,28 @@ test("a partial fill leaves the exact order script for completion or deadline re
   assert.ok(getArkPsbtFields(partialBuilt.arkTx, 0, OperatorKeyTweak)[0]!.length >= 2);
 
   // Final fill of remaining 60,000 sats -> 120,000 USD units
-  const finalBuilt = buildOrderFill({
-    order,
-    orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
-    takerSpends: [spend(CARRIER_SATS, "33")],
-    takerReceivePkScript: solver.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 120_000n }],
-    checkpoint,
-  });
+  const finalBuilt = await buildPlannedCovenantTx(
+    planOrderFill({
+      order,
+      orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
+      takerSpends: [spend(CARRIER_SATS, "33")],
+      takerReceivePkScript: solver.pkScript,
+      takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 120_000n }],
+    }),
+    offline,
+  );
   assert.equal(finalBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
   assert.equal(finalBuilt.arkTx.getOutput(1).amount, 60_000n);
 
   // cancelCltv on OrderIntent sets lockTime = deadline and sequence = 0xfffffffe on both arkTx and checkpoint
-  const cancelBuilt = buildOrderCancel({
-    order,
-    orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
-    auto: true,
-    checkpoint,
-  });
+  const cancelBuilt = await buildPlannedCovenantTx(
+    planOrderCancel({
+      order,
+      orderCoin: { txid: partialBuilt.arkTx.id, vout: 1, value: 60_000n, prevTx: partialBuilt.arkTx.unsignedTx },
+      auto: true,
+    }),
+    offline,
+  );
   assert.equal(cancelBuilt.arkTx.lockTime, Number(deadline));
   assert.equal(cancelBuilt.checkpoints[0]!.lockTime, Number(deadline));
   assert.equal(cancelBuilt.arkTx.getInput(0).sequence, 0xfffffffe);
@@ -156,7 +167,7 @@ test("a partial fill leaves the exact order script for completion or deadline re
 
 });
 
-test("large asset orders support both full and partial binding", () => {
+test("large asset orders support both full and partial binding", async () => {
   const longAssetId = asset.AssetId.create("cd".repeat(32), 1).toString();
   const instOrder = bindOrderIntent({
     operatorKey,
@@ -166,17 +177,19 @@ test("large asset orders support both full and partial binding", () => {
     allowPartial: false,
     deadline,
   });
-  const instFill = buildOrderFill({
-    order: instOrder,
-    orderCoin: {
-      ...coin("93", instOrder.orderPkScript, CARRIER_SATS),
-      assets: [{ assetId: longAssetId, amount: 200_000_000n }],
-    },
-    takerSpends: [spend(CARRIER_SATS, "33")],
-    takerReceivePkScript: solver.pkScript,
-    takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 100_000_000_000n }],
-    checkpoint,
-  });
+  const instFill = await buildPlannedCovenantTx(
+    planOrderFill({
+      order: instOrder,
+      orderCoin: {
+        ...coin("93", instOrder.orderPkScript, CARRIER_SATS),
+        assets: [{ assetId: longAssetId, amount: 200_000_000n }],
+      },
+      takerSpends: [spend(CARRIER_SATS, "33")],
+      takerReceivePkScript: solver.pkScript,
+      takerWantAssetInputs: [{ takerSpendIndex: 0, amount: 100_000_000_000n }],
+    }),
+    offline,
+  );
   assert.equal(instFill.arkTx.getOutput(0).amount, CARRIER_SATS);
   assert.equal(instFill.arkTx.getOutput(1).amount, CARRIER_SATS);
 
@@ -192,7 +205,7 @@ test("large asset orders support both full and partial binding", () => {
   assert.equal(instPartial.allowPartial, true);
 });
 
-test("overfunded BTC goes back to the user and the remainder must clear minFill", () => {
+test("overfunded BTC goes back to the user and the remainder must clear minFill", async () => {
   const btc2btc = bindOrderIntent({
     operatorKey,
     userPk,
@@ -202,23 +215,25 @@ test("overfunded BTC goes back to the user and the remainder must clear minFill"
     minFill: 10_000n,
     deadline,
   });
-  const btc2btcPartial = buildOrderPartialFill({
-    order: btc2btc,
-    orderCoin: coin("94", btc2btc.orderPkScript, 100_330n),
-    fillIn: 40_000n,
-    takerSpends: [{
-      coin: coin("95", solver.pkScript, 40_000n),
-      tapLeafScript: solver.forfeit(),
-      tapTree: solver.encode(),
-    }],
-    takerReceivePkScript: solver.pkScript,
-    checkpoint,
-  });
+  const btc2btcPartial = await buildPlannedCovenantTx(
+    planOrderPartialFill({
+      order: btc2btc,
+      orderCoin: coin("94", btc2btc.orderPkScript, 100_330n),
+      fillIn: 40_000n,
+      takerSpends: [{
+        coin: coin("95", solver.pkScript, 40_000n),
+        tapLeafScript: solver.forfeit(),
+        tapTree: solver.encode(),
+      }],
+      takerReceivePkScript: solver.pkScript,
+    }),
+    offline,
+  );
   assert.equal(btc2btcPartial.arkTx.getOutput(0).amount, 40_330n);
   assert.equal(btc2btcPartial.arkTx.getOutput(1).amount, 60_000n);
   assert.throws(
     () =>
-      buildOrderPartialFill({
+      planOrderPartialFill({
         order: btc2btc,
         orderCoin: coin("94", btc2btc.orderPkScript, 100_000n),
         fillIn: 95_000n, // leaves 5,000 < minFill 10,000
@@ -228,7 +243,6 @@ test("overfunded BTC goes back to the user and the remainder must clear minFill"
           tapTree: solver.encode(),
         }],
         takerReceivePkScript: solver.pkScript,
-        checkpoint,
       }),
     /minFill/,
   );
@@ -259,40 +273,44 @@ test("firm quotes require decimal amounts, typed rails and an explicit timestamp
   ]) assert.throws(() => check(invalid), VerificationError);
 });
 
-test("Bitcoin excess counts toward the asset carrier and any surplus needs explicit change", () => {
+test("Bitcoin excess counts toward the asset carrier and any surplus needs explicit change", async () => {
   const order = bindOrderIntent({ ...params, allowPartial: true,
     give: { kind: "btc", amount: 100_000n }, want: { kind: "asset", assetId, amount: 200_000n } });
   for (const excess of [1n, 329n, 330n, 331n]) {
     const carrier = excess > CARRIER_SATS ? excess : CARRIER_SATS;
     for (const partial of [false, true]) {
       const input = {
-        order, checkpoint, orderCoin: coin("11", order.orderPkScript, 100_000n + excess),
+        order, orderCoin: coin("11", order.orderPkScript, 100_000n + excess),
         fillIn: 40_000n, takerSpends: [spend(660n)], takerReceivePkScript: solver.pkScript,
         takerWantAssetInputs: [{ takerSpendIndex: 0, amount: partial ? 80_000n : 200_000n }],
         takerChangeOutputs: [{ script: solver.pkScript, amount: 660n + excess - carrier }],
       };
-      const build = partial ? buildOrderPartialFill : buildOrderFill;
-      const tx = build(input).arkTx;
+      const plan = partial ? planOrderPartialFill : planOrderFill;
+      const tx = (await buildPlannedCovenantTx(plan(input), offline)).arkTx;
       assert.equal(tx.getOutput(0).amount, carrier);
       assert.equal(tx.getOutput(partial ? 3 : 2).amount, 660n + excess - carrier);
-      assert.throws(() => build({ ...input, takerChangeOutputs: [] }), /unbalanced/);
-      assert.throws(() => build({ ...input, takerChangeOutputs: [{ script: solver.pkScript, amount: 1n }] }), /dust/);
+      assert.throws(() => plan({ ...input, takerChangeOutputs: [] }), /unbalanced/);
+      assert.throws(() => plan({ ...input, takerChangeOutputs: [{ script: solver.pkScript, amount: 1n }] }), /dust/);
     }
   }
 });
 
-test("an incorrectly funded asset order refunds the actual assets unchanged", () => {
+test("an incorrectly funded asset order refunds the actual assets unchanged", async () => {
   const order = bindOrderIntent({ ...params, give: { kind: "asset", assetId, amount: 1n },
     want: { kind: "btc", amount: 1000n } });
   const other = asset.AssetId.create("cd".repeat(32), 0).toString();
   const balance = coin("11", order.orderPkScript, CARRIER_SATS);
-  const refund = (amount: bigint) => buildOrderCancel({ order, checkpoint,
-    orderCoin: { ...balance, assets: [{ assetId: other, amount }] } });
-  const group = Extension.fromTx(refund(7n).arkTx).getAssetPacket()!.groups[0]!;
+  const refund = (amount: bigint) =>
+    buildPlannedCovenantTx(
+      planOrderCancel({ order, orderCoin: { ...balance, assets: [{ assetId: other, amount }] } }),
+      offline,
+    );
+  const group = Extension.fromTx((await refund(7n)).arkTx).getAssetPacket()!.groups[0]!;
   assert.equal(group.assetId!.toString(), other);
   assert.equal(group.outputs[0]!.amount, 7n);
-  assert.throws(() => refund(0n), /refund balance/);
-  assert.throws(() => buildOrderFill({ order, checkpoint,
+  assert.throws(() => planOrderCancel({ order, orderCoin: { ...balance, assets: [{ assetId: other, amount: 0n }] } }), /refund balance/);
+  assert.throws(() => planOrderFill({
+    order,
     orderCoin: { ...balance, assets: [{ assetId, amount: 1n }] },
     takerReceiveCarrierSats: 1n, takerSpends: [spend(1001n)], takerReceivePkScript: solver.pkScript,
   }), /receive carrier/);

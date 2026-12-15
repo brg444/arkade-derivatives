@@ -3,22 +3,21 @@ import {
   Extension,
   Transaction,
   UnknownPacket,
-  type CSVMultisigTapscript,
   type ExtensionPacket,
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import { CLOSE_DEADLINE_PACKET_TYPE } from "../constants.js";
 import { bin2num, centsOf, num2bin, resolveDiaKey } from "../dia.js";
-import {
-  buildCovenantTx,
-  decodeWitness,
-  type BuiltOffchainTx,
-  type Coin,
-  type DerivativeProgramScript,
-  type SignedSpend,
-} from "../native.js";
+import { decodeWitness, type DerivativeProgramScript } from "../programs.js";
 import { calcArkadeTapSighash } from "../sighash.js";
+import {
+  buildPlannedCovenantTx,
+  type BuildCovenantTxOptions,
+  type Coin,
+  type CovenantTxPlan,
+  type SignedSpend,
+} from "../tx-builder.js";
 import type { BoundBilateralOption } from "./contracts.js";
 
 export type OptionFixingInput = {
@@ -38,14 +37,13 @@ export type OptionFixingInput = {
   oracleSig: Uint8Array;
 };
 
-/** Build `OptionIntent.finalize` composing the user's intent coin (vin 0) with solver inputs (vin 1+). */
-export function buildOptionFill(input: {
+/** Plan `OptionIntent.finalize` composing the user's intent coin (vin 0) with solver inputs (vin 1+). */
+export function planOptionFill(input: {
   option: BoundBilateralOption;
   intentCoin: Coin;
   solverSpends: SignedSpend[];
   solverChangeOutputs?: { script: Uint8Array; amount: bigint }[];
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+}): CovenantTxPlan {
   const { option, intentCoin, solverSpends } = input;
   const locked = BigInt(intentCoin.value);
   const collateral = option.intentArgs.collateral as bigint;
@@ -103,95 +101,89 @@ export function buildOptionFill(input: {
     throw new Error(`unbalanced OptionIntent fill: inputs=${totalIn} != outputs=${totalOut}`);
   }
 
-  return buildCovenantTx(
-    [{ script: option.intentScript, fn: "finalize", coin: intentCoin }, ...solverSpends],
+  return {
+    spends: [{ script: option.intentScript, fn: "finalize", coin: intentCoin }],
+    funding: solverSpends,
     outputs,
-    [],
-    input.checkpoint,
-  );
+  };
 }
 
-/** Build `OptionIntent.cancel` or `cancelCltv` (`cancelAuto`) refunding full locked sats to `userPkScript`. */
-export function buildOptionIntentCancel(input: {
+/** Plan `OptionIntent.cancel` or `cancelCltv` (`cancelAuto`) refunding full locked sats to `userPkScript`. */
+export function planOptionIntentCancel(input: {
   option: Pick<BoundBilateralOption, "intentScript" | "userPkScript">;
   intentCoin: Coin;
   auto?: boolean;
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
-  return buildCovenantTx(
-    [{ script: input.option.intentScript, fn: input.auto ? "cancelCltv" : "cancel", coin: input.intentCoin }],
-    [{ script: input.option.userPkScript, amount: BigInt(input.intentCoin.value) }],
-    [],
-    input.checkpoint,
-  );
+}): CovenantTxPlan {
+  return {
+    spends: [{ script: input.option.intentScript, fn: input.auto ? "cancelCltv" : "cancel", coin: input.intentCoin }],
+    outputs: [{ script: input.option.userPkScript, amount: BigInt(input.intentCoin.value) }],
+  };
 }
 
-/** Build primary `OptionVault.settle` with DIA EIP-712 print + `oraclePk` canonical fixing signature. */
-export function buildOptionSettle(input: {
+/** Plan primary `OptionVault.settle` with DIA EIP-712 print + `oraclePk` canonical fixing signature. */
+export function planOptionSettle(input: {
   vault: { script: DerivativeProgramScript; coin: Coin };
   fixing: OptionFixingInput;
   payouts: { script: Uint8Array; amount: bigint }[];
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+}): CovenantTxPlan {
   if (input.fixing.sig.length !== 64) throw new Error("dia signature must be 64 bytes");
   if (input.fixing.oracleSig.length !== 64) throw new Error("oracle signature must be 64 bytes");
   const diaKey = resolveDiaKey(input.fixing);
-  return buildCovenantTx(
-    [
+  return {
+    spends: [
       {
         script: input.vault.script,
         fn: "settle",
         callArgs: {
-          price: input.fixing.price,
-          time: input.fixing.time,
-          nonce: input.fixing.nonce,
-          intentExpiry: input.fixing.intentExpiry,
-          diaKey,
-          sig: input.fixing.sig,
-          oracleSig: input.fixing.oracleSig,
+          arkadeScript: [
+            input.fixing.price,
+            input.fixing.time,
+            input.fixing.nonce,
+            input.fixing.intentExpiry,
+            diaKey,
+            input.fixing.sig,
+            input.fixing.oracleSig,
+          ],
         },
         coin: input.vault.coin,
       },
     ],
-    input.payouts,
-    [],
-    input.checkpoint,
-  );
+    outputs: input.payouts,
+  };
 }
 
-/** Build Tier-1 backup `OptionVault.settleDiaBackup` after `expiry + 6h` (`oracleB=0`, `oracleC=1`). */
-export function buildOptionSettleDiaBackup(input: {
+/** Plan Tier-1 backup `OptionVault.settleDiaBackup` after `expiry + 6h` (`oracleB=0`, `oracleC=1`). */
+export function planOptionSettleDiaBackup(input: {
   vault: { script: DerivativeProgramScript; coin: Coin };
   fixing: OptionFixingInput;
   backupIdx: 0 | 1;
   payouts: { script: Uint8Array; amount: bigint }[];
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+}): CovenantTxPlan {
   if (input.fixing.sig.length !== 64) throw new Error("dia signature must be 64 bytes");
   if (input.fixing.oracleSig.length !== 64) throw new Error("backup oracle signature must be 64 bytes");
   const diaKey = resolveDiaKey(input.fixing);
-  return buildCovenantTx(
-    [
+  return {
+    spends: [
       {
         script: input.vault.script,
         fn: "settleDiaBackup",
         callArgs: {
-          price: input.fixing.price,
-          time: input.fixing.time,
-          nonce: input.fixing.nonce,
-          intentExpiry: input.fixing.intentExpiry,
-          diaKey,
-          sig: input.fixing.sig,
-          backupIdx: BigInt(input.backupIdx),
-          backupSig: input.fixing.oracleSig,
+          arkadeScript: [
+            input.fixing.price,
+            input.fixing.time,
+            input.fixing.nonce,
+            input.fixing.intentExpiry,
+            diaKey,
+            input.fixing.sig,
+            BigInt(input.backupIdx),
+            input.fixing.oracleSig,
+          ],
         },
         coin: input.vault.coin,
       },
     ],
-    input.payouts,
-    [],
-    input.checkpoint,
-  );
+    outputs: input.payouts,
+  };
 }
 
 /** Extract the rounded USD cents price from a `settle` or `settleDiaBackup` transaction's emulator witness. */
@@ -235,15 +227,17 @@ export function refundOutputs(
   return [{ script: holderScript, amount: locked }];
 }
 
-export function buildOptionRefund(input: {
+export function planOptionRefund(input: {
   vault: { script: DerivativeProgramScript; coin: Coin };
   premium: bigint;
   holderScript: Uint8Array;
   writerScript: Uint8Array;
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+}): CovenantTxPlan {
   const outputs = refundOutputs(BigInt(input.vault.coin.value), input.premium, input.holderScript, input.writerScript);
-  return buildCovenantTx([{ script: input.vault.script, fn: "refund", coin: input.vault.coin }], outputs, [], input.checkpoint);
+  return {
+    spends: [{ script: input.vault.script, fn: "refund", coin: input.vault.coin }],
+    outputs,
+  };
 }
 
 export function closeOutputs(
@@ -264,52 +258,53 @@ export function closeOutputs(
   return outs;
 }
 
-/** Build cooperative `OptionVault.close(writerSig, holderSig)` with mandatory `packet(33)` deadline. */
-export function buildOptionClose(input: {
+/** Plan cooperative `OptionVault.close(writerSig, holderSig)` with mandatory `packet(33)` deadline. */
+export function planOptionClose(input: {
   vault: { script: DerivativeProgramScript; coin: Coin };
   outputs: { script: Uint8Array; amount: bigint }[];
   writerSig: Uint8Array;
   holderSig: Uint8Array;
   closeDeadline: bigint | number;
-  checkpoint: CSVMultisigTapscript.Type;
-}): BuiltOffchainTx {
+}): CovenantTxPlan {
   if (input.writerSig.length !== 64) throw new Error("writer signature must be 64 bytes");
   if (input.holderSig.length !== 64) throw new Error("holder signature must be 64 bytes");
   const dl = typeof input.closeDeadline === "bigint" ? input.closeDeadline : BigInt(input.closeDeadline);
   if (dl <= 0n) throw new Error("closeDeadline must be positive");
   const packets: ExtensionPacket[] = [new UnknownPacket(CLOSE_DEADLINE_PACKET_TYPE, num2bin(dl, 8))];
-  return buildCovenantTx(
-    [
+  return {
+    spends: [
       {
         script: input.vault.script,
         fn: "close",
-        callArgs: { writerSig: input.writerSig, holderSig: input.holderSig },
+        callArgs: { arkadeScript: [input.writerSig, input.holderSig] },
         coin: input.vault.coin,
       },
     ],
-    input.outputs,
+    outputs: input.outputs,
     packets,
-    input.checkpoint,
-  );
+  };
 }
 
 /** Compute the exact witness-masked `ArkadeTapSighash` for `OptionVault.close` and sign with a signer callback or raw key. */
-export async function signOptionClose(input: {
-  vault: { script: DerivativeProgramScript; coin: Coin };
-  outputs: { script: Uint8Array; amount: bigint }[];
-  closeDeadline: bigint | number;
-  signer: Uint8Array | ((digest: Uint8Array) => Promise<Uint8Array> | Uint8Array);
-  checkpoint: CSVMultisigTapscript.Type;
-}): Promise<{ sighash: Uint8Array; signature: Uint8Array }> {
+export async function signOptionClose(
+  input: {
+    vault: { script: DerivativeProgramScript; coin: Coin };
+    outputs: { script: Uint8Array; amount: bigint }[];
+    closeDeadline: bigint | number;
+    signer: Uint8Array | ((digest: Uint8Array) => Promise<Uint8Array> | Uint8Array);
+  } & BuildCovenantTxOptions,
+): Promise<{ sighash: Uint8Array; signature: Uint8Array }> {
   const dummy = new Uint8Array(64);
-  const draft = buildOptionClose({
-    vault: input.vault,
-    outputs: input.outputs,
-    writerSig: dummy,
-    holderSig: dummy,
-    closeDeadline: input.closeDeadline,
-    checkpoint: input.checkpoint,
-  });
+  const draft = await buildPlannedCovenantTx(
+    planOptionClose({
+      vault: input.vault,
+      outputs: input.outputs,
+      writerSig: dummy,
+      holderSig: dummy,
+      closeDeadline: input.closeDeadline,
+    }),
+    input,
+  );
   const sighash = calcArkadeTapSighash({
     arkTx: draft.arkTx,
     checkpointTx: draft.checkpoints[0]!,
