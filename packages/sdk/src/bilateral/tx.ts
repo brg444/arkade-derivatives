@@ -1,7 +1,7 @@
 import { DUST_SATS } from "@arkade-os/derivatives-pricing";
 import {
   Extension,
-  Transaction,
+  type Transaction,
   UnknownPacket,
   type ExtensionPacket,
 } from "@arkade-os/sdk";

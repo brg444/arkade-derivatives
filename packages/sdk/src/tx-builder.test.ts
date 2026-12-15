@@ -356,7 +356,7 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches planned
   );
 
   const upstream = await contract.functions
-    .fill()
+    .fill!()
     .from({
       txid: orderTxid,
       vout: 0,
@@ -434,7 +434,7 @@ test("openDerivativeContract + upstream ArkadeTransactionBuilder matches planned
   new DataView(dlBytes.buffer).setBigUint64(0, DEADLINE, true);
   const vaultContract = openDerivativeContract(client, "OptionVault", option.vaultScript.args);
   const upstreamClose = await vaultContract.functions
-    .close({ arkadeScript: [wSig, hSig] })
+    .close!({ arkadeScript: [wSig, hSig] })
     .from({
       txid: vaultPrevTx.id,
       vout: 0,

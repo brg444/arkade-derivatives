@@ -20,11 +20,11 @@ import {
   type DerivativeProgramScript,
   type OperatorBindingOpts,
 } from "../programs.js";
-import {
-  type AssetCoin,
-  type AssetTransferPlan,
-  type CovenantTxPlan,
-  type SignedSpend,
+import type {
+  AssetCoin,
+  AssetTransferPlan,
+  CovenantTxPlan,
+  SignedSpend,
 } from "../tx-builder.js";
 
 /** Unified cap across FoK and partial fills (`10^15`, $1B in 6-decimal USD assets; BigNum VM). */

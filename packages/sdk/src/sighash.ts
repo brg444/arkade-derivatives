@@ -1,4 +1,4 @@
-import { EmulatorPacket, Extension, Transaction, type ExtensionPacket } from "@arkade-os/sdk";
+import { EmulatorPacket, Extension, type Transaction, type ExtensionPacket } from "@arkade-os/sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes } from "@noble/hashes/utils.js";
 import { CompactSize } from "@scure/btc-signer";

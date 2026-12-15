@@ -23,6 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check:contracts
       - run: pnpm build
+      - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm check:examples
       - run: pnpm check:browser

@@ -1,4 +1,4 @@
-import { asset, Extension, Transaction } from "@arkade-os/sdk";
+import { asset, Extension, type Transaction } from "@arkade-os/sdk";
 
 import {
   GENESIS_CONTROL_GIDX,
