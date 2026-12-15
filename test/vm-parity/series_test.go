@@ -667,3 +667,244 @@ func TestSeriesMaturityNegativeCancelCltvAndEmergencySweep(t *testing.T) {
 		})
 	}
 }
+
+func TestSeriesStandaloneMintFeedingOrderIntentFill(t *testing.T) {
+	opPriv := privKeyFromByte(41)
+	oracleAPriv := privKeyFromByte(42)
+	oracleBPriv := privKeyFromByte(43)
+	oracleCPriv := privKeyFromByte(44)
+	backupAPriv := privKeyFromByte(45)
+	backupBPriv := privKeyFromByte(46)
+	keeperAPriv := privKeyFromByte(47)
+	keeperBPriv := privKeyFromByte(48)
+	userPriv := privKeyFromByte(49)
+	mmPriv := privKeyFromByte(50)
+
+	cfg := operatorConfig{
+		operatorKey:       opPriv.PubKey(),
+		operatorExitDelay: testOperatorExitDelay,
+	}
+	userScript := p2trScript(xOnlyPub(userPriv))
+	mmScript := p2trScript(xOnlyPub(mmPriv))
+
+	ctrlAsset := makeAssetId(0xd1, 0)
+	longAsset := makeAssetId(0xd1, 1)
+	shortAsset := makeAssetId(0xd1, 2)
+	dummyAsset := makeAssetId(0x01, 0)
+
+	dia := recordedDiaPrimary
+	deadline := dia.Expiry - 3600
+	const (
+		carrier    int64 = 330
+		mintQty    int64 = 250_000
+		investSats int64 = 100_000
+		changeSats int64 = 10_000
+		closeSats  int64 = 115_000
+	)
+
+	vaultArt := loadArtifact(t, "series_vault.artifact.json")
+	mintArt := loadArtifact(t, "series_mint.artifact.json")
+	orderArt := loadArtifact(t, "order_intent.artifact.json")
+
+	vault := compileArtifact(t, vaultArt, map[string][]byte{
+		"kind":            int64Bytes(0),
+		"strike1":         int64Bytes(5_000_000),
+		"strike2":         int64Bytes(9_000_000),
+		"expiry":          int64Bytes(dia.Expiry),
+		"longAsset.txid":  append([]byte(nil), longAsset.Txid[:]...),
+		"longAsset.gidx":  int64Bytes(int64(longAsset.Index)),
+		"shortAsset.txid": append([]byte(nil), shortAsset.Txid[:]...),
+		"shortAsset.gidx": int64Bytes(int64(shortAsset.Index)),
+		"oraclePk":        xOnlyPub(oracleAPriv),
+		"oracleB":         xOnlyPub(oracleBPriv),
+		"oracleC":         xOnlyPub(oracleCPriv),
+		"backupPkA":       xOnlyPub(backupAPriv),
+		"backupPkB":       xOnlyPub(backupBPriv),
+		"keeperPkA":       xOnlyPub(keeperAPriv),
+		"keeperPkB":       xOnlyPub(keeperBPriv),
+		"emergencyDelay":  int64Bytes(exitSequence(testEmergencyDelay)),
+	}, cfg)
+
+	mint := compileArtifact(t, mintArt, map[string][]byte{
+		"controlAsset.txid":   append([]byte(nil), ctrlAsset.Txid[:]...),
+		"controlAsset.gidx":   int64Bytes(int64(ctrlAsset.Index)),
+		"longAsset.txid":      append([]byte(nil), longAsset.Txid[:]...),
+		"longAsset.gidx":      int64Bytes(int64(longAsset.Index)),
+		"shortAsset.txid":     append([]byte(nil), shortAsset.Txid[:]...),
+		"shortAsset.gidx":     int64Bytes(int64(shortAsset.Index)),
+		"vaultScript.program": vault.pkScript[2:],
+		"vaultScript.version": int64Bytes(1),
+		"expiry":              int64Bytes(dia.Expiry),
+		"backupPkA":           xOnlyPub(backupAPriv),
+		"backupPkB":           xOnlyPub(backupBPriv),
+		"keeperPkA":           xOnlyPub(keeperAPriv),
+		"keeperPkB":           xOnlyPub(keeperBPriv),
+		"emergencyDelay":      int64Bytes(exitSequence(testEmergencyDelay)),
+	}, cfg)
+
+	// Tx 1: Standalone permissionless SeriesMint.mint (no SeriesOpenIntent), splitting Long (vout 2) & Short (vout 3)
+	opMintLane := dummyOutPoint(80, 0)
+	opMmFund := dummyOutPoint(81, 0)
+	mintPkt := asset.Packet{
+		{
+			AssetId: &ctrlAsset,
+			Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 0, Amount: 1}},
+			Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 0, Amount: 1}},
+		},
+		{
+			AssetId: &longAsset,
+			Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 2, Amount: uint64(mintQty)}},
+		},
+		{
+			AssetId: &shortAsset,
+			Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 3, Amount: uint64(mintQty)}},
+		},
+	}
+	mintTx := wire.NewMsgTx(3)
+	mintTx.AddTxIn(wire.NewTxIn(&opMintLane, nil, nil))
+	mintTx.AddTxIn(wire.NewTxIn(&opMmFund, nil, nil))
+	mintTx.AddTxOut(wire.NewTxOut(carrier, mint.pkScript))     // vout 0: tunneled mint lane
+	mintTx.AddTxOut(wire.NewTxOut(mintQty, vault.pkScript))    // vout 1: pooled pure-BTC vault
+	mintTx.AddTxOut(wire.NewTxOut(carrier, mmScript))          // vout 2: MM Long token carrier
+	mintTx.AddTxOut(wire.NewTxOut(carrier, mmScript))          // vout 3: MM Short token carrier
+	mintTx.AddTxOut(wire.NewTxOut(changeSats, mmScript))       // vout 4: MM BTC change
+	mintTx.AddTxOut(makeAssetPacketTxOut(t, mintPkt))
+	mintPrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		opMintLane: wire.NewTxOut(carrier, mint.pkScript),
+		opMmFund:   wire.NewTxOut(mintQty+2*carrier+changeSats, mmScript),
+	}}
+	if err := execArkadeLeaf(t, mint, "mint", "mint", cfg.operatorKey, mintTx, 0, mintPrev, nil, withClock(deadline-60)); err != nil {
+		t.Fatalf("standalone SeriesMint.mint failed: %v", err)
+	}
+
+	// Below MIN_MINT (9,999 < 10,000) must fail
+	smallPkt := asset.Packet{
+		mintPkt[0],
+		{AssetId: &longAsset, Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 2, Amount: 9_999}}},
+		{AssetId: &shortAsset, Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 3, Amount: 9_999}}},
+	}
+	smallMintTx := mintTx.Copy()
+	smallMintTx.TxOut[1].Value = 9_999
+	smallMintTx.TxOut[5] = makeAssetPacketTxOut(t, smallPkt)
+	if err := execArkadeLeaf(t, mint, "mint", "mint", cfg.operatorKey, smallMintTx, 0, mintPrev, nil, withClock(deadline-60)); err == nil {
+		t.Fatal("expected standalone SeriesMint.mint to reject mint below MIN_MINT (10,000)")
+	}
+
+	// Tx 2: User's BTC -> Long OrderIntent filled directly by the freshly minted Long output (mintTx:2)
+	buyOrder := compileArtifact(t, orderArt, map[string][]byte{
+		"userPk":             xOnlyPub(userPriv),
+		"userScript.program": userScript[2:],
+		"userScript.version": int64Bytes(1),
+		"inAsset.txid":       append([]byte(nil), dummyAsset.Txid[:]...),
+		"inAsset.gidx":       int64Bytes(0),
+		"inIsAsset":          int64Bytes(0),
+		"totalIn":            int64Bytes(investSats),
+		"outAsset.txid":      append([]byte(nil), longAsset.Txid[:]...),
+		"outAsset.gidx":      int64Bytes(int64(longAsset.Index)),
+		"outIsAsset":         int64Bytes(1),
+		"minTotalOut":        int64Bytes(mintQty),
+		"allowPartial":       int64Bytes(0),
+		"minFill":            int64Bytes(investSats),
+		"deadline":           int64Bytes(deadline),
+	}, cfg)
+
+	// Confirm OrderIntent.fill cannot sit at vin 1 alongside SeriesMint.mint at vin 0
+	if err := execArkadeLeaf(t, buyOrder, "fill", "fill", cfg.operatorKey, mintTx, 1, mintPrev, nil, withClock(deadline-60)); err == nil {
+		t.Fatal("expected OrderIntent.fill at activeInputIndex == 1 to fail")
+	}
+
+	opBuyOrder := dummyOutPoint(82, 0)
+	opMintedLong := wire.OutPoint{Hash: mintTx.TxHash(), Index: 2}
+	fillPkt := asset.Packet{{
+		AssetId: &longAsset,
+		Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 1, Amount: uint64(mintQty)}},
+		Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 0, Amount: uint64(mintQty)}},
+	}}
+	fillTx := wire.NewMsgTx(3)
+	fillTx.AddTxIn(wire.NewTxIn(&opBuyOrder, nil, nil))
+	fillTx.AddTxIn(wire.NewTxIn(&opMintedLong, nil, nil))
+	fillTx.AddTxOut(wire.NewTxOut(carrier, userScript))    // vout 0: user receives Long tokens
+	fillTx.AddTxOut(wire.NewTxOut(investSats, mmScript))   // vout 1: MM recovers user's BTC investment
+	fillTx.AddTxOut(makeAssetPacketTxOut(t, fillPkt))
+	fillPrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		opBuyOrder:   wire.NewTxOut(investSats, buyOrder.pkScript),
+		opMintedLong: mintTx.TxOut[2],
+	}}
+	if err := execArkadeLeaf(t, buyOrder, "fill", "fill", cfg.operatorKey, fillTx, 0, fillPrev, nil, withClock(deadline-30)); err != nil {
+		t.Fatalf("OrderIntent.fill fed by standalone SeriesMint output failed: %v", err)
+	}
+
+	// Shorting user by 1 Long token must fail
+	shortFillTx := fillTx.Copy()
+	shortFillTx.TxOut[2] = makeAssetPacketTxOut(t, asset.Packet{{
+		AssetId: &longAsset,
+		Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 1, Amount: uint64(mintQty)}},
+		Outputs: []asset.AssetOutput{
+			{Type: asset.AssetOutputTypeLocal, Vout: 0, Amount: uint64(mintQty - 1)},
+			{Type: asset.AssetOutputTypeLocal, Vout: 1, Amount: 1},
+		},
+	}})
+	if err := execArkadeLeaf(t, buyOrder, "fill", "fill", cfg.operatorKey, shortFillTx, 0, fillPrev, nil, withClock(deadline-30)); err == nil {
+		t.Fatal("expected OrderIntent.fill to reject delivering fewer Long tokens than minTotalOut")
+	}
+
+	// Tx 3 & 4: User early-closes Long -> BTC via OrderIntent, then MM burns Long + Short on SeriesVault
+	sellOrder := compileArtifact(t, orderArt, map[string][]byte{
+		"userPk":             xOnlyPub(userPriv),
+		"userScript.program": userScript[2:],
+		"userScript.version": int64Bytes(1),
+		"inAsset.txid":       append([]byte(nil), longAsset.Txid[:]...),
+		"inAsset.gidx":       int64Bytes(int64(longAsset.Index)),
+		"inIsAsset":          int64Bytes(1),
+		"totalIn":            int64Bytes(mintQty),
+		"outAsset.txid":      append([]byte(nil), dummyAsset.Txid[:]...),
+		"outAsset.gidx":      int64Bytes(0),
+		"outIsAsset":         int64Bytes(0),
+		"minTotalOut":        int64Bytes(closeSats),
+		"allowPartial":       int64Bytes(0),
+		"minFill":            int64Bytes(mintQty),
+		"deadline":           int64Bytes(deadline),
+	}, cfg)
+	opSellOrder := dummyOutPoint(83, 0)
+	opMmCloseBtc := dummyOutPoint(84, 0)
+	closePkt := asset.Packet{{
+		AssetId: &longAsset,
+		Inputs:  []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 0, Amount: uint64(mintQty)}},
+		Outputs: []asset.AssetOutput{{Type: asset.AssetOutputTypeLocal, Vout: 1, Amount: uint64(mintQty)}},
+	}}
+	closeTx := wire.NewMsgTx(3)
+	closeTx.AddTxIn(wire.NewTxIn(&opSellOrder, nil, nil))
+	closeTx.AddTxIn(wire.NewTxIn(&opMmCloseBtc, nil, nil))
+	closeTx.AddTxOut(wire.NewTxOut(closeSats+carrier, userScript)) // user receives BTC payout + returned 330-sat carrier
+	closeTx.AddTxOut(wire.NewTxOut(carrier, mmScript))             // MM receives Long tokens
+	closeTx.AddTxOut(makeAssetPacketTxOut(t, closePkt))
+	closePrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		opSellOrder:  wire.NewTxOut(carrier, sellOrder.pkScript),
+		opMmCloseBtc: wire.NewTxOut(closeSats+carrier, mmScript),
+	}}
+	if err := execArkadeLeaf(t, sellOrder, "fill", "fill", cfg.operatorKey, closeTx, 0, closePrev, nil, withClock(deadline-20)); err != nil {
+		t.Fatalf("early-close OrderIntent.fill (Long -> BTC) failed: %v", err)
+	}
+
+	opVault := wire.OutPoint{Hash: mintTx.TxHash(), Index: 1}
+	opClosedLong := wire.OutPoint{Hash: closeTx.TxHash(), Index: 1}
+	opMintedShort := wire.OutPoint{Hash: mintTx.TxHash(), Index: 3}
+	burnPkt := asset.Packet{
+		{AssetId: &longAsset, Inputs: []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 1, Amount: uint64(mintQty)}}},
+		{AssetId: &shortAsset, Inputs: []asset.AssetInput{{Type: asset.AssetInputTypeLocal, Vin: 2, Amount: uint64(mintQty)}}},
+	}
+	burnTx := wire.NewMsgTx(3)
+	burnTx.AddTxIn(wire.NewTxIn(&opVault, nil, nil))
+	burnTx.AddTxIn(wire.NewTxIn(&opClosedLong, nil, nil))
+	burnTx.AddTxIn(wire.NewTxIn(&opMintedShort, nil, nil))
+	burnTx.AddTxOut(wire.NewTxOut(mintQty+2*carrier, mmScript))
+	burnTx.AddTxOut(makeAssetPacketTxOut(t, burnPkt))
+	burnPrev := &mockPrevOuts{outputs: map[wire.OutPoint]*wire.TxOut{
+		opVault:       mintTx.TxOut[1],
+		opClosedLong:  closeTx.TxOut[1],
+		opMintedShort: mintTx.TxOut[3],
+	}}
+	if err := execArkadeLeaf(t, vault, "burn", "burn", cfg.operatorKey, burnTx, 0, burnPrev, nil, withClock(deadline-10)); err != nil {
+		t.Fatalf("SeriesVault.burn after standalone mint + early close failed: %v", err)
+	}
+}
