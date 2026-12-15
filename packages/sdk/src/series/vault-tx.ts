@@ -1,5 +1,6 @@
 import {
   DUST_SATS,
+  MIN_MINT_SATS,
   Q_MAX,
   seriesLongPayoff,
   seriesShortPayoff,
@@ -14,13 +15,16 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import type { OptionFixingInput } from "../bilateral/tx.js";
 import {
   CARRIER_SATS,
+  DEFAULT_MIN_COIN_RUNWAY_S,
   GENESIS_CONTROL_GIDX,
 } from "../constants.js";
 import { centsOf, resolveDiaKey } from "../dia.js";
+import { bytesToHex } from "../hex.js";
 import { calcArkadeTapSighash } from "../sighash.js";
 import {
   buildPlainAssetTx,
   buildPlannedCovenantTx,
+  type AssetCoin,
   type AssetTransferPlan,
   type BuildCovenantTxOptions,
   type BuiltOffchainTx,
@@ -32,6 +36,7 @@ import type {
   BoundSeries,
   BoundSeriesGenesisVault,
 } from "./contracts.js";
+import { assertCoinRunway } from "./intent-tx.js";
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, AssetRef, Packet } = asset;
 
@@ -166,6 +171,128 @@ export async function signSeriesGenesisBind(
     input,
   );
   return { built, sighash, signature };
+}
+
+/**
+ * Plan standalone permissionless `SeriesMint.mint()` (vin 0 = `SeriesMint` lane coin, vin 1+ = pure-Bitcoin
+ * funding coins) locking exact `mintQty` pure Bitcoin into `SeriesVault` (vout 1) and minting 1:1 `longAsset`
+ * (vout 2) and `shortAsset` (vout 3) onto separate carrier outputs.
+ * Enforces mandatory VTXO runway checks unless `skipRunwayCheck: true` (for offline unit tests only).
+ */
+export function planSeriesMint(input: {
+  series: BoundSeries;
+  mintLaneCoin: AssetCoin;
+  fundingSpends: (Omit<SignedSpend, "coin"> & { coin: AssetCoin; expiresAt?: number })[];
+  mintQty: bigint;
+  longPkScript: Uint8Array;
+  shortPkScript: Uint8Array;
+  longCarrierSats?: bigint;
+  shortCarrierSats?: bigint;
+  changeOutputs?: { script: Uint8Array; amount: bigint }[];
+  nowSec?: number;
+  minCoinRunwaySec?: number;
+  skipRunwayCheck?: boolean;
+}): CovenantTxPlan {
+  if (input.mintQty < MIN_MINT_SATS || input.mintQty > Q_MAX) {
+    throw new Error(`mintQty out of range [${MIN_MINT_SATS}, ${Q_MAX}]: ${input.mintQty}`);
+  }
+  if (input.fundingSpends.length === 0) {
+    throw new Error("planSeriesMint requires at least one fundingSpend");
+  }
+  const controlAssetId = input.series.assetIds.controlAssetId;
+  const laneSats = BigInt(input.mintLaneCoin.value);
+  if (laneSats < DUST_SATS) {
+    throw new Error(`mintLaneCoin value below dust: ${laneSats}`);
+  }
+  if (input.mintLaneCoin.assets !== undefined) {
+    const [ctrl] = input.mintLaneCoin.assets;
+    if (
+      input.mintLaneCoin.assets.length !== 1
+      || !ctrl
+      || ctrl.assetId.toLowerCase() !== controlAssetId.toLowerCase()
+      || ctrl.amount !== 1n
+    ) {
+      throw new Error(`mintLaneCoin must carry exact 1 unit of controlAsset ${controlAssetId}`);
+    }
+  }
+  input.fundingSpends.forEach((sp, i) => {
+    if (sp.coin.assets && sp.coin.assets.length > 0) {
+      throw new Error(`fundingSpends[${i}] must not carry Arkade assets`);
+    }
+  });
+  if (!input.skipRunwayCheck) {
+    const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
+    const minRunway = input.minCoinRunwaySec ?? DEFAULT_MIN_COIN_RUNWAY_S;
+    assertCoinRunway("mintLaneCoin", input.mintLaneCoin.expiresAt, nowSec, minRunway);
+    input.fundingSpends.forEach((sp, i) => {
+      assertCoinRunway(`fundingSpends[${i}]`, sp.expiresAt ?? sp.coin.expiresAt, nowSec, minRunway);
+    });
+  }
+
+  const vaultHex = bytesToHex(input.series.vaultPkScript);
+  const mintHex = bytesToHex(input.series.mintPkScript);
+  const longHex = bytesToHex(input.longPkScript);
+  const shortHex = bytesToHex(input.shortPkScript);
+  if (longHex === vaultHex || longHex === mintHex) {
+    throw new Error("longPkScript must not alias series vaultPkScript or mintPkScript");
+  }
+  if (shortHex === vaultHex || shortHex === mintHex) {
+    throw new Error("shortPkScript must not alias series vaultPkScript or mintPkScript");
+  }
+  const changeOutputs = input.changeOutputs ?? [];
+  for (const [i, out] of changeOutputs.entries()) {
+    if (out.amount < DUST_SATS) {
+      throw new Error(`changeOutputs[${i}] amount below dust: ${out.amount}`);
+    }
+    const outHex = bytesToHex(out.script);
+    if (outHex === vaultHex || outHex === mintHex) {
+      throw new Error(`changeOutputs[${i}] script must not alias series vaultPkScript or mintPkScript`);
+    }
+  }
+
+  const longCarrierSats = input.longCarrierSats ?? CARRIER_SATS;
+  const shortCarrierSats = input.shortCarrierSats ?? CARRIER_SATS;
+  if (longCarrierSats < DUST_SATS) throw new Error("longCarrierSats below dust");
+  if (shortCarrierSats < DUST_SATS) throw new Error("shortCarrierSats below dust");
+
+  const outputs: { script: Uint8Array; amount: bigint }[] = [
+    { script: input.series.mintPkScript, amount: laneSats },
+    { script: input.series.vaultPkScript, amount: input.mintQty },
+    { script: input.longPkScript, amount: longCarrierSats },
+    { script: input.shortPkScript, amount: shortCarrierSats },
+    ...changeOutputs,
+  ];
+
+  const totalIn = laneSats + input.fundingSpends.reduce((s, sp) => s + BigInt(sp.coin.value), 0n);
+  const totalOut = outputs.reduce((s, o) => s + o.amount, 0n);
+  if (totalIn !== totalOut) {
+    throw new Error(`unbalanced SeriesMint Bitcoin: inputs=${totalIn} != outputs=${totalOut}`);
+  }
+
+  const assets: AssetTransferPlan[] = [
+    {
+      assetId: controlAssetId,
+      inputs: [{ vin: 0, amount: 1n }],
+      outputs: [{ vout: 0, amount: 1n }],
+    },
+    {
+      assetId: input.series.assetIds.longAssetId,
+      inputs: [],
+      outputs: [{ vout: 2, amount: input.mintQty }],
+    },
+    {
+      assetId: input.series.assetIds.shortAssetId,
+      inputs: [],
+      outputs: [{ vout: 3, amount: input.mintQty }],
+    },
+  ];
+
+  return {
+    spends: [{ script: input.series.mintScript, fn: "mint", coin: input.mintLaneCoin }],
+    funding: input.fundingSpends,
+    outputs,
+    assets,
+  };
 }
 
 /** Plan permissionless `SeriesVault.burn()` burning equal Long + Short pairs to release pure Bitcoin. */

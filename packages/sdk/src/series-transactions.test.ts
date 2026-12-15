@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 
-import { DefaultVtxo, networks } from "@arkade-os/sdk";
+import { DefaultVtxo, Extension, networks } from "@arkade-os/sdk";
+import { MIN_MINT_SATS, Q_MAX } from "@arkade-os/derivatives-pricing";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
 import {
@@ -18,6 +19,7 @@ import {
   hexToBytes,
   planSeriesAtomicOpen,
   planSeriesExitFill,
+  planSeriesMint,
   planSeriesOpenCancel,
   planSeriesVaultBurn,
   planSeriesVaultMerge,
@@ -389,4 +391,203 @@ test("user-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit, bur
     checkpoint: cp,
   });
   assert.equal(dustBurn.arkTx.getOutput(0).amount, CARRIER_SATS);
+});
+
+test("planSeriesMint builds standalone 1:1 mint transactions with split Long/Short carriers and strict guards", async () => {
+  const cp = testCheckpoint();
+  const series = bindSeries({
+    operatorKey: OP_KEY,
+    kind: 0,
+    strike1: 5_000_000n,
+    strike2: 9_000_000n,
+    expiry: EXPIRY,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const mmDefault = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const nowSec = 1_750_000_000;
+  const freshExpiry = nowSec + 7 * 86_400;
+  const mintQty = 250_000n;
+  const changeSats = 10_000n;
+  const mintLaneCoin = {
+    ...dummyCoin("a1", series.mintPkScript, CARRIER_SATS),
+    assets: [{ assetId: series.assetIds.controlAssetId, amount: 1n }],
+    expiresAt: freshExpiry,
+  };
+  const fundingCoin = {
+    ...dummyCoin("a2", mmDefault.pkScript, mintQty + 2n * CARRIER_SATS + changeSats),
+    expiresAt: freshExpiry,
+  };
+  const fundingSpend = {
+    coin: fundingCoin,
+    tapLeafScript: mmDefault.forfeit(),
+    tapTree: mmDefault.encode(),
+  };
+
+  const built = await buildPlannedCovenantTx(
+    planSeriesMint({
+      series,
+      mintLaneCoin,
+      fundingSpends: [fundingSpend],
+      mintQty,
+      longPkScript: mmDefault.pkScript,
+      shortPkScript: mmDefault.pkScript,
+      changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+      nowSec,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
+  assert.equal(built.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(built.arkTx.getOutput(1).amount, mintQty);
+  assert.equal(built.arkTx.getOutput(2).amount, CARRIER_SATS);
+  assert.equal(built.arkTx.getOutput(3).amount, CARRIER_SATS);
+  assert.equal(built.arkTx.getOutput(4).amount, changeSats);
+  const pkt = Extension.fromTx(built.arkTx).getAssetPacket();
+  assert.ok(pkt && pkt.groups.length === 3);
+  assert.equal(pkt.groups[0]!.assetId?.toString(), series.assetIds.controlAssetId);
+  assert.equal(pkt.groups[0]!.outputs[0]!.vout, 0);
+  assert.equal(pkt.groups[0]!.outputs[0]!.amount, 1n);
+  assert.equal(pkt.groups[1]!.assetId?.toString(), series.assetIds.longAssetId);
+  assert.equal(pkt.groups[1]!.outputs[0]!.vout, 2);
+  assert.equal(pkt.groups[1]!.outputs[0]!.amount, mintQty);
+  assert.equal(pkt.groups[2]!.assetId?.toString(), series.assetIds.shortAssetId);
+  assert.equal(pkt.groups[2]!.outputs[0]!.vout, 3);
+  assert.equal(pkt.groups[2]!.outputs[0]!.amount, mintQty);
+
+  // Rejects mintQty outside [MIN_MINT_SATS, Q_MAX]
+  for (const badQty of [MIN_MINT_SATS - 1n, Q_MAX + 1n]) {
+    assert.throws(
+      () =>
+        planSeriesMint({
+          series,
+          mintLaneCoin,
+          fundingSpends: [fundingSpend],
+          mintQty: badQty,
+          longPkScript: mmDefault.pkScript,
+          shortPkScript: mmDefault.pkScript,
+          nowSec,
+        }),
+      /mintQty out of range/,
+    );
+  }
+
+  // Rejects asset-bearing fundingSpends so caller assets are never burned
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin,
+        fundingSpends: [
+          {
+            ...fundingSpend,
+            coin: { ...fundingCoin, assets: [{ assetId: USD_ASSET_ID, amount: 1n }] },
+          },
+        ],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: mmDefault.pkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /must not carry Arkade assets/,
+  );
+
+  // Rejects malformed mintLaneCoin assets when populated
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin: { ...mintLaneCoin, assets: [{ assetId: USD_ASSET_ID, amount: 1n }] },
+        fundingSpends: [fundingSpend],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: mmDefault.pkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /controlAsset/,
+  );
+
+  // Enforces runway checks on both mint lane and funding coins
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin: { ...mintLaneCoin, expiresAt: nowSec + 60 },
+        fundingSpends: [fundingSpend],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: mmDefault.pkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /mintLaneCoin VTXO runway too short/,
+  );
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin,
+        fundingSpends: [{ ...fundingSpend, coin: { ...fundingCoin, expiresAt: nowSec + 60 } }],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: mmDefault.pkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /fundingSpends\[0\] VTXO runway too short/,
+  );
+
+  // Rejects token or change destinations aliasing covenant scripts
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin,
+        fundingSpends: [fundingSpend],
+        mintQty,
+        longPkScript: series.vaultPkScript,
+        shortPkScript: mmDefault.pkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /must not alias/,
+  );
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin,
+        fundingSpends: [fundingSpend],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: series.mintPkScript,
+        changeOutputs: [{ script: mmDefault.pkScript, amount: changeSats }],
+        nowSec,
+      }),
+    /must not alias/,
+  );
+  assert.throws(
+    () =>
+      planSeriesMint({
+        series,
+        mintLaneCoin,
+        fundingSpends: [fundingSpend],
+        mintQty,
+        longPkScript: mmDefault.pkScript,
+        shortPkScript: mmDefault.pkScript,
+        nowSec,
+      }),
+    /unbalanced SeriesMint Bitcoin/,
+  );
 });

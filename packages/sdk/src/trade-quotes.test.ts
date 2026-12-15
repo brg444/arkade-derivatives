@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { quoteSeriesTrade, rankOrderQuotes } from "@arkade-os/derivatives-pricing";
+import { quoteSeriesBuyBySpend, quoteSeriesTrade, rankOrderQuotes } from "@arkade-os/derivatives-pricing";
 import { DefaultVtxo, networks } from "@arkade-os/sdk";
 
 import {
@@ -9,6 +9,7 @@ import {
   bindSeries,
   buildPlannedCovenantTx,
   planOrderFill,
+  planSeriesMint,
   bytesToHex,
   CARRIER_SATS,
   mapSeriesTradeToOrderQuote,
@@ -343,4 +344,209 @@ test("all 32 trade combinations bind to fillable orders with explicit minimums",
     assert.equal(prevMapped.wire.preview, true);
     assert.equal(prevMapped.wire.quote_id, null);
   }
+});
+
+test("fixed-spend buy quotes rank highest notional on identical give and settle via planSeriesMint -> planOrderFill", async () => {
+  const cp = testCheckpoint();
+  const baseNow = Number(EXPIRY) - 90 * 86_400;
+  const freshExpiry = baseNow + 7 * 86_400;
+  const spec = { kind: 0 as const, strike1: 5_000_000n, strike2: 9_000_000n, expiry: EXPIRY };
+  const bound = bindSeries({
+    operatorKey: OP_KEY,
+    ...spec,
+    genesisTxid: GENESIS_TXID,
+    oraclePk: ORACLE_A_KEY,
+    oracleBPk: ORACLE_B_KEY,
+    oracleCPk: ORACLE_C_KEY,
+    backupPkA: BACKUP_A_KEY,
+    backupPkB: BACKUP_B_KEY,
+    keeperPkA: KEEPER_A_KEY,
+    keeperPkB: KEEPER_B_KEY,
+  });
+  const instId = seriesId({ ...spec, network: "mutinynet" });
+  const envBase = { nowSec: baseNow, spotCents: 7_000_000, vol: 0.6, fundingRate: 0.05 };
+
+  // 1. Competing BTC-rail fixed-spend quotes: identical give.amount, ranked highest want.amount (Long notional) first
+  const spendSats = 10_000_000n;
+  const qA = quoteSeriesBuyBySpend({
+    series: spec,
+    tokenSide: "long",
+    settlementRail: "btc",
+    spendSats,
+    env: { ...envBase, financingSpreadBps: 50, extrinsicSpreadBps: 150 },
+  });
+  const qB = quoteSeriesBuyBySpend({
+    series: spec,
+    tokenSide: "long",
+    settlementRail: "btc",
+    spendSats,
+    env: { ...envBase, financingSpreadBps: 200, extrinsicSpreadBps: 450 },
+  });
+  assert.equal(qA.ok, true);
+  assert.equal(qB.ok, true);
+  if (!qA.ok || !qB.ok) return;
+
+  const mapA = mapSeriesTradeToOrderQuote({
+    network: "mutinynet",
+    instrumentId: instId,
+    makerId: "mm-tight",
+    quoteId: "aa".repeat(32),
+    series: bound,
+    trade: qA.quote,
+    userPk: HOLDER_KEY,
+    operator: { operatorKey: OP_KEY },
+    deadline: baseNow + 120,
+    validUntil: baseNow + 60,
+  });
+  const mapB = mapSeriesTradeToOrderQuote({
+    network: "mutinynet",
+    instrumentId: instId,
+    makerId: "mm-wide",
+    quoteId: "bb".repeat(32),
+    series: bound,
+    trade: qB.quote,
+    userPk: HOLDER_KEY,
+    operator: { operatorKey: OP_KEY },
+    deadline: baseNow + 120,
+    validUntil: baseNow + 60,
+  });
+  const verA = verifyOrderQuote({
+    venueUrl: "https://mm-a.example",
+    network: "mutinynet",
+    wire: mapA.wire,
+    expectedInstrumentId: instId,
+    expectedGive: { kind: "btc", amount: spendSats },
+    expectedWant: { kind: "asset", assetId: bound.assetIds.longAssetId },
+    minAcceptableWantAmount: qB.quote.qtySats,
+    expectedAllowPartial: false,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec: baseNow,
+  });
+  const verB = verifyOrderQuote({
+    venueUrl: "https://mm-b.example",
+    network: "mutinynet",
+    wire: mapB.wire,
+    expectedInstrumentId: instId,
+    expectedGive: { kind: "btc", amount: spendSats },
+    expectedWant: { kind: "asset", assetId: bound.assetIds.longAssetId },
+    minAcceptableWantAmount: qB.quote.qtySats,
+    expectedAllowPartial: false,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec: baseNow,
+  });
+  const ranked = rankOrderQuotes([verB, verA], {
+    instrumentId: instId,
+    give: { kind: "btc", amount: spendSats },
+    want: { kind: "asset", assetId: bound.assetIds.longAssetId },
+    nowSec: baseNow,
+    expectedAllowPartial: false,
+  });
+  assert.deepEqual(
+    ranked.map((q) => q.makerId),
+    ["mm-tight", "mm-wide"],
+  );
+  const winner = mapA;
+  const notional = qA.quote.qtySats;
+
+  // Tx 1: Winning MM mints exact `notional` Long + Short via standalone planSeriesMint
+  const mmDefault = new DefaultVtxo.Script({
+    pubKey: WRITER_KEY,
+    serverPubKey: OP_KEY,
+    csvTimelock: { type: "seconds", value: 2_048n },
+  });
+  const mintBuilt = await buildPlannedCovenantTx(
+    planSeriesMint({
+      series: bound,
+      mintLaneCoin: {
+        ...dummyCoin("c1", bound.mintPkScript, CARRIER_SATS),
+        assets: [{ assetId: bound.assetIds.controlAssetId, amount: 1n }],
+        expiresAt: freshExpiry,
+      },
+      fundingSpends: [
+        {
+          coin: { ...dummyCoin("c2", mmDefault.pkScript, notional + 2n * CARRIER_SATS), expiresAt: freshExpiry },
+          tapLeafScript: mmDefault.forfeit(),
+          tapTree: mmDefault.encode(),
+        },
+      ],
+      mintQty: notional,
+      longPkScript: mmDefault.pkScript,
+      shortPkScript: mmDefault.pkScript,
+      nowSec: baseNow,
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
+
+  // Tx 2: Winning MM feeds freshly minted Long output (vout 2) directly into OrderIntent.fill
+  const mintedLongCoin = {
+    txid: mintBuilt.arkTx.id,
+    vout: 2,
+    value: CARRIER_SATS,
+    prevTx: mintBuilt.arkTx.unsignedTx,
+    assets: [{ assetId: bound.assetIds.longAssetId, amount: notional }],
+  };
+  const fillBuilt = await buildPlannedCovenantTx(
+    planOrderFill({
+      order: winner.order,
+      orderCoin: dummyCoin("c3", winner.order.orderPkScript, spendSats),
+      takerSpends: [{ coin: mintedLongCoin, tapLeafScript: mmDefault.forfeit(), tapTree: mmDefault.encode() }],
+      takerReceivePkScript: mmDefault.pkScript,
+      takerWantAssetInputs: [{ takerSpendIndex: 0, amount: notional }],
+    }),
+    { checkpoint: cp, network: networks.mutinynet },
+  );
+  assert.equal(fillBuilt.arkTx.getOutput(0).amount, CARRIER_SATS);
+  assert.equal(fillBuilt.arkTx.getOutput(1).amount, spendSats);
+
+  // 2. USD-rail fixed-spend quote preserves exact sub-cent spendUsdUnits through map + verify + rank
+  const subCentSpend = 500_123_456n; // $500.123456 in 6-dec USD
+  const qUsd = quoteSeriesBuyBySpend({
+    series: spec,
+    tokenSide: "long",
+    settlementRail: "usd",
+    spendUsdUnits: subCentSpend,
+    usdDecimals: 6,
+    env: envBase,
+  });
+  assert.equal(qUsd.ok, true);
+  if (!qUsd.ok) return;
+  const mapUsd = mapSeriesTradeToOrderQuote({
+    network: "mutinynet",
+    instrumentId: instId,
+    makerId: "mm-usd",
+    quoteId: "cc".repeat(32),
+    series: bound,
+    trade: qUsd.quote,
+    usdAssetId: USD_ASSET_ID,
+    userPk: HOLDER_KEY,
+    operator: { operatorKey: OP_KEY },
+    deadline: baseNow + 120,
+    validUntil: baseNow + 60,
+  });
+  assert.deepEqual(mapUsd.give, { kind: "asset", assetId: USD_ASSET_ID, amount: subCentSpend });
+  const verUsd = verifyOrderQuote({
+    venueUrl: "https://mm-usd.example",
+    network: "mutinynet",
+    wire: mapUsd.wire,
+    expectedInstrumentId: instId,
+    expectedGive: { kind: "asset", assetId: USD_ASSET_ID, amount: subCentSpend },
+    expectedWant: { kind: "asset", assetId: bound.assetIds.longAssetId },
+    minAcceptableWantAmount: qUsd.quote.qtySats,
+    expectedAllowPartial: false,
+    userPkHex: bytesToHex(HOLDER_KEY),
+    operator: { operatorKey: OP_KEY },
+    nowSec: baseNow,
+  });
+  assert.equal(
+    rankOrderQuotes([verUsd], {
+      instrumentId: instId,
+      give: { kind: "asset", assetId: USD_ASSET_ID, amount: subCentSpend },
+      want: { kind: "asset", assetId: bound.assetIds.longAssetId },
+      nowSec: baseNow,
+      expectedAllowPartial: false,
+    }).length,
+    1,
+  );
 });
