@@ -208,12 +208,13 @@ Run these checks from the repository root (Go suites use Go `1.27.4`):
 
 | Command | Coverage |
 | --- | --- |
-| `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`) and zero-warning recompilation of all 8 contracts |
+| `pnpm check:contracts` | Frozen artifact hashes (`scripts/artifacts.json`), zero-warning recompilation of all 8 contracts, and deterministic `contract-manifest.json` |
 | `pnpm build && pnpm typecheck` | TypeScript build and type-check across all three packages |
 | `pnpm check:examples` | Type-checks every `.mjs` example against published `@arkade-os/sdk` and workspace types |
 | `pnpm check:browser` | Scans `contracts`, `pricing`, and `sdk` for `node:*` imports and loads compiled entry points under `--conditions=browser` |
 | `pnpm test` | Runs `node:test` across all three packages, including `ArkadeTransactionBuilder` byte-for-byte parity |
 | `pnpm example:order-intent` / `pnpm example:series-vault` | Offline end-to-end transaction construction and structural audit walkthroughs |
+| `node --test examples/series-trade/funding.test.mjs examples/series-trade/renew.test.mjs examples/recovery/recover.test.mjs` | Regtest funding selection, renewal interruption/reconciliation lifecycle, and standalone recovery CLI tests |
 | `pnpm test:vm` | Executes compiled leaves in the Go VM (`emulator@v0.2.0`, `-mod=readonly`) |
 | `pnpm test:signer` | Replays all 8 native Taproot trees, sighashes, bilateral close, and fee-funded renewals against pinned [arkd v0.9.27](scripts/arkd/test.sh) |
 | `bash scripts/test-emulator-next.sh` | Advisory forward-compatibility check against `emulator@v0.2.2` |
