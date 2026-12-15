@@ -7,6 +7,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm check:contracts
 pnpm build
 pnpm typecheck
+pnpm check:examples
 pnpm check:browser
 pnpm test
 pnpm example:order-intent
@@ -26,15 +27,15 @@ Run `bash scripts/test-emulator-next.sh` to try emulator v0.2.2 in a disposable 
 
 In a pull request, name the behavior under review, link the corresponding tests, and describe any remaining limitations. Submit correctness changes separately from code movement.
 
-For a focused review, run `pnpm example:order-intent`, then `node --test packages/sdk/dist/primitives/order-intent.test.js` and `(cd packages/contracts/go && go test -mod=readonly -count=1 -run TestOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
+For a focused review, run `pnpm example:order-intent`, then `pnpm exec vitest run packages/sdk/src/primitives/order-intent.test.ts` and `(cd test/vm-parity && go test -mod=readonly -count=1 -run TestOrderIntentNativeVM)`. Run `pnpm example:series-vault` to check a publisher signature and see why the wallet still needs live evidence.
 
 After the build, these focused checks follow the two settlement paths through the SDK and VM. The complete VM suite also covers Taproot parity and audit regressions.
 
 ```sh
-node --test packages/sdk/dist/{dia,native}.test.js
-(cd packages/contracts/go && go test -mod=readonly -count=1 -run '^TestBilateralOptionIntentAndVaultNativeArkd$')
-node --test packages/sdk/dist/{series-genesis,series-transactions,series-verification}.test.js
-(cd packages/contracts/go && go test -mod=readonly -count=1 -run '^TestSeriesAtomicOpen')
+pnpm exec vitest run packages/sdk/src/dia.test.ts packages/sdk/src/tx-builder.test.ts
+(cd test/vm-parity && go test -mod=readonly -count=1 -run '^TestBilateralOptionIntentAndVaultNativeArkd$')
+pnpm exec vitest run packages/sdk/src/series-genesis.test.ts packages/sdk/src/series-transactions.test.ts packages/sdk/src/series-verification.test.ts
+(cd test/vm-parity && go test -mod=readonly -count=1 -run '^TestSeriesAtomicOpen')
 ```
 
 ## Two-wallet regtest
