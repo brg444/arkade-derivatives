@@ -3,7 +3,8 @@ import { test } from "vitest";
 
 import { DefaultVtxo } from "@arkade-os/sdk";
 
-import { bindBilateralOption, bindSeries, planOptionFill, TESTNET_UNUSED_ORACLE_B_PUBKEY, xOnly } from "./index.js";
+import { bindBilateralOption, bindSeries, planOptionFill, xOnly } from "./index.js";
+import { TESTNET_UNUSED_ORACLE_B_PUBKEY } from "./constants.js";
 import {
   OP_KEY,
   WRITER_KEY,
@@ -19,7 +20,6 @@ import {
   EXPIRY,
   DEADLINE,
   dummyPrevTx,
-  testCheckpoint,
 } from "./test-fixtures.js";
 
 test("series and bilateral bindings reject placeholder keys and invalid delays", () => {
@@ -76,7 +76,6 @@ test("series and bilateral bindings reject placeholder keys and invalid delays",
 });
 
 test("bilateral expiry follows the fixing grid and fill change clears dust", () => {
-  const cp = testCheckpoint();
   // A01: bindBilateralOption rejects off-grid expiries (matching DiaCsfs.verifyFixing) and accepts aligned expiries
   const baseBilateral = {
     operatorKey: OP_KEY,

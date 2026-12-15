@@ -22,11 +22,10 @@ import {
   buildPlannedCovenantTx,
   planOptionClose,
   bytesToHex,
-  calcArkadeProofSighash,
-  calcArkadeTapSighash,
   signOptionClose,
   signReboardProof,
 } from "../dist/index.js";
+import { calcArkadeProofSighash, calcArkadeTapSighash } from "../dist/sighash.js";
 
 function treeBaseline({ name, pk, leaves }) {
   return {
@@ -184,7 +183,7 @@ const trees = [],
       leaves,
       args: Object.fromEntries(
         Object.entries(t.args)
-          .filter(([k, v]) => typeof v === "bigint" || v instanceof Uint8Array)
+          .filter(([, v]) => typeof v === "bigint" || v instanceof Uint8Array)
           .map(([k, v]) => [k, typeof v === "bigint" ? "#" + v : bytesToHex(v)]),
       ),
     });

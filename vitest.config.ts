@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [
     {
       // Matches `arkade init --kind lib`: `import source from "../lib/x.ark"` yields the file text.

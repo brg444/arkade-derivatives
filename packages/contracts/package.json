@@ -27,7 +27,7 @@
     "build": "tsup src/index.ts --format esm --dts --clean --loader .ark=text",
     "prepack": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --config ../../vitest.config.ts src"
+    "test": "vitest run --config ../../vitest.config.ts packages/contracts/src"
   },
   "devDependencies": {
     "@arkade-os/compiler": "0.2.0",

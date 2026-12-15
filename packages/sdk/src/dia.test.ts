@@ -10,8 +10,8 @@ import {
   planOptionSettle,
   planOptionSettleDiaBackup,
   btcUsdFixDigest,
-  optionSettlePriceCents,
 } from "./index.js";
+import { optionSettlePriceCents } from "./bilateral/tx.js";
 import {
   OP_KEY,
   WRITER_KEY,

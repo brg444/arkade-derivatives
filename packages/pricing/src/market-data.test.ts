@@ -3,16 +3,17 @@ import { test } from "vitest";
 
 import {
   bilateralSettlementOutputs,
-  discountCertificatePayoff,
+  optionFairFraction,
+} from "./index.js";
+import { discountCertificatePayoff } from "./payoffs.js";
+import { optionGreeks, seriesGreeks } from "./greeks.js";
+import {
   forwardCentsForExpiry,
   interpolateSurfaceVol,
-  optionFairFraction,
-  optionGreeks,
   parseDeribitFuturesCurve,
   parseDeribitOptionBook,
   priceBilateralFromSurface,
-  seriesGreeks,
-} from "./index.js";
+} from "./surface.js";
 
 test("analytic Greeks match central finite differences across bilateral kinds and series (with skew)", () => {
   const Q = 100_000_000n; // 1 Bitcoin

@@ -5,11 +5,11 @@ import {
   bilateralHolderPayoff,
   bilateralSettlementOutputs,
   quoteSeriesTrade,
-  seriesInversePutFairFractionBtc,
   seriesLongPayoff,
   seriesMaturitySplit,
   seriesShortPayoff,
 } from "./index.js";
+import { seriesInversePutFairFractionBtc } from "./black76.js";
 
 test("bilateralHolderPayoff enforces exact bounds and dust folding across kinds 0..7", () => {
   const Q = 10_000_000n; // 0.10 Bitcoin

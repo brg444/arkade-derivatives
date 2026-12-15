@@ -5,7 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { bytesToHex, diaKeyIndex, hexToBytes, intentDigest } from "@arkade-os/derivatives-sdk";
+import { bytesToHex, hexToBytes } from "@arkade-os/derivatives-sdk";
+import { diaKeyIndex, intentDigest } from "@arkade-os/derivatives-sdk/dia";
 
 const dir = mkdtempSync(join(tmpdir(), "derivatives-fixtures-"));
 const write = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value, null, 2) + "\n");

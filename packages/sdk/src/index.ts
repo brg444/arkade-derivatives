@@ -1,12 +1,134 @@
-export * from "./constants.js";
-export * from "./errors.js";
-export * from "./hex.js";
-export * from "./dia.js";
-export * from "./sighash.js";
-export * from "./programs.js";
-export * from "./tx-builder.js";
-export * from "./reboard.js";
-export * from "./bilateral/index.js";
-export * from "./series/index.js";
-export * from "./primitives/order-intent.js";
-export * from "./primitives/order-quote.js";
+export {
+  CARRIER_SATS,
+  DEFAULT_EXIT_DELAY_S,
+  DEFAULT_MIN_COIN_RUNWAY_S,
+  FIX_EXPIRY_LAG,
+  FIX_GRID_S,
+  MAX_INTENT_DEADLINE_S,
+  NATIVE_SERIES_PROGRAM_VERSION,
+  hrpForNetwork,
+  isMainnetNetwork,
+  type SeriesProgramVersion,
+} from "./constants.js";
+export { VerificationError } from "./errors.js";
+export {
+  bytesToHex,
+  hexToBytes,
+  p2trOutputKey,
+  parseXOnlyPubkey,
+  payoutVtxo,
+  xOnly,
+} from "./hex.js";
+export {
+  btcUsdFixDigest,
+  centsOf,
+  resolveDiaKey,
+  verifyOracleFixingSig,
+  type DiaIntent,
+} from "./dia.js";
+export {
+  openDerivativeContract,
+  type DerivativeProgramScript,
+  type OperatorBindingOpts,
+} from "./programs.js";
+export {
+  buildPlainAssetTx,
+  buildPlannedCovenantTx,
+  composeCovenantTx,
+  submitNativeOffchain,
+  type AssetCoin,
+  type AssetTransferPlan,
+  type BuildCovenantTxOptions,
+  type BuiltOffchainTx,
+  type Coin,
+  type CovenantCallArgs,
+  type CovenantSpendPlan,
+  type CovenantTxPlan,
+  type NativeOffchainSubmitProvider,
+  type SignedSpend,
+} from "./tx-builder.js";
+export {
+  buildReboardProof,
+  signReboardProof,
+  type ReboardAuthSpec,
+  type ReboardFeeFunding,
+  type ReboardLeg,
+  type ReboardSigner,
+} from "./reboard.js";
+export {
+  bindBilateralOption,
+  planOptionClose,
+  planOptionFill,
+  planOptionIntentCancel,
+  planOptionRefund,
+  planOptionSettle,
+  planOptionSettleDiaBackup,
+  signOptionClose,
+  type BilateralOptionTerms,
+  type BoundBilateralOption,
+  type OptionFixingInput,
+} from "./bilateral/index.js";
+export {
+  assertCoinRunway,
+  bindSeries,
+  bindSeriesExitIntent,
+  bindSeriesGenesisVault,
+  bindSeriesOpenIntent,
+  buildSeriesGenesisOutputs,
+  buildSeriesTokenBurn,
+  deriveSeriesAssetIds,
+  formatSeriesSymbol,
+  mapSeriesTradeToOrderQuote,
+  planSeriesAtomicOpen,
+  planSeriesExitCancel,
+  planSeriesExitFill,
+  planSeriesGenesisVaultBind,
+  planSeriesMint,
+  planSeriesOpenCancel,
+  planSeriesVaultBurn,
+  planSeriesVaultMerge,
+  planSeriesVaultRedeem,
+  requiredOpenIntentFundingSats,
+  seriesId,
+  seriesVaultRemainderTopUpSats,
+  signSeriesGenesisBind,
+  verifySeriesDescriptor,
+  verifySeriesGenesis,
+  verifySeriesLive,
+  type BoundSeries,
+  type BoundSeriesExitIntent,
+  type BoundSeriesGenesisVault,
+  type BoundSeriesOpenIntent,
+  type LiveControlHolder,
+  type SeriesAssetIds,
+  type SeriesBindParams,
+  type SeriesDescriptor,
+  type SeriesDiaFixingBase,
+  type SeriesExitIntentParams,
+  type SeriesGenesisAuditResult,
+  type SeriesGenesisVaultParams,
+  type SeriesIndexer,
+  type SeriesKeyPins,
+  type SeriesOpenIntentParams,
+  type SeriesOracleQuorumSig,
+  type SeriesSpec,
+  type VerifiedSeries,
+  type WireSeriesDescriptor,
+} from "./series/index.js";
+export {
+  bindOrderIntent,
+  planOrderCancel,
+  planOrderFill,
+  planOrderPartialFill,
+  verifyOrderQuote,
+  type BoundOrderIntent,
+  type OrderFillPlanInput,
+  type OrderIntentParams,
+  type OrderRailSpec,
+  type VerifiedOrderQuote,
+  type WireFirmOrderQuote,
+  type WireOrderQuote,
+  type WireOrderQuoteBase,
+  type WireOrderRail,
+  type WirePreviewOrderQuote,
+} from "./order-intent.js";

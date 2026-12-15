@@ -3,8 +3,9 @@ import { test } from "vitest";
 import { getArkPsbtFields, OperatorKeyTweak, asset, CSVMultisigTapscript, DefaultVtxo, Extension, networks, Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 
+import { ORDER_MAX_UNITS } from "@arkade-os/derivatives-pricing";
 import {
-  bindOrderIntent, buildPlannedCovenantTx, bytesToHex, CARRIER_SATS, ORDER_MAX_UNITS,
+  bindOrderIntent, buildPlannedCovenantTx, bytesToHex, CARRIER_SATS,
   type OrderRailSpec, planOrderCancel, planOrderFill, planOrderPartialFill,
   VerificationError, verifyOrderQuote,
 } from "../index.js";

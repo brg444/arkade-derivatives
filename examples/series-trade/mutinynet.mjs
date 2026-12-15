@@ -5,10 +5,12 @@ import { RestOperatorProvider } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { quoteSeriesTrade, seriesMaturitySplit } from "@arkade-os/derivatives-pricing";
 import {
-  bytesToHex, centsOf, decodeIntent, deriveSeriesAssetIds, DIA_PUBKEYS, DIA_REGISTRY, DIA_RPC,
-  diaKeyIndex, hexToBytes, latestIntentCall, mapSeriesTradeToOrderQuote,
+  bytesToHex, centsOf, deriveSeriesAssetIds, hexToBytes, mapSeriesTradeToOrderQuote,
   seriesId, verifyOrderQuote, xOnly,
 } from "@arkade-os/derivatives-sdk";
+import {
+  decodeIntent, DIA_PUBKEYS, DIA_REGISTRY, DIA_RPC, diaKeyIndex, latestIntentCall,
+} from "@arkade-os/derivatives-sdk/dia";
 
 async function fetchLatestPinnedDiaIntent(signal) {
   const res = await fetch(DIA_RPC, {

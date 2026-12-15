@@ -3,7 +3,8 @@ import { test } from "vitest";
 
 import { DefaultVtxo, Proof, SingleKey } from "@arkade-os/sdk";
 
-import { bindSeries, bytesToHex, calcArkadeProofSighash, signReboardProof } from "./index.js";
+import { bindSeries, bytesToHex, signReboardProof } from "./index.js";
+import { calcArkadeProofSighash } from "./sighash.js";
 import {
   testSeries,
   privFromByte,
@@ -19,11 +20,9 @@ import {
   GENESIS_TXID,
   EXPIRY,
   dummyPrevTx,
-  testCheckpoint,
 } from "./test-fixtures.js";
 
 test("keeper signs register and delete proofs", async () => {
-  const cp = testCheckpoint();
   // 1. C1: signReboardProof signs both register and delete v2 proofs with exact ArkadeTapSighash
   const series0 = bindSeries({
     operatorKey: OP_KEY,
