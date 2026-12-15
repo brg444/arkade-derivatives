@@ -1,6 +1,6 @@
 {
   "name": "@arkade-os/derivatives-contracts",
-  "version": "0.2.0-rc.2",
+  "version": "0.2.0-rc.3",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
