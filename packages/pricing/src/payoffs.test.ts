@@ -4,7 +4,6 @@ import { test } from "vitest";
 import {
   bilateralHolderPayoff,
   bilateralSettlementOutputs,
-  quoteSeriesOpen,
   quoteSeriesTrade,
   seriesInversePutFairFractionBtc,
   seriesLongPayoff,
@@ -170,19 +169,9 @@ test("seriesInversePutFairFractionBtc exact static replication matches expiry pa
   }
 });
 
-test("quoteSeriesOpen rejects kind 1 puts, quoteSeriesTrade quotes kind 0 & 1 cleanly, and solvency holds across 20k+ fuzz cases", () => {
+test("quoteSeriesTrade quotes kind 0 & 1 cleanly, and solvency holds across 20k+ fuzz cases", () => {
   const expiry = 1_806_048_000n;
   const env = { spotCents: 5_000_000, vol: 0.55, fundingRate: 0.05, nowSec: Number(expiry) - 30 * 86_400 };
-
-  // NCL loan adapter rejects kind 1 inverse put series
-  const badOpen = quoteSeriesOpen({
-    series: { kind: 1, strike1: 4_500_000n, strike2: 0n, expiry },
-    loanAmountCents: 100_000n,
-    payoutRail: "btc",
-    env,
-  });
-  assert.equal(badOpen.ok, false);
-  if (!badOpen.ok) assert.equal(badOpen.reason, "ncl_requires_kind_0");
 
   // Product-neutral trade pricer handles kind 1 puts cleanly on both BTC and USD rails
   const buyPut = quoteSeriesTrade({

@@ -287,7 +287,7 @@ export function optionGreeks(input: {
 }
 
 /**
- * Closed-form Greeks for tokenized SeriesVault Long or Short token holdings (`kind 0` Call/NCL, `kind 1` Inverse Put).
+ * Closed-form Greeks for tokenized SeriesVault Long or Short token holdings (`kind 0` Call / Capped Call, `kind 1` Inverse Put).
  * Note: 1 Short token equals `1 Bitcoin spot - 1 Long token` (`delta_short = Q - delta_long`).
  */
 export function seriesGreeks(input: {

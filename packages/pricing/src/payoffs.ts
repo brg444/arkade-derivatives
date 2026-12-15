@@ -1,10 +1,7 @@
 import {
   DUST_SATS,
-  MIN_MINT_SATS,
   PRICE_MAX,
   Q_MAX,
-  SATS_PER_BTC,
-  SECONDS_PER_YEAR,
 } from "./constants.js";
 import {
   isBilateralKind,
@@ -16,7 +13,7 @@ import {
 } from "./kinds.js";
 
 // -----------------------------------------------------------------------------
-// Bilateral OptionVault Payoffs (exact BigInt mirror of `ark/payoffs.ark`)
+// Bilateral OptionVault Payoffs (exact BigInt mirror of `lib/payoffs.ark`)
 // -----------------------------------------------------------------------------
 
 export function validateBilateralPayoffParams(input: {
@@ -172,11 +169,11 @@ export function discountCertificatePayoff(input: {
 }
 
 // -----------------------------------------------------------------------------
-// Tokenized SeriesVault Payoffs (exact BigInt mirror of `ark/series_payoffs.ark`)
+// Tokenized SeriesVault Payoffs (exact BigInt mirror of `lib/series_payoffs.ark`)
 // -----------------------------------------------------------------------------
 
 export type SeriesPayoffParams = {
-  /** Series kind: `0` = Call / NCL, `1` = Inverse Put / Put Spread. Defaults to `0` when omitted in helpers. */
+  /** Series kind: `0` = Call / Capped call, `1` = Inverse Put / Put Spread. Defaults to `0` when omitted in helpers. */
   kind?: SeriesKind;
   /** Primary strike K1 in USD cents per Bitcoin (`1 <= strike1 <= PRICE_MAX`). */
   strike1: bigint;
@@ -254,93 +251,6 @@ export function seriesMaturitySplit(input: SeriesPayoffParams & {
     );
   }
   return { longSats, shortSats, roundingDustSats };
-}
-
-// -----------------------------------------------------------------------------
-// NCL (Call Series, kind = 0) Loan Display Helpers
-// -----------------------------------------------------------------------------
-
-export function nclRepaymentCents(strike1: bigint, btcNotionalSats: bigint): bigint {
-  return (strike1 * btcNotionalSats + SATS_PER_BTC / 2n) / SATS_PER_BTC;
-}
-
-export function nclCapCents(strike2: bigint, btcNotionalSats: bigint): bigint | null {
-  if (strike2 <= 0n) return null;
-  return (strike2 * btcNotionalSats + SATS_PER_BTC / 2n) / SATS_PER_BTC;
-}
-
-export type NclLoanTermsSummary = {
-  loanAmountCents: bigint;
-  btcNotionalSats: bigint;
-  spotCents: bigint;
-  openingLtv: number;
-  repaymentAmountCents: bigint;
-  capAmountCents: bigint | null;
-  simpleApr: number;
-  financingCostCents: bigint;
-};
-
-export function computeNclLoanTerms(input: {
-  loanAmountCents: bigint;
-  btcNotionalSats: bigint;
-  spotCents: bigint;
-  strike1: bigint;
-  strike2: bigint;
-  tenorSeconds: number;
-}): NclLoanTermsSummary {
-  validateSeriesPayoffParams({ kind: 0, strike1: input.strike1, strike2: input.strike2 });
-  if (input.loanAmountCents <= 0n) throw new Error("loanAmountCents must be positive");
-  if (input.btcNotionalSats < MIN_MINT_SATS || input.btcNotionalSats > Q_MAX) {
-    throw new Error(`btcNotionalSats out of range [${MIN_MINT_SATS}, ${Q_MAX}]: ${input.btcNotionalSats}`);
-  }
-  if (input.spotCents <= 0n || input.spotCents > PRICE_MAX) {
-    throw new Error(`spotCents out of range: ${input.spotCents}`);
-  }
-  if (!Number.isFinite(input.tenorSeconds) || input.tenorSeconds <= 0) {
-    throw new Error(`tenorSeconds must be positive: ${input.tenorSeconds}`);
-  }
-
-  const collateralUsdCents = (Number(input.btcNotionalSats) / Number(SATS_PER_BTC)) * Number(input.spotCents);
-  const openingLtv = Number(input.loanAmountCents) / collateralUsdCents;
-  const repaymentAmountCents = nclRepaymentCents(input.strike1, input.btcNotionalSats);
-  const capAmountCents = nclCapCents(input.strike2, input.btcNotionalSats);
-  const financingCostCents = repaymentAmountCents - input.loanAmountCents;
-  const simpleApr = (Number(financingCostCents) / Number(input.loanAmountCents)) * (SECONDS_PER_YEAR / input.tenorSeconds);
-
-  return {
-    loanAmountCents: input.loanAmountCents,
-    btcNotionalSats: input.btcNotionalSats,
-    spotCents: input.spotCents,
-    openingLtv,
-    repaymentAmountCents,
-    capAmountCents,
-    simpleApr,
-    financingCostCents,
-  };
-}
-
-/** Derive Strike 2 (USD cents per Bitcoin) for capped Call/NCL series from a USD Cap and Bitcoin notional. */
-export function strike2FromCap(
-  capAmountCents: bigint,
-  btcNotionalSats: bigint,
-  opts?: { strike1?: bigint; gridStepCents?: bigint },
-): bigint {
-  if (capAmountCents <= 0n) throw new Error("capAmountCents must be positive");
-  if (btcNotionalSats <= DUST_SATS || btcNotionalSats > Q_MAX) {
-    throw new Error(`btcNotionalSats out of range: ${btcNotionalSats}`);
-  }
-  let strike2 = (capAmountCents * SATS_PER_BTC + btcNotionalSats / 2n) / btcNotionalSats;
-  if (opts?.gridStepCents !== undefined) {
-    if (opts.gridStepCents <= 0n) throw new Error("gridStepCents must be positive");
-    strike2 = ((strike2 + opts.gridStepCents - 1n) / opts.gridStepCents) * opts.gridStepCents;
-  }
-  if (strike2 <= 0n || strike2 > PRICE_MAX) {
-    throw new Error(`derived strike2 out of range: ${strike2}`);
-  }
-  if (opts?.strike1 !== undefined && strike2 <= opts.strike1) {
-    throw new Error(`derived strike2 (${strike2}) must exceed strike1 (${opts.strike1})`);
-  }
-  return strike2;
 }
 
 /** Round a USD-cents strike to a standardized catalog grid step (default `$1,000` = `100_000n` cents). */

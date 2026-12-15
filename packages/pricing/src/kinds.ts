@@ -1,7 +1,7 @@
 import { PRICE_MAX } from "./constants.js";
 
 /**
- * Bilateral OptionVault payoff kinds (mirrors `packages/contracts/ark/payoffs.ark`):
+ * Bilateral OptionVault payoff kinds (mirrors `packages/contracts/lib/payoffs.ark`):
  *   0: Covered Call / Bitcoin Discount Certificate (limit = 0)
  *   1: Inverse Limited Put (limit = 0; implicit floor at strike / 2)
  *   2: Bounded Put Spread (linear-in-Bitcoin; 0 < limit < strike)
@@ -29,8 +29,8 @@ export type OptionSide = 0 | 1;
 export type FundingMode = 0 | 1;
 
 /**
- * Tokenized fungible SeriesVault payoff kinds (mirrors `packages/contracts/ark/series_payoffs.ark`):
- *   0: Call / Non-Callable Loan (NCL) series (`strike2 == 0` uncapped or `strike2 > strike1` capped)
+ * Tokenized fungible SeriesVault payoff kinds (mirrors `packages/contracts/lib/series_payoffs.ark`):
+ *   0: Call / Capped call series (`strike2 == 0` uncapped or `strike2 > strike1` capped)
  *   1: Inverse Put / Put Spread series (`strike2 == 0` limited inverse put or `0 < strike2 < strike1` put spread)
  */
 export type SeriesKind = 0 | 1;
@@ -53,7 +53,7 @@ export const BILATERAL_KIND_LABELS: Record<BilateralKind, string> = {
 };
 
 export const SERIES_KIND_LABELS: Record<SeriesKind, string> = {
-  0: "Call / Non-callable loan series",
+  0: "Call / Capped call series",
   1: "Inverse put / Put spread series",
 };
 

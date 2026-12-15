@@ -6,11 +6,47 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./constants": {
+      "types": "./dist/constants.d.ts",
+      "default": "./dist/constants.js"
+    },
+    "./kinds": {
+      "types": "./dist/kinds.d.ts",
+      "default": "./dist/kinds.js"
+    },
+    "./payoffs": {
+      "types": "./dist/payoffs.d.ts",
+      "default": "./dist/payoffs.js"
+    },
+    "./black76": {
+      "types": "./dist/black76.d.ts",
+      "default": "./dist/black76.js"
+    },
+    "./greeks": {
+      "types": "./dist/greeks.d.ts",
+      "default": "./dist/greeks.js"
+    },
+    "./surface": {
+      "types": "./dist/surface.d.ts",
+      "default": "./dist/surface.js"
+    },
+    "./quotes": {
+      "types": "./dist/series-pricing.d.ts",
+      "default": "./dist/series-pricing.js"
+    },
+    "./ranking": {
+      "types": "./dist/ranking.d.ts",
+      "default": "./dist/ranking.js"
     }
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map"],
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/**/*.map"
+  ],
   "scripts": {
-    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.json",
+    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --config ../../vitest.config.ts src"
   },
