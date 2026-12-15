@@ -120,7 +120,18 @@ test("verifySeriesDescriptor enforces all 7 mainnet key pins, explicit program v
     requireExplicitProgramVersion: true,
   });
   assert.equal(verifiedSeries.seriesId, sid);
+  assert.equal(verifiedSeries.symbol, "CALL-20270326-K24000-C80000");
   assert.equal(verifiedSeries.programVersion, NATIVE_SERIES_PROGRAM_VERSION);
+
+  // Downstream products can verify custom display prefixes (e.g. "NCL") without changing the default CALL ticker.
+  const customPrefix = verifySeriesDescriptor({
+    wire: { ...wireSeries, symbol: "NCL-20270326-K24000-C80000" },
+    expectedNetwork: "bitcoin",
+    operator: { operatorKey: OP_KEY },
+    pins: all7Pins,
+    expectedSymbolPrefix: "NCL",
+  });
+  assert.equal(customPrefix.symbol, "NCL-20270326-K24000-C80000");
 
   const evilScriptHex = bytesToHex(p2trFromKey(WRITER_KEY));
   assert.throws(

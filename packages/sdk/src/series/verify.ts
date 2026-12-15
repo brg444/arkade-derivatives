@@ -120,6 +120,8 @@ export function verifySeriesDescriptor(input: {
   expectedGenesisTxid?: string;
   expectedEmergencyDelay?: bigint;
   requireExplicitProgramVersion?: boolean;
+  /** Optional product-branded symbol prefix (defaults to `"CALL"` / `"PUT"`). */
+  expectedSymbolPrefix?: string;
 }): VerifiedSeries {
   const { wire } = input;
   assertNativeProgramVersion(wire.program_version, Boolean(input.requireExplicitProgramVersion));
@@ -139,7 +141,7 @@ export function verifySeriesDescriptor(input: {
   let symbol: string;
   try {
     expectedId = seriesId({ network, kind, strike1, strike2, expiry });
-    symbol = formatSeriesSymbol({ kind, strike1, strike2, expiry });
+    symbol = formatSeriesSymbol({ kind, strike1, strike2, expiry }, input.expectedSymbolPrefix);
   } catch (err) {
     throw new VerificationError("invalid_series_terms", err instanceof Error ? err.message : "invalid series terms");
   }

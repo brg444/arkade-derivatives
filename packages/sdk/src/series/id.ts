@@ -13,7 +13,7 @@ import { bytesToHex } from "../hex.js";
 export type SeriesSpec = {
   /** Network identifier (`bitcoin`, `mutinynet`, `regtest`). */
   network: string;
-  /** Series payoff kind (`0` = Call / NCL default; `1` = Inverse Put / Put Spread). */
+  /** Series payoff kind (`0` = Call / Capped call default; `1` = Inverse Put / Put Spread). */
   kind?: SeriesKind;
   /** Primary strike K1 in USD cents per Bitcoin. */
   strike1: bigint;
@@ -51,25 +51,32 @@ function formatStrikeUsd(cents: bigint): string {
   return rem === 0n ? whole.toString() : `${whole}.${rem.toString().padStart(2, "0")}`;
 }
 
-/** Format a deterministic human-readable symbol (`NCL-20270326-K25000-C80000` or `PUT-20270326-K50000-F30000`). */
+/**
+ * Format a deterministic human-readable symbol (`CALL-20270326-K25000-C80000` or
+ * `PUT-20270326-K50000-F30000`). Downstream products may pass a custom `prefix`
+ * (for example `"NCL"`) when rendering product-branded tickers.
+ */
 export function formatSeriesSymbol(
   spec: Pick<SeriesSpec, "kind" | "strike1" | "strike2" | "expiry">,
+  prefix?: string,
 ): string {
   const kind: SeriesKind = spec.kind ?? 0;
   validateSeriesPayoffParams({ kind, strike1: spec.strike1, strike2: spec.strike2 });
   const iso = new Date(Number(spec.expiry) * 1000).toISOString().slice(0, 10).replace(/-/g, "");
   const k1 = formatStrikeUsd(spec.strike1);
   if (kind === 0) {
-    if (spec.strike2 === 0n) return `NCL-${iso}-K${k1}`;
-    return `NCL-${iso}-K${k1}-C${formatStrikeUsd(spec.strike2)}`;
+    const tag = prefix?.trim() || "CALL";
+    if (spec.strike2 === 0n) return `${tag}-${iso}-K${k1}`;
+    return `${tag}-${iso}-K${k1}-C${formatStrikeUsd(spec.strike2)}`;
   }
-  if (spec.strike2 === 0n) return `PUT-${iso}-K${k1}`;
-  return `PUT-${iso}-K${k1}-F${formatStrikeUsd(spec.strike2)}`;
+  const tag = prefix?.trim() || "PUT";
+  if (spec.strike2 === 0n) return `${tag}-${iso}-K${k1}`;
+  return `${tag}-${iso}-K${k1}-F${formatStrikeUsd(spec.strike2)}`;
 }
 
 /**
  * Deterministic canonical series ID (16-hex prefix of SHA-256 over canonical series fields).
- * Preserves exact `ncl:v1:...` hashes for `kind = 0` Call/NCL series and `put:v1:...` for `kind = 1` Put series.
+ * Preserves canonical `ncl:v1:...` hashes for `kind = 0` call series and `put:v1:...` for `kind = 1` put series.
  */
 export function seriesId(spec: SeriesSpec): string {
   const kind: SeriesKind = spec.kind ?? 0;
