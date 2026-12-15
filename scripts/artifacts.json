@@ -1,11 +1,23 @@
 {
-  "packages/contracts/artifacts/option_intent.artifact.json": "d7638dc2683d3fc298ca0fa97ca4812e4f0da2b99779ed8085e2c83d1eea1204",
-  "packages/contracts/artifacts/option_vault.artifact.json": "df7bd4ddd9f038aefc538131547a590cf6d9b51add5a2475b43a8cc985f3a85b",
-  "packages/contracts/artifacts/order_intent.artifact.json": "07f82434d6fbdf679699e97dee876bf4e7b81bcb31a650865da8a39352cab46e",
-  "packages/contracts/artifacts/series_exit_intent.artifact.json": "219b2e5209fb30d2d7ce9fc1fa19cc6addf29e73803bc95501e601366158072a",
-  "packages/contracts/artifacts/series_genesis_vault.artifact.json": "cfb2238d308cefdffad03385fdb4a9b5af197b786db79c958ee0e4f2779e7f2a",
-  "packages/contracts/artifacts/series_mint.artifact.json": "d5d7d82678ff2b4fc3f8cf3905c9f50023a2c1ec21a948a2b79b789467e23224",
-  "packages/contracts/artifacts/series_open_intent.artifact.json": "6316da8f1c418e7316063b18f67c19081fc3fa7688e4847f4a681af8bd40fa2b",
-  "packages/contracts/artifacts/series_vault.artifact.json": "cce3f7b6153eb37f20e1b5c5fa00a360d366b0b7749b144786d9362913c2b4d6",
-  "packages/contracts/go/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
+  "codeHashes": {
+    "packages/contracts/artifacts/option_intent.artifact.json": "sha256:44f124c4f3e6baad48a45c13b8a5f073d4abdf248518f9ea7415b2b1c455bc0f",
+    "packages/contracts/artifacts/option_vault.artifact.json": "sha256:cb392cb00ee4d924b8789e9ec07c405f612befaf95e4161dff0d479c53df6eb6",
+    "packages/contracts/artifacts/order_intent.artifact.json": "sha256:0c27bb74d8cf5d15abfc18046e91196c75014b4a98e9685019a2cc9d5419c376",
+    "packages/contracts/artifacts/series_exit_intent.artifact.json": "sha256:6f7ca51786524d889a6bd723c3902054d3c7adf29a51d6a5ead2d3b55a850bd1",
+    "packages/contracts/artifacts/series_genesis_vault.artifact.json": "sha256:79fac9522c697a815fc3d40e27faab8bb44bbec170f66dabb409631e50cc7307",
+    "packages/contracts/artifacts/series_mint.artifact.json": "sha256:fc626bf7e1cafd387f3af12e72410e79f31e6b2b1bde326215286ea26c4b74fa",
+    "packages/contracts/artifacts/series_open_intent.artifact.json": "sha256:52de944e116d20da567342f6d705d97d21f34af9df7dcb5443d501a9d007d1f4",
+    "packages/contracts/artifacts/series_vault.artifact.json": "sha256:8ac33e877a51ef29e7a0093fd5a88d7702265af44b79ce2cba9d9fbfb82f2ebb"
+  },
+  "files": {
+    "packages/contracts/artifacts/option_intent.artifact.json": "445d8ce39a153bd5b7710864aa424143187105f87bcecd4f07e3b35ba6275736",
+    "packages/contracts/artifacts/option_vault.artifact.json": "d5e43441090c3b3a8798fe22867f3401068fb6cc77fe2a34c14f98fd7e1929e6",
+    "packages/contracts/artifacts/order_intent.artifact.json": "99eed946546173cc1b647c89a85a4d055805314e6bb487db48d55606c0322ce3",
+    "packages/contracts/artifacts/series_exit_intent.artifact.json": "05f86148b106c8875a67ef01e2dc43ffeeb676a12e7ba7ed24477907f55e0160",
+    "packages/contracts/artifacts/series_genesis_vault.artifact.json": "b42ef1c1817c9db12391c96a33f94173e1722b98b3a7fd7da61750828a3c7fc5",
+    "packages/contracts/artifacts/series_mint.artifact.json": "e46184ddabc03686cf56065571e484aeead6dbd216670d298d27646be34e0689",
+    "packages/contracts/artifacts/series_open_intent.artifact.json": "09a7a8f00370ca0f1b4a87d53c9b255f28e5193c6953e5bb9f3d12186bed6431",
+    "packages/contracts/artifacts/series_vault.artifact.json": "c9712cdb22279b3dfff369fd95217b1fb40e5179d70b584a9a2f17c538dca41b",
+    "test/vm-parity/golden_native_pkscripts.json": "e6050370ffe70eb6a0995dd2ceb924f0437da812696393a39865c3838a8343b9"
+  }
 }

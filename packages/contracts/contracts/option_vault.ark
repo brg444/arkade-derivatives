@@ -1,7 +1,7 @@
 pragma arkade ^0.2.0;
 
-import "./dia_csfs.ark";
-import "./payoffs.ark";
+import "@arkade-os/derivatives-contracts/lib/dia_csfs.ark";
+import "@arkade-os/derivatives-contracts/lib/payoffs.ark";
 
 // Bilateral OptionVault (native arkd single-operator-key Arkade Script).
 // Covers all 8 bilateral payoff kinds (0..7), primary DIA + Tier-1 backup fixing (expiry + 6h),

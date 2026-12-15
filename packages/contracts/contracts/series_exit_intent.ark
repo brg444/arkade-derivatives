@@ -1,10 +1,10 @@
 pragma arkade ^0.2.0;
 
-import "./series_payoffs.ark";
+import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
 // Atomic early-exit intent for tokenized fungible derivative series (native arkd).
 //
-// Supports both cashless early exit and atomic USD early repayment (`usd_repay`).
+// Supports both cashless early exit and atomic quote-token early exit.
 // Requiring outputs[0].value >= minBtcOut + tx.input.current.value guarantees the user always
 // receives their own carrier sats (funded at opening) alongside the quoted Bitcoin payout.
 contract SeriesExitIntent(

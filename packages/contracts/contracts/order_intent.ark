@@ -1,6 +1,6 @@
 pragma arkade ^0.2.0;
 
-import "./covenant_guards.ark";
+import "@arkade-os/derivatives-contracts/lib/covenant_guards.ark";
 
 // Generic atomic RFQ / limit-order escrow primitive (`OrderIntent`) supporting all 4 rail pairs:
 //   - Pure Bitcoin -> Pure Bitcoin       (inIsAsset = 0, outIsAsset = 0)

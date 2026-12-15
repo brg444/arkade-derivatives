@@ -1,4 +1,4 @@
-module github.com/arkade-os/arkade-derivatives/packages/contracts/go
+module github.com/arkade-os/arkade-derivatives/test/vm-parity
 
 go 1.27.3
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { Transaction } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bindSeries, CARRIER_SATS } from "@arkade-os/derivatives-sdk";

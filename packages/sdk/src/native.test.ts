@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
 import { arkade, DefaultVtxo, getArkPsbtFields, networks, OperatorKeyTweak, Transaction, UnknownPacket } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
@@ -46,7 +46,7 @@ import {
 } from "./test-fixtures.js";
 
 test("cross-language Go vs TypeScript native arkd Taproot pkScript parity across all 8 contracts", () => {
-  const goldenPath = new URL("../../contracts/go/golden_native_pkscripts.json", import.meta.url);
+  const goldenPath = new URL("../../../test/vm-parity/golden_native_pkscripts.json", import.meta.url);
   const golden = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
 
   const option = bindBilateralOption({

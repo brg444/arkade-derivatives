@@ -42,8 +42,11 @@ registerHooks({
 });
 globalThis.Buffer = undefined;
 globalThis.process = undefined;
+const contracts = await import("../packages/contracts/dist/index.js");
 const pricing = await import("../packages/pricing/dist/index.js");
 const sdk = await import("../packages/sdk/dist/index.js");
+if (Object.keys(contracts.files).length !== 4) throw Error("missing browser .ark library files");
+if (Object.keys(contracts.ALL_CONTRACT_ARTIFACTS).length !== 8) throw Error("missing browser artifacts");
 const terms = { kind: 0, strike1: 100n, strike2: 0n };
 const split = pricing.seriesMaturitySplit({ ...terms, price: 200n, qty: 1000n });
 if (split.longSats !== 500n || split.shortSats !== 500n) throw Error("invalid browser payoff");

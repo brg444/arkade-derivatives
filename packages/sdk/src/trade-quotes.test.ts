@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import { quoteSeriesTrade, rankOrderQuotes } from "@arkade-os/derivatives-pricing";
 import { DefaultVtxo } from "@arkade-os/sdk";

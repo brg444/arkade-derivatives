@@ -13,11 +13,11 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "check:examples": "tsc --noEmit --allowJs --checkJs --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck examples/order-intent/fixtures.mjs examples/order-intent/index.mjs examples/recovery/recover.mjs examples/recovery/recover.test.mjs examples/series-vault/index.mjs examples/series-trade/funding.mjs examples/series-trade/mutinynet.mjs examples/series-trade/renew.mjs examples/series-trade/renew.test.mjs examples/series-trade/trade.mjs",
-    "test": "pnpm -r test",
+    "test": "vitest run",
     "test:regtest": "bash scripts/regtest/run.sh",
     "example:mutinynet": "node examples/series-trade/mutinynet.mjs",
     "test:mutinynet": "node examples/series-trade/trade.mjs mutinynet",
-    "test:vm": "cd packages/contracts/go && go test -mod=readonly -count=1 -v ./...",
+    "test:vm": "cd test/vm-parity && go test -mod=readonly -count=1 -v ./...",
     "check:browser": "node --conditions=browser scripts/check-browser.mjs",
     "test:signer": "bash scripts/arkd/test.sh",
     "example:order-intent": "node examples/order-intent/index.mjs",
@@ -29,6 +29,8 @@
     "@arkade-os/sdk": "0.5.22",
     "@noble/curves": "2.4.0",
     "@types/node": "22.19.1",
-    "typescript": "5.9.2"
+    "tsup": "8.5.0",
+    "typescript": "5.9.2",
+    "vitest": "4.1.12"
   }
 }

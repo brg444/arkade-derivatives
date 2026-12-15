@@ -2,7 +2,9 @@
 
 Native Arkade Script (`pragma arkade ^0.2.0`) covenants for Bitcoin-settled bilateral options and tokenized fungible derivative series on Arkade (`arkd >= 0.9.27`, single-operator-key `OP⊕f`).
 
-Every contract compiles deterministically through `@arkade-os/compiler@0.2.0` with **zero warnings** (`scripts/compile.mjs` fails on any compiler diagnostic or lint warning) and executes in the Go VM (`github.com/arkade-os/emulator/pkg/arkade@v0.2.0` + `github.com/arkade-os/arkd/pkg/ark-lib`) with byte-for-byte Taproot script parity against `@arkade-os/derivatives-sdk`.
+Every contract compiles deterministically through `@arkade-os/sdk/compiler` (`@arkade-os/compiler@0.2.0`, `{ singleOperatorKey: true, debug: false }`) with **zero warnings** (`scripts/compile.mjs` fails on any compiler diagnostic or lint warning) and executes in the quarantined Go VM parity suite (`test/vm-parity/`, `github.com/arkade-os/emulator/pkg/arkade@v0.2.0` + `github.com/arkade-os/arkd/pkg/ark-lib`) with byte-for-byte Taproot script parity against `@arkade-os/derivatives-sdk`.
+
+Reusable `.ark` libraries live in `lib/` and are exported as `files: Record<string, string>` (keyed by `@arkade-os/derivatives-contracts/lib/<name>.ark`) matching `@arkade-os/spellbook` and `arkade init --kind lib`. Concrete entry contracts live in `contracts/`.
 
 ---
 
@@ -14,9 +16,9 @@ Every contract compiles deterministically through `@arkade-os/compiler@0.2.0` wi
 | `OptionVault` | Bilateral option collateral vault (`kinds 0..7`) | Full option collateral (`Q <= 10` Bitcoin) | None (pure Bitcoin) |
 | `SeriesGenesisVault` | One-shot genesis staging vault for mint lanes | Carrier sats (`330` sats per lane) | `1` unit `controlAsset` per lane |
 | `SeriesMint` | Permanent 1:1 token minting covenant | Carrier sats (`330` sats per lane) | `1` unit `controlAsset` (pinned by `AssetId`) |
-| `SeriesVault` | Pooled Bitcoin collateral for a fungible series (`kind 0` Call/NCL, `kind 1` Inverse Put) | Pooled Bitcoin collateral | None (pure Bitcoin) |
-| `SeriesOpenIntent` | Atomic loan / series opening intent (Rail A Bitcoin or Rail B Arkade USD) | `>= collateral + 330` sats (borrower funds own Long carrier) | None (pure Bitcoin) |
-| `SeriesExitIntent` | Atomic early exit / early repayment intent | User carrier sats (`>= 330` sats) | Long tokens (+ optional Arkade USD for early repayment) |
+| `SeriesVault` | Pooled Bitcoin collateral for a fungible series (`kind 0` Call / Capped call, `kind 1` Inverse Put) | Pooled Bitcoin collateral | None (pure Bitcoin) |
+| `SeriesOpenIntent` | Atomic series opening intent (Rail A Bitcoin or Rail B Arkade USD) | `>= collateral + 330` sats (maker funds own Long carrier) | None (pure Bitcoin) |
+| `SeriesExitIntent` | Atomic early exit intent | User carrier sats (`>= 330` sats) | Long tokens (+ optional Arkade asset) |
 | `OrderIntent` | Generic 4-rail atomic RFQ / limit-order escrow (`BTC`/`Asset` in × `BTC`/`Asset` out, FOK or partial fills) | Order Bitcoin (`<= totalIn`) or maker carrier sats (`>= 330`) | None (pure Bitcoin give) or single `inAsset` (asset give) |
 
 ---
@@ -77,10 +79,10 @@ flowchart LR
   OpenIntent -->|"vin 1: finalize()"| Vault["SeriesVault (pooled Bitcoin)"]
   MM["Market Maker (BTC or USD)"] -->|"vin 2+"| OpenIntent
   OpenIntent -->|"vout 2"| Payout["Upfront Payout (Rail A BTC / Rail B USD)"]
-  OpenIntent -->|"vout 3"| UserLong["User Long Tokens (borrower-funded carrier)"]
+  OpenIntent -->|"vout 3"| UserLong["User Long Tokens (user-funded carrier)"]
   OpenIntent -->|"vout 4"| MMShort["MM Short Tokens"]
   UserLong -->|"fund early exit"| ExitIntent["SeriesExitIntent"]
-  ExitIntent -->|"finalize() (cashless or usd_repay)"| UserBack["User Bitcoin + Own Carrier"]
+  ExitIntent -->|"finalize() (cashless or quote-token)"| UserBack["User Bitcoin + Own Carrier"]
   Vault -->|"burn() (anytime, oracle-free)"| PairRelease["1:1 Bitcoin Release (Long + Short burned)"]
   Vault -->|"redeemLong() / redeemShort() (2-of-3 quorum)"| MaturityPayout["Pro-Rata Maturity Bitcoin"]
   Vault -->|"merge() (2-to-1 pure Bitcoin)"| Vault
@@ -90,21 +92,21 @@ flowchart LR
 
 ### Key Covenant Guarantees
 
-- **Zero-trust series sealing (`SeriesGenesisVault` + `SeriesMint`):** `SeriesGenesisVault` stages genesis `controlAsset` lanes before `SeriesMint` exists (breaking the circular hash dependency). Once `bind()` moves every lane to `SeriesMint` and the 1-unit placeholder Long and Short tokens are burned, `@arkade-os/derivatives-sdk`'s `verifySeriesLive` verifies the full lineage and current indexer `controlAsset` holders so no key outside `SeriesMint` can mint unbacked tokens offchain (assuming indexer completeness, active vault renewal before batch expiry, and intact 2-of-2 guardian custody; `verifySeriesLive` does not independently reconcile live `SeriesVault` Bitcoin balances against circulating supply).
+- **Verifiable series sealing (`SeriesGenesisVault` + `SeriesMint`):** `SeriesGenesisVault` stages genesis `controlAsset` lanes before `SeriesMint` exists (breaking the circular hash dependency). Once `bind()` moves every lane to `SeriesMint` and the 1-unit placeholder Long and Short tokens are burned, `@arkade-os/derivatives-sdk`'s `verifySeriesLive` verifies the full lineage and current indexer `controlAsset` holders so no key outside `SeriesMint` can mint unbacked tokens offchain (assuming indexer completeness, active vault renewal before batch expiry, and intact 2-of-2 guardian custody; `verifySeriesLive` does not independently reconcile live `SeriesVault` Bitcoin balances against circulating supply).
 - **Exact `controlAsset` pinning on `SeriesMint`:** Both `mint()` and `reboard()` check `tx.input.current.assets.lookup(controlAsset) == 1`, defeating decoy asset-packet attacks on v2 renewal proofs.
-- **Borrower-funded carrier sats & exit-intent asset hygiene:** `SeriesOpenIntent.finalize()` requires `locked >= collateral + 330` and sends `locked - collateral` directly to the borrower's Long output (`vout 3`), eliminating market-maker dust subsidies on open while `SeriesExitIntent` returns 100% of the borrower's locked carrier sats (`minBtcOut + tx.input.current.value`) on exit. Because `SeriesExitIntent` is asset-agnostic and forwards all assets on `intentCoin` to the counterparty, wallets MUST fund `SeriesExitIntent` from a dedicated VTXO containing only the exact exit tokens, and market makers MUST pass `expectedAssets` to `buildSeriesExitFill`.
-- **Generalized multi-holder solvency (`SeriesPayoffs`):** Supports both `kind = 0` (Call / Non-Callable Loan, uncapped or capped at `strike2 > strike1`) and `kind = 1` (Inverse Put / Put Spread, unlimited or bounded at `0 < strike2 < strike1`). Independent floor division on Long and Short payoffs guarantees `sum(longPayoff(qi)) + sum(shortPayoff(mj)) <= Q_total` for any token split at a single canonical price enforced by a **2-of-3 oracle quorum**. Because total circulating supply is not stored on-chain, a sub-dust vault remainder (`1..329` sats) MUST be topped up to `330` sats rather than swept; wallets can inspect `seriesVaultRemainderTopUpSats(locked, payout)` to prefer coins with zero top-up cost.
+- **Maker-funded carrier sats & exit-intent asset hygiene:** `SeriesOpenIntent.finalize()` requires `locked >= collateral + 330` and sends `locked - collateral` directly to the maker's Long output (`vout 3`), eliminating market-maker dust subsidies on open while `SeriesExitIntent` returns 100% of the holder's locked carrier sats (`minBtcOut + tx.input.current.value`) on exit. Because `SeriesExitIntent` is asset-agnostic and forwards all assets on `intentCoin` to the counterparty, wallets MUST fund `SeriesExitIntent` from a dedicated VTXO containing only the exact exit tokens, and market makers MUST pass `expectedAssets` to `planSeriesExitFill`.
+- **Generalized multi-holder solvency (`SeriesPayoffs`):** Supports both `kind = 0` (Call / Capped call, uncapped or capped at `strike2 > strike1`) and `kind = 1` (Inverse Put / Put Spread, unlimited or bounded at `0 < strike2 < strike1`). Independent floor division on Long and Short payoffs guarantees `sum(longPayoff(qi)) + sum(shortPayoff(mj)) <= Q_total` for any token split at a single canonical price enforced by a **2-of-3 oracle quorum**. Because total circulating supply is not stored on-chain, a sub-dust vault remainder (`1..329` sats) MUST be topped up to `330` sats rather than swept; wallets can inspect `seriesVaultRemainderTopUpSats(locked, payout)` to prefer coins with zero top-up cost.
 - **Authorized zero-custody renewal (`keeperPkA || keeperPkB`):** Both `SeriesVault.reboard` and `SeriesMint.reboard` require a witness-masked signature from one of two distinct hot keeper keys (distinct from cold `backupPkA`/`backupPkB`), defeating `arkd` script-ban DoS attacks while keeping keeper custody strictly zero via `OP_TUNNEL`.
 - **30-day 2-of-2 L1 emergency recovery & `controlAsset` custody note:** `SeriesVault` and `SeriesMint` both require `emergencyDelay >= 2,591,744` seconds (~30 days BIP68) and two distinct guardian signatures (`backupPkA` + `backupPkB`) for L1 emergency sweeps. Sweeping a `SeriesMint` lane transfers its `controlAsset` unit (and issuance right) to the guardians; wallets MUST re-run `verifySeriesLive` before redemptions and halt if any `controlAsset` unit leaves `SeriesMint`.
 
 ---
 
-## `OrderIntent` & Shared Lifecycle Guards (`ark/primitives/`)
+## `OrderIntent` & Shared Lifecycle Guards (`lib/` & `contracts/`)
 
 | Component | File | Kind | Purpose |
 | :--- | :--- | :--- | :--- |
-| `CovenantGuards` | `ark/primitives/covenant_guards.ark` | Library | Reusable lifecycle guards imported by `OrderIntent` and ready for `@arkade-os/compiler@0.3.0` inheritance: `requireAuthorizedReboard(renewerPk, renewerSig)` (always tunnels `{ script: true, value: true, assets: true }` to prevent asset stripping, plus authenticated `delete` cleanup), `requireFreshDeadlinePacket`, v3 bilateral `requireCoopAuth` (`packet(33)` deadline + 2-of-2 `ArkadeTapSighash`), and `requireRefundTunnel`. |
-| `OrderIntent` | `ark/primitives/order_intent.ark` | Contract | Standalone 4-rail atomic RFQ / limit-order escrow (`BTC -> BTC`, `BTC -> Asset`, `Asset -> BTC`, `Asset -> Asset`) supporting Fill-or-Kill (`allowPartial = 0`) and recursive pro-rata partial fills (`allowPartial = 1`) up to `10^15` atomic units ($1B in 6-decimal USD), `remIn >= minFill` anti-stranding, overfunded BTC-in excess return, and maker-authorized `reboard(userSig)`. Note: both `fill()` and `partialFill()` pin `activeInputIndex == 0` to prevent cross-input output aliasing, so two funded `OrderIntent` coins cannot cross directly in one transaction (inventory-backed fills work natively; direct crossing or atomic multi-leg spreads require a dedicated composite matcher covenant). |
+| `CovenantGuards` | `lib/covenant_guards.ark` | Library | Reusable lifecycle guards imported by `OrderIntent` and ready for `@arkade-os/compiler@0.3.0` inheritance: `requireAuthorizedReboard(renewerPk, renewerSig)` (always tunnels `{ script: true, value: true, assets: true }` to prevent asset stripping, plus authenticated `delete` cleanup), `requireFreshDeadlinePacket`, v3 bilateral `requireCoopAuth` (`packet(33)` deadline + 2-of-2 `ArkadeTapSighash`), and `requireRefundTunnel`. |
+| `OrderIntent` | `contracts/order_intent.ark` | Contract | Standalone 4-rail atomic RFQ / limit-order escrow (`BTC -> BTC`, `BTC -> Asset`, `Asset -> BTC`, `Asset -> Asset`) supporting Fill-or-Kill (`allowPartial = 0`) and recursive pro-rata partial fills (`allowPartial = 1`) up to `10^15` atomic units ($1B in 6-decimal USD), `remIn >= minFill` anti-stranding, overfunded BTC-in excess return, and maker-authorized `reboard(userSig)`. Note: both `fill()` and `partialFill()` pin `activeInputIndex == 0` to prevent cross-input output aliasing, so two funded `OrderIntent` coins cannot cross directly in one transaction (inventory-backed fills work natively; direct crossing or atomic multi-leg spreads require a dedicated composite matcher covenant). |
 
 ### `OrderIntent` Spend Paths
 
@@ -117,7 +119,7 @@ flowchart LR
 | `cancelCltv` / `cancelAuto()` | Tapscript CLTV + Arkade Script | `after(deadline)` + `OP⊕cancelAuto` | Consensus CLTV refund preserving 100% of remaining Bitcoin and assets to `userScript`. |
 | `unilateral` | Pure Tapscript (L1) | `older(operatorExitDelay)` + `userPk` | Unilateral L1 escape hatch if the Arkade operator halts. |
 
-`OrderIntent` is verified directly inside Go's native `arkd-signer` VM via `go/order_intent_test.go` (`TestOrderIntentNativeVM`) and `TestGoldenNativeTaprootParity`.
+`OrderIntent` is verified directly inside Go's native `arkd-signer` VM via `test/vm-parity/order_intent_test.go` (`TestOrderIntentNativeVM`) and `TestGoldenNativeTaprootParity`.
 
 ---
 

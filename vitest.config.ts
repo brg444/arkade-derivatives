@@ -1,0 +1,24 @@
+import { readFileSync } from "node:fs";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [
+    {
+      // Matches `arkade init --kind lib`: `import source from "../lib/x.ark"` yields the file text.
+      name: "ark-text",
+      enforce: "pre",
+      load(id) {
+        if (id.endsWith(".ark")) {
+          return `export default ${JSON.stringify(readFileSync(id, "utf8"))}`;
+        }
+      },
+    },
+  ],
+  test: {
+    testTimeout: 15_000,
+    include: [
+      "packages/*/src/**/*.test.ts",
+      "examples/**/*.test.mjs",
+    ],
+  },
+});

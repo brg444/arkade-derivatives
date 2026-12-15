@@ -1,6 +1,6 @@
 pragma arkade ^0.2.0;
 
-import "./series_payoffs.ark";
+import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
 // Atomic series opening intent (native arkd).
 //
@@ -40,7 +40,7 @@ contract SeriesOpenIntent(
     require(payoutScript != vaultScript, "payout aliases vault");
     require(payoutScript != mintScript, "payout aliases mint");
 
-    // Borrower funds both collateral and their own >= 330-sat Long token carrier, eliminating MM dust subsidy.
+    // User funds both collateral and their own >= 330-sat Long token carrier, eliminating MM dust subsidy.
     int locked = tx.input.current.value;
     require(locked >= collateral + SeriesPayoffs.DUST, "short collateral and carrier");
     int userSatsOut = locked - collateral;

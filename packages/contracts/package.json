@@ -2,24 +2,36 @@
   "name": "@arkade-os/derivatives-contracts",
   "version": "0.2.0-rc.1",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/src/index.d.ts",
-      "default": "./dist/src/index.js"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
-    "./artifacts/*": "./dist/artifacts/*",
-    "./manifest.json": "./dist/contract-manifest.json"
+    "./artifacts/*": "./artifacts/*",
+    "./contracts/*": "./contracts/*",
+    "./lib/*": "./lib/*",
+    "./manifest.json": "./contract-manifest.json"
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/**/*.map", "ark", "contract-manifest.json"],
+  "files": [
+    "dist",
+    "lib",
+    "contracts",
+    "artifacts",
+    "contract-manifest.json"
+  ],
   "scripts": {
     "compile": "node scripts/compile.mjs",
     "check": "node scripts/compile.mjs --check",
-    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.json",
+    "build": "tsup src/index.ts --format esm --dts --clean --loader .ark=text",
+    "prepack": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test dist/src/*.test.js"
+    "test": "vitest run --config ../../vitest.config.ts src"
   },
   "devDependencies": {
     "@arkade-os/compiler": "0.2.0",
+    "@arkade-os/sdk": "0.5.22",
     "typescript": "5.9.2"
   }
 }

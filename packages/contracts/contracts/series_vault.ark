@@ -1,12 +1,12 @@
 pragma arkade ^0.2.0;
 
-import "./dia_csfs.ark";
-import "./series_payoffs.ark";
+import "@arkade-os/derivatives-contracts/lib/dia_csfs.ark";
+import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
 // Pooled BTC collateral vault for one tokenized fungible derivative series (native arkd).
 //
 // Supports:
-//   - kind 0: Non-Callable Loans (NCL) / Tokenized Calls / Bull Call Spreads (strike2 == 0 or strike2 > strike1)
+//   - kind 0: Tokenized Calls / Bull Call Spreads (strike2 == 0 or strike2 > strike1)
 //   - kind 1: Tokenized Inverse Puts / Bear Put Spreads (strike2 == 0 or 0 < strike2 < strike1)
 //
 // Maturity settlement requires BOTH a pinned DIA Lasernet EIP-712 print in [expiry, expiry + 60]

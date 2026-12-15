@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 1.27.4
-          cache-dependency-path: packages/contracts/go/go.sum
+          cache-dependency-path: test/vm-parity/go.sum
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check:contracts
       - run: pnpm build
@@ -27,7 +27,6 @@ jobs:
       - run: pnpm check:examples
       - run: pnpm check:browser
       - run: pnpm test
-      - run: node --test examples/series-trade/funding.test.mjs examples/series-trade/renew.test.mjs examples/recovery/recover.test.mjs
       - run: pnpm example:order-intent
       - run: pnpm example:series-vault
       - run: node scripts/export-fixtures.mjs
@@ -45,6 +44,6 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: packages/contracts/go/go.mod
-          cache-dependency-path: packages/contracts/go/go.sum
+          go-version-file: test/vm-parity/go.mod
+          cache-dependency-path: test/vm-parity/go.sum
       - run: bash scripts/test-emulator-next.sh

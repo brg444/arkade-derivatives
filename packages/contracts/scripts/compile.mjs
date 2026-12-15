@@ -1,43 +1,27 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { compile } from "@arkade-os/compiler";
+import { compile } from "@arkade-os/sdk/compiler";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(here, "..");
-const arkDir = path.join(pkgRoot, "ark");
+const libDir = path.join(pkgRoot, "lib");
+const contractsDir = path.join(pkgRoot, "contracts");
 const artifactsDir = path.join(pkgRoot, "artifacts");
 const manifestPath = path.join(pkgRoot, "contract-manifest.json");
 const pkgJson = JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8"));
+const pkgName = pkgJson.name;
 const compilerVersion = pkgJson.devDependencies?.["@arkade-os/compiler"] ?? "unknown";
-
-const ENTRY_CONTRACTS = [
-  "option_intent.ark",
-  "option_vault.ark",
-  "series_genesis_vault.ark",
-  "series_mint.ark",
-  "series_vault.ark",
-  "series_open_intent.ark",
-  "series_exit_intent.ark",
-  "primitives/order_intent.ark",
-];
 
 const checkOnly = process.argv.includes("--check");
 
-function loadAllArkSources(baseDir = arkDir, prefix = "") {
-  const files = {};
-  for (const name of readdirSync(baseDir).sort()) {
-    const full = path.join(baseDir, name);
-    const rel = prefix ? `${prefix}/${name}` : name;
-    if (statSync(full).isDirectory()) {
-      Object.assign(files, loadAllArkSources(full, rel));
-    } else if (name.endsWith(".ark")) {
-      files[rel] = readFileSync(full, "utf8");
-    }
-  }
-  return files;
+function readArkDir(dir) {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".ark"))
+    .sort()
+    .map((name) => ({ name, source: readFileSync(path.join(dir, name), "utf8") }));
 }
 
 function stripWallClock(artifact) {
@@ -47,7 +31,7 @@ function stripWallClock(artifact) {
 }
 
 async function compileStrict(entry, files) {
-  const res = await compile({ entry, files }, { optimize: true, debug: false });
+  const res = await compile({ entry, files }, { singleOperatorKey: true, debug: false });
   const errors = (res.diagnostics ?? []).filter((d) => d.severity === "error");
   const warnings = (res.diagnostics ?? []).filter((d) => d.severity === "warning");
   for (const w of warnings) {
@@ -82,20 +66,25 @@ function emitArtifact(dir, name, artifact) {
 }
 
 async function compileAll() {
-  const files = loadAllArkSources();
+  const libEntries = readArkDir(libDir);
+  const contractEntries = readArkDir(contractsDir);
+  const libFiles = Object.fromEntries(
+    libEntries.map(({ name, source }) => [`${pkgName}/lib/${name}`, source]),
+  );
+
   mkdirSync(artifactsDir, { recursive: true });
 
-  const entrySet = new Set(ENTRY_CONTRACTS);
   const contracts = [];
-  for (const entry of ENTRY_CONTRACTS) {
-    const name = path.basename(entry, ".ark");
-    const clean = await compileStrict(entry, files);
-    const artifactJson = emitArtifact(artifactsDir, name, clean);
+  for (const { name: fileName, source } of contractEntries) {
+    const baseName = path.basename(fileName, ".ark");
+    const entry = `contracts/${fileName}`;
+    const clean = await compileStrict(entry, { ...libFiles, [entry]: source });
+    const artifactJson = emitArtifact(artifactsDir, baseName, clean);
     contracts.push({
       name: clean.contractName,
-      source: `ark/${entry}`,
-      sourceSha256: sha256(files[entry]),
-      artifact: `artifacts/${name}.artifact.json`,
+      source: entry,
+      sourceSha256: sha256(source),
+      artifact: `artifacts/${baseName}.artifact.json`,
       artifactSha256: sha256(artifactJson),
       codeHash: clean.codeHash,
       fingerprint: clean.fingerprint,
@@ -104,13 +93,10 @@ async function compileAll() {
     });
   }
 
-  const libraries = Object.keys(files)
-    .filter((rel) => !entrySet.has(rel))
-    .sort()
-    .map((rel) => ({
-      source: `ark/${rel}`,
-      sha256: sha256(files[rel]),
-    }));
+  const libraries = libEntries.map(({ name, source }) => ({
+    source: `lib/${name}`,
+    sha256: sha256(source),
+  }));
 
   const manifest = {
     compiler: `@arkade-os/compiler@${compilerVersion}`,

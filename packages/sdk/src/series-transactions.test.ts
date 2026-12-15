@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
 import { DefaultVtxo } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
@@ -207,7 +207,7 @@ test("borrower-funded 330-sat Long carrier, kind 0 & kind 1 quorum redeem, exit,
 
   // Kind 1 (Inverse Put Spread) quorum redemption works identically through buildSeriesVaultRedeem
   const [sample] = JSON.parse(
-    readFileSync(new URL("../../contracts/go/dia_samples.json", import.meta.url), "utf8"),
+    readFileSync(new URL("../../../test/vm-parity/dia_samples.json", import.meta.url), "utf8"),
   );
   const putSeries = bindSeries({
     operatorKey: OP_KEY,

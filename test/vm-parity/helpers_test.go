@@ -69,7 +69,7 @@ type operatorConfig struct {
 
 func loadArtifact(t *testing.T, name string) artifactFile {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "artifacts", name))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "packages", "contracts", "artifacts", name))
 	if err != nil {
 		t.Fatalf("read artifact %s: %v", name, err)
 	}

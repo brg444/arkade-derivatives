@@ -1,6 +1,6 @@
 pragma arkade ^0.2.0;
 
-import "./series_payoffs.ark";
+import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
 // Control-asset minting lane covenant for one tokenized fungible derivative series (native arkd).
 //

@@ -8,7 +8,7 @@ pragma arkade ^0.2.0;
 //     longPayoff(Q) + shortPayoff(Q) <= Q
 //
 // Series kinds:
-//   0: Call / Non-Callable Loan (NCL) series:
+//   0: Call / Capped call series:
 //        strike1 > 0, strike2 == 0 (uncapped) OR strike2 > strike1 (capped)
 //        - st <= strike1:               Long = 0,                               Short = qty
 //        - strike1 < st <= strike2:     Long = floor(qty*(st-strike1)/st),      Short = floor(qty*strike1/st)

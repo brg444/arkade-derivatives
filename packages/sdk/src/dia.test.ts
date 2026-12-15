@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
 import { Transaction } from "@arkade-os/sdk";
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1.js";
@@ -26,7 +26,7 @@ import { diaKeyIndex, intentSigned, localDiaFeed, resolveDiaKey } from "./dia.js
 import { hexToBytes } from "./hex.js";
 
 const observations = JSON.parse(
-  readFileSync(new URL("../../contracts/go/dia_samples.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../test/vm-parity/dia_samples.json", import.meta.url), "utf8"),
 );
 for (const sample of observations) {
   test("settlement accepts only the matching low-S signature for DIA key " + sample.diaKey, () => {

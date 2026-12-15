@@ -1,3 +1,7 @@
+import covenantGuardsSource from "../lib/covenant_guards.ark";
+import diaCsfsSource from "../lib/dia_csfs.ark";
+import payoffsSource from "../lib/payoffs.ark";
+import seriesPayoffsSource from "../lib/series_payoffs.ark";
 import contractManifest from "../contract-manifest.json" with { type: "json" };
 import optionIntentArtifact from "../artifacts/option_intent.artifact.json" with { type: "json" };
 import optionVaultArtifact from "../artifacts/option_vault.artifact.json" with { type: "json" };
@@ -7,6 +11,26 @@ import seriesGenesisVaultArtifact from "../artifacts/series_genesis_vault.artifa
 import seriesMintArtifact from "../artifacts/series_mint.artifact.json" with { type: "json" };
 import seriesOpenIntentArtifact from "../artifacts/series_open_intent.artifact.json" with { type: "json" };
 import seriesVaultArtifact from "../artifacts/series_vault.artifact.json" with { type: "json" };
+
+/**
+ * Reusable Arkade Script library sources keyed by package import path, matching the
+ * `@arkade-os/spellbook` and `arkade init --kind lib` convention:
+ *
+ * ```ts
+ * import { compile } from "@arkade-os/sdk/compiler";
+ * import { files } from "@arkade-os/derivatives-contracts";
+ *
+ * // Consumer contract writes:
+ * // import "@arkade-os/derivatives-contracts/lib/covenant_guards.ark";
+ * await compile({ entry, files: { [entry]: source, ...files } }, { singleOperatorKey: true });
+ * ```
+ */
+export const files: Record<string, string> = {
+  "@arkade-os/derivatives-contracts/lib/covenant_guards.ark": covenantGuardsSource,
+  "@arkade-os/derivatives-contracts/lib/dia_csfs.ark": diaCsfsSource,
+  "@arkade-os/derivatives-contracts/lib/payoffs.ark": payoffsSource,
+  "@arkade-os/derivatives-contracts/lib/series_payoffs.ark": seriesPayoffsSource,
+};
 
 export type CompilerArtifactParam = { name: string; type: string };
 export type CompilerArtifactStruct = { name: string; fields: CompilerArtifactParam[] };
