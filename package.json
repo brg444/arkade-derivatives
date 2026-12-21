@@ -1,7 +1,7 @@
 {
   "name": "arkade-derivatives",
   "private": true,
-  "version": "0.2.0-rc.3",
+  "version": "0.3.0-rc.0",
   "type": "module",
   "packageManager": "pnpm@10.33.3",
   "engines": {
@@ -28,7 +28,7 @@
     "@arkade-os/derivatives-contracts": "workspace:*",
     "@arkade-os/derivatives-pricing": "workspace:*",
     "@arkade-os/derivatives-sdk": "workspace:*",
-    "@arkade-os/sdk": "0.5.22",
+    "@arkade-os/sdk": "0.5.24",
     "@arkade-os/vm": "0.1.0-rc.0",
     "@biomejs/biome": "^2.6.11",
     "@noble/curves": "2.4.0",

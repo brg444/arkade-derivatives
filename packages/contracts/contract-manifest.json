@@ -1,14 +1,14 @@
 {
-  "compiler": "@arkade-os/compiler@0.2.0",
+  "compiler": "@arkade-os/compiler@0.3.0",
   "contracts": [
     {
       "name": "OptionIntent",
       "source": "contracts/option_intent.ark",
-      "sourceSha256": "40cfac9acc25d3d8c7a9978fe71ab30d03a40e5a5d15e531d88577adf78ebf6d",
+      "sourceSha256": "8f8508b76b2cf3dd533172d2db00d8b076acaeed6099139297af7a66831e6b5f",
       "artifact": "artifacts/option_intent.artifact.json",
-      "artifactSha256": "445d8ce39a153bd5b7710864aa424143187105f87bcecd4f07e3b35ba6275736",
-      "codeHash": "sha256:44f124c4f3e6baad48a45c13b8a5f073d4abdf248518f9ea7415b2b1c455bc0f",
-      "fingerprint": "sha256:8cc9e26c9b34020d224060e7b2dd30500921b9d8fd013a910a66ceba29b51a92",
+      "artifactSha256": "61b1f120f7aa6c882dcdde25f6263201c61a604f975d3f6d250df64ac96401e1",
+      "codeHash": "sha256:044c9df1a1ee2afc31ec6683b4889c13ba35ebbd762b475c534e2210356b59df",
+      "fingerprint": "sha256:e9232d3aaae4bf5bb68a69894baa22d69255b0e251ae49a22d3dd4a37c1f894d",
       "constructorInputs": 11,
       "entrypoints": [
         "finalize",
@@ -20,11 +20,11 @@
     {
       "name": "OptionVault",
       "source": "contracts/option_vault.ark",
-      "sourceSha256": "701d930e79a41f32b0d5b22a98e65eeddc0b919aab2e359ff6344eec1ca72817",
+      "sourceSha256": "b18af35d456c830d7263318b51848424ce202ce6a125f5d59d4e0f6fa77bdefb",
       "artifact": "artifacts/option_vault.artifact.json",
-      "artifactSha256": "d5e43441090c3b3a8798fe22867f3401068fb6cc77fe2a34c14f98fd7e1929e6",
-      "codeHash": "sha256:cb392cb00ee4d924b8789e9ec07c405f612befaf95e4161dff0d479c53df6eb6",
-      "fingerprint": "sha256:e31c826cf390a63c9f18f8c8228800322cdd84b07a9303e2c02f4cfd6e9cdd8f",
+      "artifactSha256": "2004554baa6da19718b12cc69eda18298403c062ffa6967c8751da6478dd7ba4",
+      "codeHash": "sha256:d04e6cadb82534ead3648372f827da33de2762ba983d91b114b1ab18569200ab",
+      "fingerprint": "sha256:ac4f78e30865a131572e05bd0c59e72ccdb114859f34eba309fab5934fb3a2ca",
       "constructorInputs": 17,
       "entrypoints": [
         "settle",
@@ -40,11 +40,11 @@
     {
       "name": "OrderIntent",
       "source": "contracts/order_intent.ark",
-      "sourceSha256": "e7fd5237e17f4be3d27cc4c2e9ec97382133086c53f4543bf9a08effd6d948ce",
+      "sourceSha256": "185d71f2200a1ca2b3495a2afa0d66ce309d17fd802bb8a349aeab769cf7c312",
       "artifact": "artifacts/order_intent.artifact.json",
-      "artifactSha256": "99eed946546173cc1b647c89a85a4d055805314e6bb487db48d55606c0322ce3",
-      "codeHash": "sha256:0c27bb74d8cf5d15abfc18046e91196c75014b4a98e9685019a2cc9d5419c376",
-      "fingerprint": "sha256:38f27c53e44a7412d2ca42253b83ba3f337eb86795dffc359717eabd18cd5254",
+      "artifactSha256": "ac2f672e656c0d520bd91739eefab9d1abaa524c725f9caa0bc94a4d9f7e9fec",
+      "codeHash": "sha256:12e95dbd74c2ef6f7fdb51921bfcba168e82ecc038021d8954bf1f31cefb40ce",
+      "fingerprint": "sha256:e36a6a5497e82979c11aa5430a004f0dabcd32fd0dd656c09bdd6a14c5a308d1",
       "constructorInputs": 11,
       "entrypoints": [
         "fill",
@@ -58,11 +58,11 @@
     {
       "name": "SeriesExitIntent",
       "source": "contracts/series_exit_intent.ark",
-      "sourceSha256": "e4aef5aa14640cb7ce2eec7b1365d7b11e5f3f1d54b551c9e469ef75bc03a22c",
+      "sourceSha256": "f2c902064cd5e6ea282ea5031c56424f54b660d8ed6eaa9fd53a00c794aa0512",
       "artifact": "artifacts/series_exit_intent.artifact.json",
-      "artifactSha256": "05f86148b106c8875a67ef01e2dc43ffeeb676a12e7ba7ed24477907f55e0160",
-      "codeHash": "sha256:6f7ca51786524d889a6bd723c3902054d3c7adf29a51d6a5ead2d3b55a850bd1",
-      "fingerprint": "sha256:f5c2a4749b460c63fbefca7c2ec8812760b7b6a623e1c817cfbf5162e4eac957",
+      "artifactSha256": "32cb878836dda804edcf0f70bd9708da1d0fb83566cbb139b5256765c5e834bd",
+      "codeHash": "sha256:d313599255fce4af319cc5b1e8d4c5f88d60febe09e41064e3868641252674dc",
+      "fingerprint": "sha256:fb1f39161a8027a15e2b5a8cedb750acdb771e72619d93c753478a9ad19b3c93",
       "constructorInputs": 4,
       "entrypoints": [
         "finalize",
@@ -74,11 +74,11 @@
     {
       "name": "SeriesGenesisVault",
       "source": "contracts/series_genesis_vault.ark",
-      "sourceSha256": "620fb3f607ad82937e5975c9d36149ac7bf98739d8327edc958c229cf1f259bd",
+      "sourceSha256": "29c980faf3b715fde90bbb99dacd5a3198a3fe0202e115735c3fbd3adac27bbb",
       "artifact": "artifacts/series_genesis_vault.artifact.json",
-      "artifactSha256": "b42ef1c1817c9db12391c96a33f94173e1722b98b3a7fd7da61750828a3c7fc5",
-      "codeHash": "sha256:79fac9522c697a815fc3d40e27faab8bb44bbec170f66dabb409631e50cc7307",
-      "fingerprint": "sha256:a7fffc4ace8c32b1b720ee3997a6897b25480dece1b6d28973484a2c73329d01",
+      "artifactSha256": "8ad3ff26a6fd64c2f3377e5d607fa9b2bc9f8c721e27e5e607fa552b89ca011d",
+      "codeHash": "sha256:c1646108c610897ae4de17f6197c285bfa253835c6316eb253a0b0912ffe3338",
+      "fingerprint": "sha256:ff06d536212d8cb80cbd1b5c54550045318603169d331aeabc8d2842cab46916",
       "constructorInputs": 1,
       "entrypoints": [
         "bind",
@@ -88,11 +88,11 @@
     {
       "name": "SeriesMint",
       "source": "contracts/series_mint.ark",
-      "sourceSha256": "349a87649aea44259530cf23a73da6358dffe5e49de4393a845d545d6182577d",
+      "sourceSha256": "cfc4bc84eddebf881ec027ffa9422a5c057e4b17459af7f69c6b4ae8cbb93383",
       "artifact": "artifacts/series_mint.artifact.json",
-      "artifactSha256": "e46184ddabc03686cf56065571e484aeead6dbd216670d298d27646be34e0689",
-      "codeHash": "sha256:fc626bf7e1cafd387f3af12e72410e79f31e6b2b1bde326215286ea26c4b74fa",
-      "fingerprint": "sha256:235283b2b72f573c0d81b4aab30b79653695000871a0aa7b4fa3abfe353f9f0f",
+      "artifactSha256": "de0b968c7cf7f7f4d1eeff7ae7282120522e66bc2f7b83b174b9638d83b48d65",
+      "codeHash": "sha256:339ff39a9c645eeb722d35649131bd763edbc2c35ca99315abf88b4a7da259e7",
+      "fingerprint": "sha256:86073fdca9bf8e28d56551d6b3e5c7e95ca4f3940d8898121ce3741631c19e75",
       "constructorInputs": 10,
       "entrypoints": [
         "mint",
@@ -103,11 +103,11 @@
     {
       "name": "SeriesOpenIntent",
       "source": "contracts/series_open_intent.ark",
-      "sourceSha256": "51d66b662b4cd835c1c9d4301642980d33bde1bb60916f0caf9512f26f20639c",
+      "sourceSha256": "b762bf6be79087193a5ff1502ea000a22de068f488d4eaf4fd4310ed9ee65a42",
       "artifact": "artifacts/series_open_intent.artifact.json",
-      "artifactSha256": "09a7a8f00370ca0f1b4a87d53c9b255f28e5193c6953e5bb9f3d12186bed6431",
-      "codeHash": "sha256:52de944e116d20da567342f6d705d97d21f34af9df7dcb5443d501a9d007d1f4",
-      "fingerprint": "sha256:f79cf74939b64e25124c9d8ff19b915b63a8131d38b687a73e19b5fa1810fdd0",
+      "artifactSha256": "a976708eb04cdbaadd176a2ab6bb1f6b19a54da836411cd4aa3327ef728b1c6f",
+      "codeHash": "sha256:0ef3b34a7b552218a7d50c158027ec01a05bac0f9cab8709c2e4dfcc2580296e",
+      "fingerprint": "sha256:b18e8bbf6f337d04d7c503eece7ab84686a312c68875c47b3270757dce83b9ce",
       "constructorInputs": 12,
       "entrypoints": [
         "finalize",
@@ -119,11 +119,11 @@
     {
       "name": "SeriesVault",
       "source": "contracts/series_vault.ark",
-      "sourceSha256": "ef040ad0827abe4c4271177590eaf5fe3493a9928abf15d33eab10b55a19902f",
+      "sourceSha256": "f69779f60431338ec50a54149c27dafcd0c1e867ce14dda29c3d91762f4e5a75",
       "artifact": "artifacts/series_vault.artifact.json",
-      "artifactSha256": "c9712cdb22279b3dfff369fd95217b1fb40e5179d70b584a9a2f17c538dca41b",
-      "codeHash": "sha256:8ac33e877a51ef29e7a0093fd5a88d7702265af44b79ce2cba9d9fbfb82f2ebb",
-      "fingerprint": "sha256:37b7d40e93f93a683f0cc3ae3e1aa26e7dd44beee5b9bc265b2683dd5fb3d3f6",
+      "artifactSha256": "8328ede2549f62521ccedec26289342cd44c65419f79f8b33d916b7ac88ad166",
+      "codeHash": "sha256:94d15e49113adfe31c4d6800d3d45f283220352ed505442af01ef61666fc96ce",
+      "fingerprint": "sha256:b56d6433a2fb51de1f65ceb9dc79b13550b3e9aced411ec82acebb94c01daac0",
       "constructorInputs": 14,
       "entrypoints": [
         "burn",
@@ -138,19 +138,19 @@
   "libraries": [
     {
       "source": "lib/covenant_guards.ark",
-      "sha256": "8c492c0c7bc667a0dd2210de66e91fb015de61e500ed165e08410d7bbebb66a7"
+      "sha256": "4d00d4c6b9f7fc3b392ff4543c0eceba5e3d1b64b0d31ba2d9024e0a71ba7f06"
     },
     {
       "source": "lib/dia_csfs.ark",
-      "sha256": "d7e10ce99efdca7f66225fbcbd73c17f0c8fdf073bd0d287e5ad1e2c36d52031"
+      "sha256": "1fdb5c222d7c2c9bb4b70f32fa276b41d6fd119aa6a1f015d1416a54d8784f8e"
     },
     {
       "source": "lib/payoffs.ark",
-      "sha256": "6fc64743fc0ccdd82b5896e981d30e3a790d450f2c873c8b921dac778e049b1e"
+      "sha256": "11def1975a756678dfe07d5167e08dc11668748953c97888d5923eaa1a79f476"
     },
     {
       "source": "lib/series_payoffs.ark",
-      "sha256": "ff4c38d8210cfd9374ed4b6b74538216b6b86f33a9d4fc274a06a5b1e2898986"
+      "sha256": "5ec8e36bb20f60f0b5659b00c4a5f38abc5293508cd0b6b206afe85bc3759820"
     }
   ]
 }

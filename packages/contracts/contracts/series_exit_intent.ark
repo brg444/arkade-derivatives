@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
@@ -13,7 +13,6 @@ contract SeriesExitIntent(
   int minBtcOut,
   int deadline
 ) {
-  @allow(unsigned-spend-path, "permissionless atomic early exit delivering pure BTC >= minBtcOut + locked sats to userScript before deadline")
   function finalize() {
     require(this.activeInputIndex == 0, "exit intent is input 0");
     require(tx.version == 3, "v3 tx");
@@ -33,12 +32,10 @@ contract SeriesExitIntent(
     require(this.tunnel(0, { script: false, value: true, assets: true }), "refund tunnel");
   }
 
-  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
   function cancel() {
     refundToUser();
   }
 
-  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
   function cancelAuto() {
     refundToUser();
   }

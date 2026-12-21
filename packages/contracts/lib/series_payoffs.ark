@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 // Generalized tokenized fungible derivative series payoffs with provable multi-holder
 // floor-both-sides solvency:

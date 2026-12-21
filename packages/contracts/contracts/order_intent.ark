@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/covenant_guards.ark";
 
@@ -59,7 +59,6 @@ contract OrderIntent(
   }
 
   // Full fill (or final fill of the remaining balance after one or more partial fills).
-  @allow(unsigned-spend-path, "permissionless atomic order fill constrained to exact userScript limit price before deadline")
   function fill() {
     require(this.activeInputIndex == 0, "order is input 0");
     require(tx.version == 3, "v3 tx");
@@ -130,7 +129,6 @@ contract OrderIntent(
 
   // Pro-rata partial fill: pays `outputs[0]` to `userScript` at >= limit price and tunnels
   // the exact unfilled remainder (`remIn >= minFill`) recursively back into `tx.input.current.script` at `outputs[1]`.
-  @allow(unsigned-spend-path, "permissionless pro-rata partial fill preserving exact limit price and tunneling remainder to self")
   function partialFill(int fillIn) {
     require(this.activeInputIndex == 0, "order is input 0");
     require(tx.version == 3, "v3 tx");
@@ -211,13 +209,11 @@ contract OrderIntent(
     CovenantGuards.requireAuthorizedReboard(userPk, userSig);
   }
 
-  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
   @allow(output-value-unchecked, "CovenantGuards.requireRefundTunnel uses OP_TUNNEL({ value: true, assets: true })")
   function cancel() {
     CovenantGuards.requireRefundTunnel(userScript, deadline);
   }
 
-  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
   @allow(output-value-unchecked, "CovenantGuards.requireRefundTunnel uses OP_TUNNEL({ value: true, assets: true })")
   function cancelAuto() {
     CovenantGuards.requireRefundTunnel(userScript, deadline);

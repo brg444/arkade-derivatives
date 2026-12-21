@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/dia_csfs.ark";
 import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
@@ -80,7 +80,6 @@ contract SeriesVault(
     return st;
   }
 
-  @allow(unsigned-spend-path, "permissionless 1:1 burn of equal Long and Short tokens releases exact BTC collateral")
   function burn() {
     require(this.activeInputIndex == 0, "vault is input 0");
     require(tx.version == 3, "v3 tx");
@@ -99,7 +98,6 @@ contract SeriesVault(
     enforceVaultRemainder(burned);
   }
 
-  @allow(unsigned-spend-path, "post-expiry Long redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum")
   function redeemLong(
     int price,
     int time,
@@ -125,7 +123,6 @@ contract SeriesVault(
     enforceVaultRemainder(payout);
   }
 
-  @allow(unsigned-spend-path, "post-expiry Short redemption authorized by pinned DIA EIP-712 print and 2-of-3 oracle quorum")
   function redeemShort(
     int price,
     int time,
@@ -151,7 +148,6 @@ contract SeriesVault(
     enforceVaultRemainder(payout);
   }
 
-  @allow(unsigned-spend-path, "permissionless 2-to-1 vault consolidation preserving script, total value, and zero assets")
   @allow(output-script-unchecked, "OP_TUNNEL({ script: true, assets: true }) pins outputs[0].script to SeriesVault")
   function merge() {
     require(tx.version == 3, "v3 tx");

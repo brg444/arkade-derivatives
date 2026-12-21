@@ -10,7 +10,7 @@ Start with [OrderIntent](../packages/contracts/contracts/order_intent.ark). The 
 
 ## Evidence boundaries
 
-The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages for v3 spends and v2 renewal proofs. The release replay (`pnpm test:signer`) verifies all eight native Taproot trees, sighashes, cooperative close signing, and fee-funded renewal proofs against `arkd v0.9.27`. A successful batch registration still requires batch finalization and indexer reconciliation of the replacement VTXOs.
+The [signature hashes](../packages/sdk/src/sighash.ts) cover different messages for v3 spends and v2 renewal proofs. The release replay (`pnpm test:signer`) verifies all eight native Taproot trees, sighashes, cooperative close signing, and fee-funded renewal proofs against `arkd v0.9.29`. A successful batch registration still requires batch finalization and indexer reconciliation of the replacement VTXOs.
 
 A [series audit](../packages/sdk/src/series/audit.ts) marked `structuralOnly` checks supplied transactions. Use `verifySeriesLive` with an indexer to check current control-asset holdings. Callers must verify the availability, origin, and freshness of each funding coin separately.
 

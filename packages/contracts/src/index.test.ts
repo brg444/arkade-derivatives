@@ -32,11 +32,10 @@ describe("@arkade-os/derivatives-contracts", () => {
 
   it("compiles a consumer contract importing a library via package path", async () => {
     const entry = "consumer/refund_guard.ark";
-    const source = `pragma arkade ^0.2.0;
+    const source = `pragma arkade ^0.3.0;
 import "@arkade-os/derivatives-contracts/lib/covenant_guards.ark";
 
 contract RefundGuard(pubkey userPk, ScriptPubKey userScript, int deadline) {
-  @allow(unsigned-spend-path, "permissionless refund after deadline")
   @allow(output-value-unchecked, "CovenantGuards.requireRefundTunnel enforces OP_TUNNEL({ value: true, assets: true })")
   function cancel() {
     CovenantGuards.requireRefundTunnel(userScript, deadline);

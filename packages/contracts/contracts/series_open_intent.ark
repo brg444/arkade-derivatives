@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
@@ -29,7 +29,6 @@ contract SeriesOpenIntent(
   int payoutAssetAmount,
   int deadline
 ) {
-  @allow(unsigned-spend-path, "permissionless atomic series opening constrained to SeriesMint + exact vault, payout, and Long token outputs")
   function finalize() {
     require(this.activeInputIndex == 1, "open intent is input 1");
     require(tx.version == 3, "v3 tx");
@@ -85,12 +84,10 @@ contract SeriesOpenIntent(
     require(this.tunnel(0, { script: false, value: true, assets: true }), "refund tunnel");
   }
 
-  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline returns full sats and assets to userScript")
   function cancel() {
     refundToUser();
   }
 
-  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline returns full sats and assets to userScript")
   function cancelAuto() {
     refundToUser();
   }

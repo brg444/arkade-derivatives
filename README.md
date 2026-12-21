@@ -1,14 +1,14 @@
 # Arkade Derivatives
 
-Product-neutral Bitcoin financial contracts, pricing mathematics, and independent client-side SDK bindings built on Arkade Script (`pragma arkade ^0.2.0`, native `arkd >= 0.9.27` single-operator-key signing). Writers and holders can lock Bitcoin in bilateral option vaults, issuers can pool Bitcoin to mint 1:1 fungible long and short tokens, and counterparties can settle four-rail atomic swaps with recursive partial fills.
+Product-neutral Bitcoin financial contracts, pricing mathematics, and independent client-side SDK bindings built on Arkade Script (`pragma arkade ^0.3.0`, native `arkd >= 0.9.27` single-operator-key signing). Writers and holders can lock Bitcoin in bilateral option vaults, issuers can pool Bitcoin to mint 1:1 fungible long and short tokens, and counterparties can settle four-rail atomic swaps with recursive partial fills.
 
-> **Review status:** Deterministic compilation via `@arkade-os/sdk/compiler`, Vitest unit and `@arkade-os/vm` WASM contract-execution suites, browser-safety checks across all three packages, upstream `ArkadeContract`/`ArkadeTransactionBuilder` composition, and `arkd v0.9.27` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
+> **Review status:** Deterministic compilation via `@arkade-os/sdk/compiler` (`@arkade-os/compiler@0.3.0`), Vitest unit and `@arkade-os/vm` WASM contract-execution suites, browser-safety checks across all three packages, upstream `ArkadeContract`/`ArkadeTransactionBuilder` composition (`@arkade-os/sdk@0.5.24`), and `arkd v0.9.29` release-signer parity pass in [CI](.github/workflows/ci.yml) on synthetic keys and funds. Human contract review, independent reserve checks, and production recovery drills remain separate gates before mainnet funds.
 
 ---
 
 ## Five-minute quick start
 
-Use Node `22.21.1` and pnpm `10.33.3` (plus Go `1.27.4` only for the optional `arkd v0.9.27` release-signer replay).
+Use Node `22.21.1` and pnpm `10.33.3` (plus Go `1.27.4` only for the optional `arkd v0.9.29` release-signer replay).
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -19,7 +19,7 @@ pnpm example:series-vault
 ```
 
 - **15-minute `OrderIntent` trace:** Run `pnpm example:order-intent`, then read [order_intent.ark](packages/contracts/contracts/order_intent.ark), [programs.ts](packages/sdk/src/programs.ts), [tx-builder.ts](packages/sdk/src/tx-builder.ts), and [order-intent.ts](packages/sdk/src/primitives/order-intent.ts).
-- **VM & release-signer parity:** `pnpm test` runs all Vitest unit suites plus `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract execution across all 8 contracts (`pnpm test:vm` runs `test/vm/` alone). Run `pnpm test:signer` to replay all 8 Taproot trees, 35 signed PSBTs, `reboard` proofs, and L1 Tapscript exits against `arkd v0.9.27`.
+- **VM & release-signer parity:** `pnpm test` runs all Vitest unit suites plus `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract execution across all 8 contracts (`pnpm test:vm` runs `test/vm/` alone). Run `pnpm test:signer` to replay all 8 Taproot trees, 35 signed PSBTs, `reboard` proofs, and L1 Tapscript exits against `arkd v0.9.29`.
 
 ---
 
@@ -85,7 +85,7 @@ Full runnable examples live in [examples/order-intent/index.mjs](examples/order-
 | `pnpm test` | Vitest suite across `contracts`, `pricing`, `sdk`, example helpers, and `@arkade-os/vm` contract execution (`test/vm/`) |
 | `pnpm test:vm` | `@arkade-os/vm` (`emulator@v0.2.2` WASM) contract execution suite across all 8 compiled contracts (`test/vm/`) |
 | `pnpm example:order-intent` / `pnpm example:series-vault` | Offline end-to-end `ArkadeTransactionBuilder` and genesis-audit walkthroughs |
-| `pnpm test:signer` | Replays all 8 native Taproot trees, 35 signed PSBTs, `reboard` canonicalization checks, and L1 Tapscript exits against pinned `arkd v0.9.27` |
+| `pnpm test:signer` | Replays all 8 native Taproot trees, 35 signed PSBTs, `reboard` canonicalization checks, and L1 Tapscript exits against pinned `arkd v0.9.29` |
 
 ---
 
@@ -93,7 +93,7 @@ Full runnable examples live in [examples/order-intent/index.mjs](examples/order-
 
 - [docs/architecture.md](docs/architecture.md) — Spend trace, evidence boundaries, funding, recovery builders, and contract map
 - [docs/upstream.md](docs/upstream.md) — Pinned upstream revisions, ownership map, and deferred Spellbook / compiler `0.3` / `@arkade-os/vm` upgrade triggers
-- [docs/arkade-options-comparison.md](docs/arkade-options-comparison.md) — Contract-level comparison against `ArkLabsHQ/arkade-options` (`^0.1.0` vs `^0.2.0`)
+- [docs/arkade-options-comparison.md](docs/arkade-options-comparison.md) — Contract-level comparison against `ArkLabsHQ/arkade-options` (`^0.1.0` vs `^0.3.0`)
 - [packages/contracts/README.md](packages/contracts/README.md) — Coin model, flow diagrams, and leaf-by-leaf spend tables
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Toolchain setup, focused checks, regtest, and Mutinynet runs
 - [AGENTS.md](AGENTS.md) — Working rules for contributors and automated agents

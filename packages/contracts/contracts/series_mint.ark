@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/series_payoffs.ark";
 
@@ -24,7 +24,6 @@ contract SeriesMint(
   pubkey keeperPkB,
   int emergencyDelay
 ) {
-  @allow(unsigned-spend-path, "permissionless 1:1 minting of Long and Short tokens backed by pure BTC locked in SeriesVault")
   function mint() {
     require(this.activeInputIndex == 0, "mint is input 0");
     require(tx.version == 3, "v3 tx");

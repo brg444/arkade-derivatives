@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 // Bounded payoff library for bilateral OptionVault (kinds 0..7).
 // Every payoff strictly satisfies 0 <= holderPay <= collateral with zero signed 64-bit overflow

@@ -18,8 +18,8 @@ importers:
         specifier: workspace:*
         version: link:packages/sdk
       '@arkade-os/sdk':
-        specifier: 0.5.22
-        version: 0.5.22(@arkade-os/compiler@0.2.0)
+        specifier: 0.5.24
+        version: 0.5.24(@arkade-os/compiler@0.2.0)
       '@arkade-os/vm':
         specifier: 0.1.0-rc.0
         version: 0.1.0-rc.0
@@ -45,11 +45,11 @@ importers:
   packages/contracts:
     devDependencies:
       '@arkade-os/compiler':
-        specifier: 0.2.0
-        version: 0.2.0
+        specifier: 0.3.0
+        version: 0.3.0
       '@arkade-os/sdk':
-        specifier: 0.5.22
-        version: 0.5.22(@arkade-os/compiler@0.2.0)
+        specifier: 0.5.24
+        version: 0.5.24(@arkade-os/compiler@0.3.0)
       typescript:
         specifier: 5.9.2
         version: 5.9.2
@@ -69,8 +69,8 @@ importers:
         specifier: workspace:*
         version: link:../pricing
       '@arkade-os/sdk':
-        specifier: 0.5.22
-        version: 0.5.22(@arkade-os/compiler@0.2.0)
+        specifier: 0.5.24
+        version: 0.5.24(@arkade-os/compiler@0.2.0)
       '@noble/curves':
         specifier: 2.4.0
         version: 2.4.0
@@ -94,8 +94,12 @@ packages:
     resolution: {integrity: sha512-gWvGNC6KLWYQ4KWXX7gFD1E9jFqUt/GLrLfC4C4sonAskOBeLAEGF5yMOZ7kuXL2jZiOP0Op8WNlaB9ZWLB7rg==}
     engines: {node: '>=22.12.0'}
 
-  '@arkade-os/sdk@0.5.22':
-    resolution: {integrity: sha512-BlWLGqq/tLgcOLsDz9ZFyZbRnOoeRp2WX0PYTHqPFFCi2wgttNgoX5k60icNhv6ZMiFLopnen6WWfeazcUXA/g==}
+  '@arkade-os/compiler@0.3.0':
+    resolution: {integrity: sha512-UOf62+Uz56kbXtXArBdpWoW+Ow9scPXdhGD2VCzE1h0uKebFmNzkISF8svEW4I42qa5DvQ+GCBEfPRWdkzIUBQ==}
+    engines: {node: '>=22.12.0'}
+
+  '@arkade-os/sdk@0.5.24':
+    resolution: {integrity: sha512-4PwpBZI70B8gZwforVAKIe+ExdAveAUae76RorkEgLi1f1IFZlxy6AarFGh9+vah52eiP2LwZS6jhThyjlV6rg==}
     engines: {node: '>=22.13.0 <27'}
     peerDependencies:
       '@arkade-os/compiler': ^0.1.0 || ^0.2.0
@@ -1244,9 +1248,12 @@ packages:
 
 snapshots:
 
-  '@arkade-os/compiler@0.2.0': {}
+  '@arkade-os/compiler@0.2.0':
+    optional: true
 
-  '@arkade-os/sdk@0.5.22(@arkade-os/compiler@0.2.0)':
+  '@arkade-os/compiler@0.3.0': {}
+
+  '@arkade-os/sdk@0.5.24(@arkade-os/compiler@0.2.0)':
     dependencies:
       '@bitcoinerlab/descriptors-scure': 3.1.7
       '@marcbachmann/cel-js': 8.0.0
@@ -1261,6 +1268,29 @@ snapshots:
       ws-electrumx-client: 1.0.5
     optionalDependencies:
       '@arkade-os/compiler': 0.2.0
+    transitivePeerDependencies:
+      - '@ledgerhq/ledger-bitcoin'
+      - bip32
+      - bitcoinjs-lib
+      - bufferutil
+      - ecpair
+      - utf-8-validate
+
+  '@arkade-os/sdk@0.5.24(@arkade-os/compiler@0.3.0)':
+    dependencies:
+      '@bitcoinerlab/descriptors-scure': 3.1.7
+      '@marcbachmann/cel-js': 8.0.0
+      '@noble/ciphers': 2.1.1
+      '@noble/curves': 2.4.0
+      '@noble/hashes': 2.4.0
+      '@scure/base': 2.4.0
+      '@scure/bip39': 2.4.0
+      '@scure/btc-signer': 2.4.1
+      bip68: 1.0.4
+      micro-packed: 0.11.1
+      ws-electrumx-client: 1.0.5
+    optionalDependencies:
+      '@arkade-os/compiler': 0.3.0
     transitivePeerDependencies:
       - '@ledgerhq/ledger-bitcoin'
       - bip32

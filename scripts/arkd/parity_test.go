@@ -481,7 +481,7 @@ func TestSignerParity(t *testing.T) {
 		})
 	}
 	ctx := context.Background()
-	svc := app.New([]*domain.SignerKey{domain.NewSignerKey(privKeyFromByte(1), 0, true)}, emulator.New(arkade.DefaultComputeLimits()))
+	svc := app.New([]*domain.SignerKey{domain.NewSignerKey(privKeyFromByte(1), 0, true)}, emulator.New(arkade.DefaultComputeLimits()), nil)
 	for _, v := range data.Vectors {
 		t.Run(v.Name, func(t *testing.T) {
 			check := func(e error) {
@@ -574,9 +574,12 @@ func TestSignerParity(t *testing.T) {
 			weight := p.UnsignedTx.SerializeSizeStripped()*3 + p.UnsignedTx.SerializeSize()
 			t.Log("weight", weight, "WU", "fee", fee)
 			if strings.Contains(v.Name, "batch") {
+				// Compiler 0.3.0 IR deduplicates tx.proof.field("type") across the register/delete branch:
+				// register executes 3 OP_INSPECTINTENTMESSAGE per leg (48 total across 16 legs),
+				// delete executes 1 per leg (16 total across 16 legs).
 				count := 3
 				if strings.HasSuffix(v.Name, "delete") {
-					count = 2
+					count = 1
 				}
 				for _, cap := range []int{count*4 - 1, count * 4} {
 					limits := arkade.DefaultComputeLimits()

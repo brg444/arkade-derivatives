@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 // Composable lifecycle & authorization guards shared across Arkade derivative covenants.
 // Prepares clean factorization ahead of `@arkade-os/compiler@0.3.0` abstract contract inheritance.

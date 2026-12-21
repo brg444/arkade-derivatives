@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 // Bilateral RFQ fill intent (native arkd single-operator-key Arkade Script).
 // Supports standard funding (Earn / Protect / Straddles) and collateral-funded advances
@@ -20,7 +20,6 @@ contract OptionIntent(
   const int MODE_STANDARD = 0;
   const int MODE_COLLATERAL = 1;
 
-  @allow(unsigned-spend-path, "permissionless fill constrained to committed outputs before deadline")
   function finalize() {
     require(this.activeInputIndex == 0, "intent is input 0");
     require(side == 0 || side == 1, "side");
@@ -103,12 +102,10 @@ contract OptionIntent(
     require(tx.outputs[0].script == userScript, "user");
   }
 
-  @allow(unsigned-spend-path, "permissionless wall-clock refund after deadline pays userScript")
   function cancel() {
     refundToUser();
   }
 
-  @allow(unsigned-spend-path, "permissionless CLTV refund after deadline pays userScript")
   function cancelAuto() {
     refundToUser();
   }

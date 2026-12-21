@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 // Shared direct-CSFS BTC/USD price verification library for native arkd Arkade Script.
 // Verifies BOTH the pinned DIA Lasernet EIP-712 OracleUpdate signature and an oracle's

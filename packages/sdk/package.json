@@ -1,6 +1,6 @@
 {
   "name": "@arkade-os/derivatives-sdk",
-  "version": "0.2.0-rc.3",
+  "version": "0.3.0-rc.0",
   "type": "module",
   "exports": {
     ".": {
@@ -58,7 +58,7 @@
   "dependencies": {
     "@arkade-os/derivatives-contracts": "workspace:*",
     "@arkade-os/derivatives-pricing": "workspace:*",
-    "@arkade-os/sdk": "0.5.22",
+    "@arkade-os/sdk": "0.5.24",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.0.1",
     "@scure/base": "2.4.0",

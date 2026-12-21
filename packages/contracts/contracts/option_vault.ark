@@ -1,4 +1,4 @@
-pragma arkade ^0.2.0;
+pragma arkade ^0.3.0;
 
 import "@arkade-os/derivatives-contracts/lib/dia_csfs.ark";
 import "@arkade-os/derivatives-contracts/lib/payoffs.ark";
@@ -59,7 +59,6 @@ contract OptionVault(
     }
   }
 
-  @allow(unsigned-spend-path, "authorized by pinned DIA EIP-712 signature and oraclePk canonical fixing signature")
   function settle(int price, int time, int nonce, int intentExpiry, int diaKey, signature sig, signature oracleSig) {
     require(this.activeInputIndex == 0, "vault is input 0");
     require(tx.numInputs == 1, "vault only");
@@ -69,7 +68,6 @@ contract OptionVault(
     enforceSettlement(st);
   }
 
-  @allow(unsigned-spend-path, "backup fixing after expiry + 6h authorized by pinned DIA EIP-712 signature and oracleB or oracleC")
   function settleDiaBackup(
     int price,
     int time,
@@ -97,7 +95,6 @@ contract OptionVault(
     enforceSettlement(st);
   }
 
-  @allow(unsigned-spend-path, "permissionless void after expiry + voidAfter (>= 7d) returns premium to holder and remainder to writer")
   function refund() {
     require(voidAfter >= MIN_VOID_AFTER, "voidAfter too short");
     require(checkTime(expiry + voidAfter), "too early to void");

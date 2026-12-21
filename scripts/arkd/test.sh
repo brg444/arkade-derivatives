@@ -2,12 +2,12 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-pin=e271ff2713c4bc40ba304d49e328a35949ce3ee3
+pin=1a52d061f0dea3599fadacc3cf408a45ab600f01
 if [[ -n "${ARKD_REPO:-}" ]]; then
   mkdir "$tmp/arkd"
   git -C "$ARKD_REPO" archive "$pin" | tar xf - -C "$tmp/arkd"
 else
-  git clone --quiet --depth 1 --branch v0.9.27 https://github.com/arkade-os/arkd.git "$tmp/arkd"
+  git clone --quiet --depth 1 --branch v0.9.29 https://github.com/arkade-os/arkd.git "$tmp/arkd"
   test "$(git -C "$tmp/arkd" rev-parse HEAD)" = "$pin"
 fi
 
