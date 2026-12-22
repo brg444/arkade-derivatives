@@ -1,0 +1,48 @@
+{
+  "name": "@arkade-os/options-pool",
+  "version": "0.3.0-rc.0",
+  "type": "module",
+  "description": "Sharded pooled Bitcoin options on Arkade: L1 UTXO OptionShard + FundingCoin and offchain OptionShardVtxo.",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "contracts"
+  ],
+  "scripts": {
+    "compile": "node scripts/compile.mjs",
+    "check": "node scripts/compile.mjs --check",
+    "build": "tsup src/index.ts --format esm,cjs --dts --clean",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts packages/options-pool/test --exclude packages/options-pool/test/e2e/**",
+    "test:e2e": "vitest run test/e2e"
+  },
+  "dependencies": {
+    "@arkade-os/sdk": "0.5.24",
+    "@noble/hashes": "2.0.1",
+    "@scure/base": "2.4.0",
+    "@scure/btc-signer": "2.4.1"
+  },
+  "devDependencies": {
+    "@arkade-os/compiler": "0.3.0",
+    "@arkade-os/vm": "0.1.0-rc.0",
+    "@noble/curves": "2.4.0",
+    "@types/node": "22.19.1",
+    "tsup": "8.5.0",
+    "typescript": "5.9.2"
+  }
+}

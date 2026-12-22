@@ -8,8 +8,8 @@
     "node": ">=22.15.0"
   },
   "scripts": {
-    "compile:contracts": "pnpm --filter @arkade-os/derivatives-contracts compile",
-    "check:contracts": "node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check",
+    "compile:contracts": "pnpm --filter @arkade-os/derivatives-contracts compile && pnpm --filter @arkade-os/options-pool compile",
+    "check:contracts": "node scripts/check-artifacts.mjs && pnpm --filter @arkade-os/derivatives-contracts check && pnpm --filter @arkade-os/options-pool check",
     "build": "pnpm -r build",
     "lint": "biome lint --error-on-warnings",
     "typecheck": "pnpm -r typecheck && tsc -p test/vm/tsconfig.json --noEmit",
@@ -28,6 +28,7 @@
     "@arkade-os/derivatives-contracts": "workspace:*",
     "@arkade-os/derivatives-pricing": "workspace:*",
     "@arkade-os/derivatives-sdk": "workspace:*",
+    "@arkade-os/options-pool": "workspace:*",
     "@arkade-os/sdk": "0.5.24",
     "@arkade-os/vm": "0.1.0-rc.0",
     "@biomejs/biome": "^2.6.11",

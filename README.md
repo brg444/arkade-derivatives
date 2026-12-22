@@ -25,13 +25,14 @@ pnpm example:series-vault
 
 ## Packages
 
-All three packages are 100% browser-safe with zero Node daemon, SQLite, or HTTP server dependencies. Application-specific lending desks, oracle HTTP servers, Deribit feeds, keeper services, and standalone operator CLIs live in downstream application repositories (such as `lending`).
+All four packages are 100% browser-safe with zero Node daemon, SQLite, or HTTP server dependencies. Application-specific lending desks, oracle HTTP servers, Deribit feeds, keeper services, and standalone operator CLIs live in downstream application repositories (such as `lending`).
 
 | Package | Responsibility | Subpath exports | Start here |
 | --- | --- | --- | --- |
 | [`@arkade-os/derivatives-contracts`](packages/contracts/README.md) | 4 reusable `.ark` libraries (`files`), 8 frozen contracts + JSON artifacts, [contract-manifest.json](packages/contracts/contract-manifest.json) | `.`, `./lib/*`, `./contracts/*`, `./artifacts/*`, `./manifest.json` | [lib/](packages/contracts/lib), [contracts/](packages/contracts/contracts) |
 | [`@arkade-os/derivatives-pricing`](packages/pricing/src/index.ts) | Contract-matching BigInt payoffs, Black-76 pricing, Greeks, vol surface, product-neutral `OrderIntent` quote ranking | `.`, `./constants`, `./kinds`, `./payoffs`, `./black76`, `./greeks`, `./surface`, `./quotes`, `./ranking` | [payoffs.ts](packages/pricing/src/payoffs.ts), [series-pricing.ts](packages/pricing/src/series-pricing.ts) |
 | [`@arkade-os/derivatives-sdk`](packages/sdk/src/index.ts) | `ArkadeContract` bindings, `ArkadeTransactionBuilder` composition (`composeCovenantTx`), BIP-322 renewals, DIA & genesis verifiers | `.`, `./programs`, `./tx-builder`, `./reboard`, `./order-intent`, `./bilateral`, `./series`, `./dia`, `./sighash`, `./hex` | [tx-builder.ts](packages/sdk/src/tx-builder.ts), [order-quote.ts](packages/sdk/src/primitives/order-quote.ts) |
+| [`@arkade-os/options-pool`](packages/options-pool/README.md) | Asset-free sharded pooled options for both Bitcoin L1 UTXOs (`OptionShard` + `FundingCoin`) and offchain VTXOs (`OptionShardVtxo`) | `.` | [option_shard.ark](packages/options-pool/contracts/option_shard.ark), [option_shard_vtxo.ark](packages/options-pool/contracts/option_shard_vtxo.ark) |
 
 ---
 
@@ -42,6 +43,7 @@ Downstream applications compose these product-neutral primitives into non-callab
 - **Bilateral options (`OptionIntent` + `OptionVault`):** Eight Bitcoin-settled payoff kinds (`0..7` in [payoffs.ark](packages/contracts/lib/payoffs.ark)), primary and backup DIA + oracle settlement, cooperative `close()` (`packet 33` deadline), void `refund()`, authorized `reboard()`, and 2-of-2 L1 recovery.
 - **Tokenized fungible series (`SeriesGenesisVault`, `SeriesMint`, `SeriesVault`, `SeriesOpenIntent`, `SeriesExitIntent`):** 1:1 paired Long and Short tokens for `kind 0` Call / Capped call and `kind 1` Inverse put / Put spread series ([series_payoffs.ark](packages/contracts/lib/series_payoffs.ark)). Matched pairs burn for `1` sat per pair anytime without an oracle; post-maturity redemptions require one pinned DIA print plus a 2-of-3 oracle quorum.
 - **Four-rail escrow (`OrderIntent` + `CovenantGuards`):** Atomic `BTC`/`Asset` × `BTC`/`Asset` RFQ and recursive partial-fill escrow up to `10^15` atomic units with exact remainder tunneling (`remIn >= minFill`), maker-authorized `reboard()`, and post-deadline refunds.
+- **Asset-free sharded option pools (`@arkade-os/options-pool`: `OptionShard`, `FundingCoin`, `OptionShardVtxo`):** Fungible pooled option shards committing `(longPk, longProgram, shortPk, shortProgram)` in 128-byte Extension packet `32` with no Arkade Asset dependency — supporting `transfer`, atomic `fillSale`, `split`, `merge`, collaborative `burn`, cross-counterparty `netBurn`, and permissionless DIA + 2-of-3 / 3-of-3 fallback settlement on both Bitcoin L1 UTXOs and offchain Arkade VTXOs (with signed `reboard()` batch renewal).
 
 ### Example: plan and compose on `ArkadeTransactionBuilder`
 

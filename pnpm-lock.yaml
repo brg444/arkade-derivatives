@@ -17,6 +17,9 @@ importers:
       '@arkade-os/derivatives-sdk':
         specifier: workspace:*
         version: link:packages/sdk
+      '@arkade-os/options-pool':
+        specifier: workspace:*
+        version: link:packages/options-pool
       '@arkade-os/sdk':
         specifier: 0.5.24
         version: 0.5.24(@arkade-os/compiler@0.2.0)
@@ -40,7 +43,7 @@ importers:
         version: 5.9.2
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@types/node@22.19.1)(vite@8.4.3(@types/node@22.19.1)(esbuild@0.25.12))
+        version: 4.1.12(@types/node@22.19.1)(vite@8.4.3(@types/node@22.19.1))
 
   packages/contracts:
     devDependencies:
@@ -50,6 +53,40 @@ importers:
       '@arkade-os/sdk':
         specifier: 0.5.24
         version: 0.5.24(@arkade-os/compiler@0.3.0)
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
+  packages/options-pool:
+    dependencies:
+      '@arkade-os/sdk':
+        specifier: 0.5.24
+        version: 0.5.24(@arkade-os/compiler@0.3.0)
+      '@noble/hashes':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@scure/base':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@scure/btc-signer':
+        specifier: 2.4.1
+        version: 2.4.1
+    devDependencies:
+      '@arkade-os/compiler':
+        specifier: 0.3.0
+        version: 0.3.0
+      '@arkade-os/vm':
+        specifier: 0.1.0-rc.0
+        version: 0.1.0-rc.0
+      '@noble/curves':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@types/node':
+        specifier: 22.19.1
+        version: 22.19.1
+      tsup:
+        specifier: 8.5.0
+        version: 8.5.0(postcss@8.5.35)(typescript@5.9.2)
       typescript:
         specifier: 5.9.2
         version: 5.9.2
@@ -1661,13 +1698,13 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.1
 
-  '@vitest/mocker@4.1.12(vite@8.4.3(@types/node@22.19.1)(esbuild@0.25.12))':
+  '@vitest/mocker@4.1.12(vite@8.4.3(@types/node@22.19.1))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 8.4.3(@types/node@22.19.1)(esbuild@0.25.12)
+      vite: 8.4.3(@types/node@22.19.1)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -2054,7 +2091,7 @@ snapshots:
     dependencies:
       uint8array-tools: 0.0.10
 
-  vite@8.4.3(@types/node@22.19.1)(esbuild@0.25.12):
+  vite@8.4.3(@types/node@22.19.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -2063,14 +2100,13 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       '@types/node': 22.19.1
-      esbuild: 0.25.12
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  vitest@4.1.12(@types/node@22.19.1)(vite@8.4.3(@types/node@22.19.1)(esbuild@0.25.12)):
+  vitest@4.1.12(@types/node@22.19.1)(vite@8.4.3(@types/node@22.19.1)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@8.4.3(@types/node@22.19.1)(esbuild@0.25.12))
+      '@vitest/mocker': 4.1.12(vite@8.4.3(@types/node@22.19.1))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -2087,7 +2123,7 @@ snapshots:
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
       tinyrainbow: 3.2.1
-      vite: 8.4.3(@types/node@22.19.1)(esbuild@0.25.12)
+      vite: 8.4.3(@types/node@22.19.1)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.19.1
